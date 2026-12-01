@@ -926,7 +926,8 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
     model = work_preset.get("model_id") or ""
 
     mode = cfg.get("work_mode") or MODE_WORK_FIRST
-    review_scope = cfg.get("review_scope") or ""
+    # 审查范围固定 = 工作目录（ADR-0066 修订）；员工配置的 review_scope 本期忽略
+    review_scope = workdir.as_posix()
     threshold = int(cfg.get("score_threshold") or 90)
     max_iter = int(cfg.get("max_iterations") or 5)
     budget = int(cfg.get("token_budget") or 0)
@@ -1194,19 +1195,14 @@ def dispatch(employee: dict, task: str) -> dict:
     agent = get_agent()
     workdir = Path(agent.workdir)
     mode = employee.get("work_mode") or MODE_WORK_FIRST
-    review_scope = (employee.get("review_scope") or "").strip()
+    # 审查范围当前阶段固定 = 知识库工作目录（ADR-0066 修订）：
+    # 不做任务文本目录提取、不做员工配置覆盖、不校验存在性（工作目录必然存在）。
+    # 员工的 review_scope 字段本期忽略。
+    review_scope = workdir.as_posix()
 
-    # 先评后做：审查范围必填且派活时校验存在（不存在 = 配置悬空，明确失败）
-    if mode == MODE_REVIEW_FIRST:
-        if not review_scope:
-            raise DispatchError("先评后做模式需配置审查范围", "SCOPE_MISSING", 400)
-        scope_path = Path(review_scope)
-        scope_abs = scope_path if scope_path.is_absolute() else workdir / scope_path
-        if not scope_abs.is_dir():
-            raise DispatchError(f"审查范围目录不存在：{review_scope}", "SCOPE_MISSING", 400)
-        if employee.get("template_path"):
-            # 既有对象不需要底稿；配了也不使用（表单已隐藏，这里只兜底）
-            logger.info("[employee] review_first ignores template_path for %s", employee.get("name"))
+    if mode == MODE_REVIEW_FIRST and employee.get("template_path"):
+        # 既有对象不需要底稿；配了也不使用（表单已隐藏，这里只兜底）
+        logger.info("[employee] review_first ignores template_path for %s", employee.get("name"))
 
     artifact_dir = assignment_dir(workdir, employee["artifact_root"], task)
     artifact_dir.mkdir(parents=True, exist_ok=True)

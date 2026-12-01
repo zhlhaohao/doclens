@@ -596,28 +596,20 @@ def test_loop_rf_pre_review_failed(tmp_path, monkeypatch):
     assert [t["kind"] for t in w.seen["turns"]] == ["review"]   # 只有预检回合
 
 
-def test_dispatch_rf_scope_missing(tmp_path, monkeypatch):
-    _fake_world(tmp_path, monkeypatch, score_plan=[95])
-    with pytest.raises(er.DispatchError) as ei:
-        er.dispatch(_emp(work_mode="review_first", review_scope=None), "审代码")
-    assert ei.value.code == "SCOPE_MISSING"
-    with pytest.raises(er.DispatchError) as ei2:
-        er.dispatch(_emp(work_mode="review_first", review_scope="no/such/dir"), "审代码")
-    assert ei2.value.code == "SCOPE_MISSING"
-
-
-def test_dispatch_rf_scope_ok_creates_session(tmp_path, monkeypatch):
+def test_dispatch_rf_scope_fixed_to_workdir(tmp_path, monkeypatch):
+    """审查范围固定 = 工作目录（ADR-0066 修订）：员工配置的 review_scope 本期忽略，
+    不存在/为空都不报错，指令里的审查范围 = 工作目录绝对路径。"""
     w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
-    (w.workdir / "src" / "api").mkdir(parents=True)
 
     async def _go():
-        out = er.dispatch(_emp(work_mode="review_first", review_scope="src/api"), "审代码")
+        # review_scope 配了不存在的目录也忽略，不校验、不失败
+        out = er.dispatch(_emp(work_mode="review_first", review_scope="no/such/dir"), "审代码")
         sid = out["session_id"]
         users = [json.loads(i.payload)["content"] for i in w.store.get_detail(sid) if i.kind == "message_user"]
-        # 连续落库：brief + 预检指令，中间不跑模型
         assert users[0].startswith("<assignment>") and "先评后做" in users[0]
-        assert users[1].startswith("<pre-review-order") and "src/api" in users[1]
-        # 让后台 task 起步后立刻停（FakeSA 会推进预检）
+        assert users[1].startswith("<pre-review-order")
+        # 审查范围 = 工作目录绝对路径，而非配置的 no/such/dir
+        assert w.workdir.as_posix() in users[1] and "no/such/dir" not in users[1]
         t = er.get_task(sid)
         if t is not None:
             t.cancel()

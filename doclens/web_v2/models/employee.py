@@ -55,7 +55,7 @@ class EmployeeBase(BaseModel):
     review_scope: Optional[str] = Field(
         default=None,
         max_length=500,
-        description="审查范围（review_first 必填）：既有对象所在目录，相对知识库工作目录；派活时校验存在",
+        description="审查范围（review_first）：既有对象所在目录。**本期忽略**——审查范围固定为知识库工作目录（ADR-0066 修订），字段保留供以后三层解析用",
     )
     enabled: bool = Field(
         default=True,
