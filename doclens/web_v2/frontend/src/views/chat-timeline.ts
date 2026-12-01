@@ -37,10 +37,16 @@ export interface ReviewNode {
   seq: number;
   review: ReviewEvent;
   rework: ChatMessage | null;
+  /** 预检指令原文（先评后做，折叠进预检卡） */
+  preOrder?: ChatMessage | null;
+  /** 修复指令原文（先评后做，折叠进预检卡） */
+  fixOrder?: ChatMessage | null;
 }
 
 export const REWORK_ORDER_TAG = "rework-order";
 export const REVIEW_ORDER_TAG = "review-order";
+export const PRE_REVIEW_ORDER_TAG = "pre-review-order";
+export const FIX_ORDER_TAG = "fix-order";
 export const ASSIGNMENT_TAG = "assignment";
 
 interface RawItem {
@@ -57,6 +63,14 @@ export function isReworkOrder(content: string): boolean {
 /** 用户消息是否为评审指令（宿主代发，驱动评审回合；按原位渲染为气泡）。 */
 export function isReviewOrder(content: string): boolean {
   return content.startsWith(`<${REVIEW_ORDER_TAG}`);
+}
+/** 用户消息是否为预检指令（先评后做，ADR-0066；折叠进预检卡，不渲染气泡）。 */
+export function isPreReviewOrder(content: string): boolean {
+  return content.startsWith(`<${PRE_REVIEW_ORDER_TAG}`);
+}
+/** 用户消息是否为修复指令（先评后做；折叠进预检卡，不渲染气泡）。 */
+export function isFixOrder(content: string): boolean {
+  return content.startsWith(`<${FIX_ORDER_TAG}`);
 }
 /** 用户消息是否为派活说明（首条：系统段 + 一句话任务）。 */
 export function isAssignmentBrief(content: string): boolean {
@@ -151,12 +165,20 @@ export function buildChatTimeline(items: RawItem[]): {
   // 评审卡（数字员工）：review 条目 → ReviewNode；其后首条返工指令
   // （<rework-order> user 消息）并入该卡的 rework 字段，不再作为独立气泡
   const reviews: ReviewNode[] = [];
+  // 先评后做（ADR-0066）：预检指令在预检卡之前落库（brief → 预检指令 → 预检回合
+  // → 预检 review 事件），故先暂存，等预检卡出现时挂上；修复指令在预检卡之后，直接挂。
+  let pendingPreOrder: ChatMessage | null = null;
   for (const it of items) {
     if (it.kind === "review" && typeof it.seq === "number") {
       try {
         const p = JSON.parse(it.payload);
         if (p && typeof p === "object" && "kind" in p) {
-          reviews.push({ seq: it.seq, review: p as ReviewEvent, rework: null });
+          const node: ReviewNode = { seq: it.seq, review: p as ReviewEvent, rework: null };
+          if (node.review.phase === "pre_review" && pendingPreOrder) {
+            node.preOrder = pendingPreOrder;
+            pendingPreOrder = null;
+          }
+          reviews.push(node);
         }
       } catch {
         /* 坏 payload 忽略 */
@@ -168,6 +190,21 @@ export function buildChatTimeline(items: RawItem[]): {
     const owner = typeof it.seq === "number" ? dead(it.seq) : -1;
     if (owner >= 0) {
       buckets[owner].push(msg);
+      continue;
+    }
+    // 预检指令：暂存（不渲染气泡），等预检卡挂上
+    if (msg.role === "user" && isPreReviewOrder(msg.content)) {
+      pendingPreOrder = msg;
+      continue;
+    }
+    // 修复指令：挂最近的预检卡（不渲染气泡）
+    if (msg.role === "user" && isFixOrder(msg.content)) {
+      for (let i = reviews.length - 1; i >= 0; i--) {
+        if (reviews[i].review.phase === "pre_review" && !reviews[i].fixOrder) {
+          reviews[i].fixOrder = msg;
+          break;
+        }
+      }
       continue;
     }
     const lastReview = reviews.length ? reviews[reviews.length - 1] : null;

@@ -494,8 +494,8 @@ export class ChatStream extends LitElement {
       return html`<chat-message role=${node.message.role} .message=${node.message} .modelName=${this.modelName} .rewindDisabled=${this.rewindDisabled} .traceExpandOverride=${this._expandOverride} .interjectPending=${this.interjectPending} .generating=${this.generating && isLast} .recovering=${this.recovering && isLast}></chat-message>`;
     }
     if (node.type === "review") {
-      // 评审卡（数字员工）：返工指令折叠在卡内，不作为独立气泡
-      return html`<review-card .review=${node.review} .rework=${node.rework}></review-card>`;
+      // 评审卡（数字员工）：返工/预检/修复指令折叠在卡内，不作为独立气泡
+      return html`<review-card .review=${node.review} .rework=${node.rework} .preOrder=${node.preOrder ?? null} .fixOrder=${node.fixOrder ?? null}></review-card>`;
     }
     const expanded = this._expanded.has(node.boundarySeq);
     return html`

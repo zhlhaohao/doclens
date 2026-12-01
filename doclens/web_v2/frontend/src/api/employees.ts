@@ -5,6 +5,10 @@ export interface Employee {
   id: string;
   name: string;
   description: string;
+  /** 工作模式（ADR-0066）：先做后评 | 先评后做（预检 → 修复 → 复审） */
+  work_mode: "work_first" | "review_first";
+  /** 审查范围（review_first 必填）：既有对象所在目录，相对知识库工作目录 */
+  review_scope: string | null;
   /** 启用开关：停用后不可派活、不进派活清单（进行中的不受影响） */
   enabled: boolean;
   prompt: string;
@@ -109,6 +113,8 @@ export async function getRunning(id: string): Promise<RunInfo | null> {
 export interface ReviewEvent {
   iteration: number;
   kind: "review" | "no_artifact" | "failed";
+  /** 评审阶段（ADR-0066）：预检 | 评审/复审 */
+  phase?: "review" | "pre_review";
   score: number | null;
   threshold: number;
   passed: boolean;
@@ -128,6 +134,8 @@ export interface AssignmentStartEvent {
   threshold: number;
   max_iterations: number;
   task: string;
+  work_mode?: "work_first" | "review_first";
+  review_scope?: string;
 }
 
 export interface AssignmentEndEvent {

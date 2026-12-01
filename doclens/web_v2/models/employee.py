@@ -11,6 +11,9 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 ThinkingDepth = Literal["auto", "off", "low", "medium", "high"]
+#: 工作模式（ADR-0066）：先做后评（缺省）| 先评后做（预检 → 修复 → 复审）
+WorkMode = Literal["work_first", "review_first"]
+DEFAULT_WORK_MODE = "work_first"
 
 _NAME_PATTERN = r"^[^\s/\\]+$"
 
@@ -45,6 +48,15 @@ class EmployeeBase(BaseModel):
     """员工配置的公共字段（创建与更新共用）。"""
 
     description: str = Field(default="", max_length=200, description="一句话描述（选择对话框展示）")
+    work_mode: WorkMode = Field(
+        default=DEFAULT_WORK_MODE,
+        description="工作模式：work_first=先做后评（工作→评审→返工）；review_first=先评后做（预检→修复→复审，ADR-0066）",
+    )
+    review_scope: Optional[str] = Field(
+        default=None,
+        max_length=500,
+        description="审查范围（review_first 必填）：既有对象所在目录，相对知识库工作目录；派活时校验存在",
+    )
     enabled: bool = Field(
         default=True,
         description="启用开关：停用后不可派活、不进派活清单；进行中的派活不受影响。旧数据缺键 = 启用",
@@ -131,6 +143,8 @@ class EmployeeUpdate(BaseModel):
 
     name: Optional[str] = Field(default=None, min_length=1, max_length=64)
     description: Optional[str] = Field(default=None, max_length=200)
+    work_mode: Optional[WorkMode] = None
+    review_scope: Optional[str] = Field(default=None, max_length=500)
 
     _v_name = field_validator("name")(_clean_name)
     prompt: Optional[str] = Field(default=None, min_length=1, max_length=20000)

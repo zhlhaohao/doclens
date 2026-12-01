@@ -124,8 +124,8 @@ def _fake_world(tmp_path: Path, monkeypatch, *, score_plan: list, usage_per_turn
             await asyncio.sleep(0.005)
             if ev.is_set():
                 return
-            kind = ("review" if message.startswith("<review-order") else
-                    "work" if message.startswith(("<assignment", "<rework-order")) else "other")
+            kind = ("review" if message.startswith(("<review-order", "<pre-review-order")) else
+                    "work" if message.startswith(("<assignment", "<rework-order", "<fix-order")) else "other")
             seen["turns"].append({
                 "kind": kind, "model": self.kwargs["model"],
                 "keep_on_force": self.kwargs["config"].force_answer_keep_tools,
@@ -476,6 +476,157 @@ def test_dispatch_rejects_missing_internal_skill(tmp_path, monkeypatch):
     assert ei.value.code == "SKILL_MISSING" and "ghost" in str(ei.value)
     with pytest.raises(er.DispatchError):
         er.dispatch(_emp(review_skill=""), "写周报")
+
+
+# ---------------------------------------------------------------------------
+# 4. 先评后做（ADR-0066）
+# ---------------------------------------------------------------------------
+
+
+def test_build_brief_review_first():
+    b = er.build_brief("审一下这段代码", Path("/k/wb/x"), False, 90, "无空指针", 5,
+                       mode=er.MODE_REVIEW_FIRST, review_scope="src/api", is_git_repo=True)
+    assert "先评后做" in b and "src/api" in b and "工作台" in b
+    assert "写入权限" in b and "不要修改与问题无关的文件" in b and "是 git 仓库" in b
+    # 不写「等待预检」——预检指令连续落库、不靠模型自觉
+    assert "等待" not in b
+
+
+def test_build_pre_review_and_re_review_order():
+    pre = er.build_review_order("rev-a", Path("/k/wb/x"), "审代码", "无空指针", 90,
+                                phase=er.PHASE_PRE_REVIEW, review_scope="src/api")
+    assert pre.startswith('<pre-review-order skill="rev-a">')
+    assert "src/api" in pre and "不作达标判定" in pre and "修复清单" in pre
+    assert "通过阈值" not in pre                      # 预检不带阈值判定语
+    assert "threshold=" not in pre
+    re = er.build_review_order("rev-a", Path("/k/wb/x"), "审代码", "无空指针", 90,
+                               review_scope="src/api")
+    assert re.startswith('<review-order skill="rev-a" threshold="90">')
+    assert "核实改动面" in re and "复审" in re and "通过阈值：90" in re
+
+
+def test_build_fix_order():
+    r = er.ReviewResult(60, False, issues=["a.py 空指针", "b.py 缺测试"], suggestions=["加守卫"],
+                        summary="整体可用", phase=er.PHASE_PRE_REVIEW)
+    fx = er.build_fix_order(r, Path("/k/wb/x"))
+    assert fx.startswith("<fix-order>") and "工作清单" in fx
+    assert "1. a.py 空指针" in fx and "2. b.py 缺测试" in fx
+    assert "请根据以上问题修改既有对象" in fx and "/k/wb/x" in fx
+    # 无未达标语义
+    assert "未达标" not in fx and "threshold" not in fx
+
+
+def test_system_extra_review_first_write_scope():
+    s = er.build_system_extra("你是审查员", Path("/k"), Path("/k/wb/x"), [],
+                              mode=er.MODE_REVIEW_FIRST, review_scope="src/api")
+    assert "先评后做" in s and "src/api" in s
+    assert "对既有对象的修改" in s and "diff 核实改动面" in s
+    assert "只能写入产物目录" not in s
+
+
+def test_store_work_mode_default_backfill(tmp_path):
+    _mk_internal_skills(tmp_path, "rev-a")
+    e = es.create_employee(_create_payload())
+    assert e["work_mode"] == "work_first" and e["review_scope"] is None
+    e2 = es.create_employee(_create_payload(name="rf", work_mode="review_first", review_scope="src"))
+    assert e2["work_mode"] == "review_first" and e2["review_scope"] == "src"
+
+
+def _run_loop_rf(world, cfg, task="审代码"):
+    """先评后活派活：模拟 dispatch 的连续落库（brief → 预检指令，中间不跑模型）。"""
+    scope = "src/api"
+    brief = er.build_brief(task, world.artifact_dir, False, 90, "无空指针", 3,
+                           mode=er.MODE_REVIEW_FIRST, review_scope=scope)
+    world.store.ensure_message_user(world.state.session_id, brief)
+    pre = er.build_review_order("rev-a", world.artifact_dir, task, "无空指针", 90,
+                                phase=er.PHASE_PRE_REVIEW, review_scope=scope)
+    world.store.ensure_message_user(world.state.session_id, pre)
+    extra = er.build_system_extra("审查员", world.workdir, world.artifact_dir, [],
+                                  mode=er.MODE_REVIEW_FIRST, review_scope=scope)
+    return er._loop(world.state, cfg, task, brief, extra, pre)
+
+
+async def _drive_rf(world, cfg):
+    await _run_loop_rf(world, cfg)
+
+
+def test_loop_rf_clean_pre_review_passes_immediately(tmp_path, monkeypatch):
+    """零 issues 且分数 ≥ 阈值 → 直接达标，不进修复回合、不复审。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    # FakeSA 评审 issues 在 score>=90 时为 [] → 预检零 issues 且 95≥90 → 直接达标
+    cfg = {**CFG, "work_mode": "review_first", "review_scope": "src/api"}
+    asyncio.run(_drive_rf(w, cfg))
+    end = _events(w.store, "sess-test", er.KIND_END)[0]
+    assert end["outcome"] == er.OUTCOME_PASSED and end["score"] == 95
+    assert end["iterations"] == 0                    # 预检不计迭代
+    revs = _events(w.store, "sess-test", er.KIND_REVIEW)
+    assert len(revs) == 1 and revs[0]["phase"] == "pre_review"
+    # 只跑了预检一个回合，没有修复回合
+    assert [t["kind"] for t in w.seen["turns"]] == ["review"]
+
+
+def test_loop_rf_pre_then_fix_then_pass(tmp_path, monkeypatch):
+    """预检 70（带 issues）→ 修复 → 复审 95 → 达标；迭代=1。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[70, 95])
+    cfg = {**CFG, "work_mode": "review_first", "review_scope": "src/api"}
+    asyncio.run(_drive_rf(w, cfg))
+    end = _events(w.store, "sess-test", er.KIND_END)[0]
+    assert end["outcome"] == er.OUTCOME_PASSED and end["score"] == 95 and end["iterations"] == 1
+    # 回合序列：预检、修复、复审
+    assert [t["kind"] for t in w.seen["turns"]] == ["review", "work", "review"]
+    revs = _events(w.store, "sess-test", er.KIND_REVIEW)
+    assert [r["phase"] for r in revs] == ["pre_review", "review"]
+    assert revs[0]["iteration"] == 0 and revs[1]["iteration"] == 1
+    # 消息流：brief → 预检指令 → 修复指令
+    users = [json.loads(i.payload)["content"] for i in w.store.get_detail("sess-test") if i.kind == "message_user"]
+    assert users[0].startswith("<assignment>")
+    assert users[1].startswith("<pre-review-order")
+    assert users[2].startswith("<fix-order>")
+
+
+def test_loop_rf_pre_review_failed(tmp_path, monkeypatch):
+    """预检未提交 → 评审失败，不降级为先做后评。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95], review_submits=False)
+    cfg = {**CFG, "work_mode": "review_first", "review_scope": "src/api"}
+    asyncio.run(_drive_rf(w, cfg))
+    end = _events(w.store, "sess-test", er.KIND_END)[0]
+    assert end["outcome"] == er.OUTCOME_REVIEW_FAILED
+    revs = _events(w.store, "sess-test", er.KIND_REVIEW)
+    assert revs[0]["kind"] == "failed" and "预检" in revs[0]["error"]
+    assert [t["kind"] for t in w.seen["turns"]] == ["review"]   # 只有预检回合
+
+
+def test_dispatch_rf_scope_missing(tmp_path, monkeypatch):
+    _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    with pytest.raises(er.DispatchError) as ei:
+        er.dispatch(_emp(work_mode="review_first", review_scope=None), "审代码")
+    assert ei.value.code == "SCOPE_MISSING"
+    with pytest.raises(er.DispatchError) as ei2:
+        er.dispatch(_emp(work_mode="review_first", review_scope="no/such/dir"), "审代码")
+    assert ei2.value.code == "SCOPE_MISSING"
+
+
+def test_dispatch_rf_scope_ok_creates_session(tmp_path, monkeypatch):
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    (w.workdir / "src" / "api").mkdir(parents=True)
+
+    async def _go():
+        out = er.dispatch(_emp(work_mode="review_first", review_scope="src/api"), "审代码")
+        sid = out["session_id"]
+        users = [json.loads(i.payload)["content"] for i in w.store.get_detail(sid) if i.kind == "message_user"]
+        # 连续落库：brief + 预检指令，中间不跑模型
+        assert users[0].startswith("<assignment>") and "先评后做" in users[0]
+        assert users[1].startswith("<pre-review-order") and "src/api" in users[1]
+        # 让后台 task 起步后立刻停（FakeSA 会推进预检）
+        t = er.get_task(sid)
+        if t is not None:
+            t.cancel()
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
+
+    asyncio.run(_go())
 
 
 def test_sessions_store_append_event_and_open(tmp_path):

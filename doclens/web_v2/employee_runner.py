@@ -1,7 +1,12 @@
-"""数字员工派活循环（ADR-0062/0063）。
+"""数字员工派活循环（ADR-0062/0063/0066）。
 
-一个派活 = 一个独立会话里的「工作回合 → 无产物预检 → 评审 → 返工指令」
-循环，直至达标 / 轮数耗尽 / 评审失败 / 用户停止 / 已中断。
+一个派活 = 一个独立会话里的自驱循环，直至达标 / 轮数耗尽 / 评审失败 /
+用户停止 / 已中断。两种工作模式（员工配置 ``work_mode``）：
+
+- ``work_first``（缺省）：工作回合 → 评审回合 → 返工指令。
+- ``review_first``（ADR-0066）：预检（不计迭代）→ 零 issues 且达标则直接结束，
+  否则修复指令 → 修复 → 复审 → 返工…。写入边界 = 知识库工作目录
+  （问题导向写入），非产物目录。
 
 模块分两层：
 
@@ -49,6 +54,16 @@ KIND_START = "assignment_start"
 KIND_REVIEW = "review"
 KIND_END = "assignment_end"
 REWORK_TAG = "rework-order"
+PRE_REVIEW_TAG = "pre-review-order"
+FIX_TAG = "fix-order"
+
+#: 工作模式（ADR-0066）
+MODE_WORK_FIRST = "work_first"
+MODE_REVIEW_FIRST = "review_first"
+
+#: 评审阶段（review payload.phase）：预检 | 评审/复审
+PHASE_REVIEW = "review"
+PHASE_PRE_REVIEW = "pre_review"
 
 #: 对全部数字员工无条件不可用的工具（ADR-0063）：向人提问、子代理、后台任务、
 #: 技能加载（走预加载）、团队协作、手动压缩、任务管理。
@@ -101,11 +116,13 @@ class ReviewResult:
     checks: list[dict] = field(default_factory=list)
     kind: str = "review"   # review | failed
     error: str = ""
+    phase: str = PHASE_REVIEW   # review | pre_review（ADR-0066）
 
     def to_payload(self, iteration: int, threshold: int) -> dict:
         return {
             "iteration": iteration,
             "kind": self.kind,
+            "phase": self.phase,
             "score": self.score,
             "threshold": threshold,
             "passed": self.passed,
@@ -164,17 +181,30 @@ def assignment_dir(workdir: Path, artifact_root: str, task: str,
 
 
 def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
-                       work_skills: list[str]) -> str:
+                       work_skills: list[str], mode: str = MODE_WORK_FIRST,
+                       review_scope: str = "") -> str:
     """专属提示词 + 员工工作规则（追加在精简基础提示词之后；技能按需加载不预载）。"""
     parts: list[str] = ["# Your role\n\n" + prompt.strip()]
-    rules = [
-        "# 数字员工工作规则\n\n",
-        f"- 工作目录：`{workdir.as_posix()}`；本次任务的产物目录：`{artifact_dir.as_posix()}`。",
-        "- 你的全部工作成果**必须落盘到产物目录**（或任务指定的位置）。只写在对话里的内容不算交付。",
-        "- 你**只能写入产物目录**（含其子目录）；写别处会被工具拒绝。",
-        f"- 临时脚本与中间文件放产物目录下的 `{SCRATCH_SUBDIR}/`。",
-        "- 完成后用一两句话说明产出了哪些文件（路径）。",
-    ]
+    if mode == MODE_REVIEW_FIRST:
+        rules = [
+            "# 数字员工工作规则（先评后做）\n\n",
+            f"- 工作目录：`{workdir.as_posix()}`；审查范围（既有对象所在）：`{review_scope}`；"
+            f"本次派活工作台：`{artifact_dir.as_posix()}`。",
+            "- 你的交付物 = **对既有对象的修改**，不是工作台里的新文件。",
+            "- 你可以修改审查范围内及预检问题所涉及的文件（含审查范围外的关联文件）；"
+            "**不要修改与问题无关的文件**，复审会用 diff 核实改动面。",
+            f"- 临时脚本、预检报告、评审笔记放工作台下的 `{SCRATCH_SUBDIR}/` 或工作台根。",
+            "- 完成后用一两句话说明改了哪些既有文件（路径）。",
+        ]
+    else:
+        rules = [
+            "# 数字员工工作规则\n\n",
+            f"- 工作目录：`{workdir.as_posix()}`；本次任务的产物目录：`{artifact_dir.as_posix()}`。",
+            "- 你的全部工作成果**必须落盘到产物目录**（或任务指定的位置）。只写在对话里的内容不算交付。",
+            "- 你**只能写入产物目录**（含其子目录）；写别处会被工具拒绝。",
+            f"- 临时脚本与中间文件放产物目录下的 `{SCRATCH_SUBDIR}/`。",
+            "- 完成后用一两句话说明产出了哪些文件（路径）。",
+        ]
     if work_skills:
         rules.append(
             "- 工作技能（任务开始前先 load_skill 加载）：" + ", ".join(f"`{s}`" for s in work_skills)
@@ -185,8 +215,31 @@ def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
 
 
 def build_brief(task: str, artifact_dir: Path, has_template: bool, threshold: int,
-                criteria: str, max_iterations: int) -> str:
-    """首条用户消息：派活说明（系统段）+ 用户原话。"""
+                criteria: str, max_iterations: int,
+                mode: str = MODE_WORK_FIRST, review_scope: str = "",
+                is_git_repo: bool = False) -> str:
+    """首条用户消息：派活说明（系统段）+ 用户原话。
+
+    review_first（ADR-0066）：说明里写「先预检 → 按问题修复 → 复审」流程与
+    **问题导向写入授权**（权限不告知员工不敢改、范围不约束员工顺手改）；
+    本消息后紧跟预检指令连续落库、中间不跑模型，故此处不写「等待预检」。
+    """
+    if mode == MODE_REVIEW_FIRST:
+        return (
+            "<assignment>\n"
+            f"工作模式：先评后做——先对既有对象做一次预检，预检提出的问题即你的工作清单；"
+            f"修复后由评审复审，达到 {threshold} 分才算完成；最多 {max_iterations} 次修复，"
+            f"未达标会收到返工意见。若预检未发现问题且达到分数要求，任务直接完成。\n"
+            f"审查范围（既有对象所在目录）：{review_scope}\n"
+            f"工作台（临时文件、预检报告、评审笔记放这里）：{artifact_dir.as_posix()}\n"
+            f"临时文件：工作台下的 {SCRATCH_SUBDIR}/\n"
+            f"知识库{'是' if is_git_repo else '不是'} git 仓库。\n"
+            "写入权限：你可以修改审查范围内及预检问题所涉及的文件（包括审查范围外的关联文件）；"
+            "不要修改与问题无关的文件，复审会核实改动面。\n"
+            f"<criteria>\n{criteria.strip()}\n</criteria>\n"
+            "</assignment>\n\n"
+            f"{task.strip()}"
+        )
     tpl = (
         "产物目录内已放置模板拷贝，请在其基础上填写/改写，不要另起文件名。"
         if has_template else "本次无模板。"
@@ -202,6 +255,26 @@ def build_brief(task: str, artifact_dir: Path, has_template: bool, threshold: in
         "</assignment>\n\n"
         f"{task.strip()}"
     )
+
+
+def build_fix_order(review: ReviewResult, artifact_dir: Path) -> str:
+    """修复指令（ADR-0066）：预检 issues 驱动的工作回合消息——不是返工（无未达标语义）。"""
+    lines = [f'<{FIX_TAG}>']
+    lines.append("预检发现以下问题，即你的工作清单：")
+    for i, issue in enumerate(review.issues, 1):
+        lines.append(f"{i}. {issue}")
+    if review.suggestions:
+        lines.append("修改建议：")
+        for s in review.suggestions:
+            lines.append(f"- {s}")
+    if review.summary:
+        lines.append(f"预检总评：{review.summary}")
+    if not review.issues and not review.suggestions and not review.summary:
+        lines.append("预检未给出具体意见。请按任务要求自查既有对象后完善。")
+    lines.append("请根据以上问题修改既有对象。临时文件与笔记放工作台 "
+                 f"`{artifact_dir.as_posix()}`，不要把它当交付物。")
+    lines.append(f"</{FIX_TAG}>")
+    return "\n".join(lines)
 
 
 def build_rework_order(review: ReviewResult, threshold: int, artifact_dir: Path) -> str:
@@ -265,19 +338,58 @@ REVIEW_TOOL_SCHEMA = {
 
 
 def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
-                       threshold: int, tool_rounds: int = 0) -> str:
-    """评审指令：以用户消息形态落库（带标签），驱动评审回合。
+                       threshold: int, tool_rounds: int = 0,
+                       phase: str = PHASE_REVIEW, review_scope: str = "") -> str:
+    """评审/预检指令（ADR-0065/0066）：以用户消息形态落库（带标签），驱动评审回合。
 
     ``tool_rounds`` > 0 时在指令里明示本回合的工具调用上限——让模型据此规划
     （把调用留给核实、尽早提交），并在评审 agent 上以 force_answer_rounds 强制执行。
     真机教训（2026-11-26）：评审模型把「抽查」做成「审计」，29 次 bash 仍未提交，
     上限不明示时模型不会自己收敛。
+
+    ``phase=pre_review``（先评后做的预检）：标签换为 pre-review-order，**不带阈值判定语**
+    （分数仅供参考），且给**审查范围 + 工作台双路径**；复审同形但带阈值与达标判定。
     """
     cap = (
         f"工具调用上限：本评审回合最多 {tool_rounds} 次工具调用（达到即强制结束，"
         "届时未调用 submit_review 视为评审失败）——请把调用留给核实，**尽早调用 submit_review 提交结果**。\n"
         if tool_rounds else ""
     )
+    if phase == PHASE_PRE_REVIEW:
+        return (
+            f"<{PRE_REVIEW_TAG} skill=\"{skill}\">\n"
+            "请使用评审技能对既有对象做预检：\n"
+            f"- 评审技能：`{skill}`（先 load_skill 加载，按其方法评审）\n"
+            f"- 审查范围（评审对象所在目录）：{review_scope}\n"
+            f"- 工作台（预检报告与笔记放这里）：{artifact_dir.as_posix()}\n"
+            f"- 原始任务：{task.strip()}\n"
+            f"- 评审标准：{criteria.strip()}\n"
+            "- 本阶段分数仅供参考、不作达标判定；**issues 就是接下来的修复清单**，每条要指向具体位置。\n"
+            "要求：用工具核实，不凭印象。不要修改被评审的对象。"
+            "**这是抽查不是审计**：核实 2–4 处即可，不要逐条核对每个数字。\n"
+            "分析完成后**调用 submit_review 提交结果**——这是预检回合唯一被接受的结束方式。\n"
+            f"{cap}"
+            f"</{PRE_REVIEW_TAG}>"
+        )
+    if review_scope:
+        # 先评后做的复审：双路径，核实修复 + 改动面
+        return (
+            f"<{REVIEW_ORDER_TAG} skill=\"{skill}\" threshold=\"{threshold}\">\n"
+            "请使用评审技能复审修复后的既有对象：\n"
+            f"- 评审技能：`{skill}`（先 load_skill 加载，按其方法评审）\n"
+            f"- 审查范围（评审对象所在目录）：{review_scope}\n"
+            f"- 工作台（预检报告与笔记在此）：{artifact_dir.as_posix()}\n"
+            f"- 原始任务：{task.strip()}\n"
+            f"- 评审标准：{criteria.strip()}\n"
+            f"- 通过阈值：{threshold} 分\n"
+            "要求：用工具核实，不凭印象；每条意见指向具体位置。不要修改被评审的对象。\n"
+            "**核实改动面**：检查本次修复是否只动了预检问题相关的文件"
+            "（可用 git diff 或文件对比，非 git 目录用别的方法），把结果写进 checks。\n"
+            "**这是抽查不是审计**：核实 2–4 处即可，不要逐条核对每个数字。\n"
+            "分析完成后**调用 submit_review 提交结果**——这是评审回合唯一被接受的结束方式。\n"
+            f"{cap}"
+            f"</{REVIEW_ORDER_TAG}>"
+        )
     return (
         f"<{REVIEW_ORDER_TAG} skill=\"{skill}\" threshold=\"{threshold}\">\n"
         "请使用评审技能评审本次产物：\n"
@@ -698,9 +810,106 @@ def _review_result_from_input(inp: dict, threshold: int) -> ReviewResult:
                         checks=checks)
 
 
+class _TurnRunner:
+    """回合执行器：封装 work/review 回合的公共参数与预算累计（ADR-0066 抽出以便两模式复用）。"""
+
+    def __init__(self, store, session_id: str, *, runtime, workdir: Path, provider, model: str,
+                 tools: list, handlers: dict, skills_loader, system_extra: str,
+                 interrupt, tracer, max_rounds: int, review_rounds: int,
+                 review_provider, review_model, review_skill: str, task: str, criteria: str,
+                 threshold: int, artifact_dir: Path, review_scope: str = ""):
+        self.store = store
+        self.session_id = session_id
+        self.runtime, self.workdir = runtime, workdir
+        self.provider, self.model = provider, model
+        self.tools, self.handlers = tools, handlers
+        self.skills_loader = skills_loader
+        self.system_extra = system_extra
+        self.interrupt, self.tracer = interrupt, tracer
+        self.max_rounds, self.review_rounds = max_rounds, review_rounds
+        self.review_provider, self.review_model = review_provider, review_model
+        self.review_skill, self.task, self.criteria = review_skill, task, criteria
+        self.threshold = threshold
+        self.artifact_dir = artifact_dir
+        self.review_scope = review_scope
+        self.spent = 0
+
+    async def work(self, message: str, ensure: bool = True):
+        """工作/修复回合。``ensure=False`` 用于首轮（首条消息已由 dispatch 落库）。"""
+        if ensure:
+            self.store.ensure_message_user(self.session_id, message)
+        outcome, emitter = await _run_turn(
+            self.store, self.session_id, message, runtime=self.runtime, workdir=self.workdir,
+            provider=self.provider, model=self.model, tools=self.tools, handlers=self.handlers,
+            skills_loader=self.skills_loader, system_extra=self.system_extra,
+            interrupt=self.interrupt, tracer=self.tracer, max_tool_rounds=self.max_rounds,
+        )
+        self.spent += sum_usage(emitter.usages)
+        return outcome, emitter
+
+    async def review(self, phase: str = PHASE_REVIEW, ensure: bool = True) -> ReviewResult:
+        """评审/预检回合：构造指令 → 落库 → 跑 → 取 submit_review 结果。
+
+        ``ensure=False`` 用于先评后做的预检回合（预检指令已由 dispatch 落库；
+        ensure 的幂等只看「末条是否同内容 user」，此刻末条是 KIND_START 事件，
+        再 ensure 会重复落——2026-11-25 已踩过的坑）。
+        """
+        catcher = _SubmitReviewCatcher()
+        handlers = dict(self.handlers)
+        handlers["submit_review"] = catcher
+        tools = self.tools + [{"name": "submit_review",
+                               "description": REVIEW_TOOL_SCHEMA["description"],
+                               "input_schema": REVIEW_TOOL_SCHEMA["input_schema"]}]
+        order = build_review_order(
+            self.review_skill, self.artifact_dir, self.task, self.criteria, self.threshold,
+            self.review_rounds, phase=phase, review_scope=self.review_scope,
+        )
+        if ensure:
+            self.store.ensure_message_user(self.session_id, order)
+        outcome, emitter = await _run_turn(
+            self.store, self.session_id, order, runtime=self.runtime, workdir=self.workdir,
+            provider=self.review_provider, model=self.review_model, tools=tools,
+            handlers=handlers, skills_loader=self.skills_loader, system_extra=self.system_extra,
+            interrupt=self.interrupt, tracer=self.tracer, max_tool_rounds=self.review_rounds,
+            keep_tools_on_force=("submit_review",),
+        )
+        self.spent += sum_usage(emitter.usages)
+        label = "预检" if phase == PHASE_PRE_REVIEW else "评审"
+        if catcher.result is None:
+            return ReviewResult(
+                score=None, passed=False, kind="failed", phase=phase,
+                error=(f"{label}回合未调用 submit_review 就结束。{('错误：' + outcome.error) if outcome.error else '员工最后说：' + (emitter.get_full_text() or '（无）')[:300]}"),
+            )
+        try:
+            r = _review_result_from_input(catcher.result, self.threshold)
+            r.phase = phase
+            return r
+        except ValueError as e:
+            return ReviewResult(score=None, passed=False, kind="failed", phase=phase, error=str(e))
+
+
+def _pick_review_provider(cfg: dict, depth: str, provider, model):
+    """评审模型清单按序尝试（空清单 = 工作模型）。"""
+    rp, rm = provider, model
+    for pid in cfg.get("review_model_presets") or []:
+        p = _preset_or_none(pid)
+        if p is not None:
+            try:
+                rp = _make_provider(p, depth)
+                rm = p.get("model_id") or ""
+                break
+            except Exception as e:  # noqa: BLE001
+                logger.warning("review preset %s unusable: %s", pid, e)
+    return rp, rm
+
+
 async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str,
-                system_extra: str) -> None:
-    """派活主循环（后台 task）：工作回合 → 评审回合 → 返工指令，直至结局。"""
+                system_extra: str, pre_review_message: str = "") -> None:
+    """派活主循环（后台 task）：按工作模式分支。
+
+    work_first：工作回合 → 评审回合 → 返工指令，直至结局。
+    review_first（ADR-0066）：预检 → （零 issues 且达标则直接结束）修复 → 复审 → 返工…
+    """
     from doclens.web_v2.deps import get_agent, get_sessions_store
     from planify.core.llm.trace import LLMTracer
     store = get_sessions_store()
@@ -716,6 +925,8 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
     provider = _make_provider(work_preset, depth)
     model = work_preset.get("model_id") or ""
 
+    mode = cfg.get("work_mode") or MODE_WORK_FIRST
+    review_scope = cfg.get("review_scope") or ""
     threshold = int(cfg.get("score_threshold") or 90)
     max_iter = int(cfg.get("max_iterations") or 5)
     budget = int(cfg.get("token_budget") or 0)
@@ -731,7 +942,12 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
     if review_skill:
         skill_names.add(review_skill)
     base_handlers = {k: v for k, v in runtime.tool_handlers.items() if k in allowed}
-    base_handlers = bind_write_boundary(base_handlers, artifact_dir, workdir)
+    if mode == MODE_REVIEW_FIRST:
+        # 问题导向写入（ADR-0066）：写入边界 = 知识库工作目录；
+        # 「只改 issues 相关位置」是提示词约束，改动面由复审 diff 核实。
+        base_handlers = bind_write_boundary(base_handlers, workdir, workdir)
+    else:
+        base_handlers = bind_write_boundary(base_handlers, artifact_dir, workdir)
     loader = internal_skill_loader()
     if loader is None:
         raise DispatchError("内部技能库不存在", "SKILL_MISSING", 400)
@@ -746,106 +962,35 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
 
     interrupt = state.interrupt
     tracer = LLMTracer.create(label="employee", session_key=session_id, workdir=agent.workdir)
+    review_provider, review_model = _pick_review_provider(cfg, depth, provider, model)
+    runner = _TurnRunner(
+        store, session_id, runtime=runtime, workdir=workdir, provider=provider, model=model,
+        tools=base_tools, handlers=base_handlers, skills_loader=loader, system_extra=system_extra,
+        interrupt=interrupt, tracer=tracer, max_rounds=max_rounds, review_rounds=review_rounds,
+        review_provider=review_provider, review_model=review_model, review_skill=review_skill,
+        task=task, criteria=criteria, threshold=threshold, artifact_dir=artifact_dir,
+        review_scope=review_scope,
+    )
 
     store.append_event(session_id, KIND_START, {
         "employee_id": state.employee_id, "employee_name": state.employee_name,
         "artifact_dir": artifact_dir.as_posix(), "threshold": threshold,
         "max_iterations": max_iter, "token_budget": budget, "task": task,
+        "work_mode": mode, "review_scope": review_scope,
     })
     outcome: str = OUTCOME_INTERRUPTED
     final_score: Optional[int] = None
     last_review: Optional[ReviewResult] = None
-    spent = 0
     try:
-        for i in range(1, max_iter + 1):
-            if interrupt.is_set():
-                outcome = OUTCOME_STOPPED
-                break
-            state.iteration = i
-            # ---- 工作回合 ----
-            if i == 1:
-                message = first_message
-            else:
-                assert last_review is not None
-                message = build_rework_order(last_review, threshold, artifact_dir)
-                if budget and spent * 5 >= budget * 4:
-                    message = build_budget_warning(spent, budget) + message
-                store.ensure_message_user(session_id, message)
-            round_outcome, emitter = await _run_turn(
-                store, session_id, message, runtime=runtime, workdir=workdir, provider=provider,
-                model=model, tools=base_tools, handlers=base_handlers, skills_loader=loader,
-                system_extra=system_extra, interrupt=interrupt, tracer=tracer,
-                max_tool_rounds=max_rounds,
+        if mode == MODE_REVIEW_FIRST:
+            outcome, final_score = await _loop_review_first(
+                state, runner, first_message, pre_review_message, budget,
+                max_iter, artifact_dir, review_scope,
             )
-            spent += sum_usage(emitter.usages)
-            if interrupt.is_set():
-                outcome = OUTCOME_STOPPED
-                break
-            if round_outcome.error:
-                last_review = ReviewResult(score=None, passed=False, kind="failed",
-                                           error=f"工作回合失败：{round_outcome.error}")
-                store.append_event(session_id, KIND_REVIEW, last_review.to_payload(i, threshold))
-                outcome = OUTCOME_REVIEW_FAILED
-                break
-            if budget and spent >= budget:
-                outcome = OUTCOME_BUDGET
-                break
-            # ---- 评审回合 ----
-            catcher = _SubmitReviewCatcher()
-            review_handlers = dict(base_handlers)
-            review_handlers["submit_review"] = catcher
-            review_tools = base_tools + [{"name": "submit_review",
-                                          "description": REVIEW_TOOL_SCHEMA["description"],
-                                          "input_schema": REVIEW_TOOL_SCHEMA["input_schema"]}]
-            review_provider, review_model = provider, model
-            for pid in cfg.get("review_model_presets") or []:
-                p = _preset_or_none(pid)
-                if p is not None:
-                    try:
-                        review_provider = _make_provider(p, depth)
-                        review_model = p.get("model_id") or ""
-                        break
-                    except Exception as e:  # noqa: BLE001
-                        logger.warning("review preset %s unusable: %s", pid, e)
-            order = build_review_order(review_skill, artifact_dir, task, criteria, threshold,
-                                       review_rounds)
-            store.ensure_message_user(session_id, order)
-            review_outcome, review_emitter = await _run_turn(
-                store, session_id, order, runtime=runtime, workdir=workdir,
-                provider=review_provider, model=review_model, tools=review_tools,
-                handlers=review_handlers, skills_loader=loader, system_extra=system_extra,
-                interrupt=interrupt, tracer=tracer, max_tool_rounds=review_rounds,
-                keep_tools_on_force=("submit_review",),
-            )
-            spent += sum_usage(review_emitter.usages)
-            if interrupt.is_set():
-                outcome = OUTCOME_STOPPED
-                break
-            if catcher.result is None:
-                last_review = ReviewResult(
-                    score=None, passed=False, kind="failed",
-                    error=(f"评审回合未调用 submit_review 就结束。{('错误：' + review_outcome.error) if review_outcome.error else '员工最后说：' + (review_emitter.get_full_text() or '（无）')[:300]}"),
-                )
-                store.append_event(session_id, KIND_REVIEW, last_review.to_payload(i, threshold))
-                outcome = OUTCOME_REVIEW_FAILED
-                break
-            try:
-                last_review = _review_result_from_input(catcher.result, threshold)
-            except ValueError as e:
-                last_review = ReviewResult(score=None, passed=False, kind="failed", error=str(e))
-                store.append_event(session_id, KIND_REVIEW, last_review.to_payload(i, threshold))
-                outcome = OUTCOME_REVIEW_FAILED
-                break
-            store.append_event(session_id, KIND_REVIEW, last_review.to_payload(i, threshold))
-            if last_review.score is not None and last_review.score >= threshold:
-                outcome, final_score = OUTCOME_PASSED, last_review.score
-                break
-            if budget and spent >= budget:
-                outcome = OUTCOME_BUDGET
-                break
         else:
-            outcome = OUTCOME_EXHAUSTED
-            final_score = last_review.score if last_review is not None else None
+            outcome, final_score = await _loop_work_first(
+                state, runner, first_message, budget, max_iter, artifact_dir,
+            )
         if (state.stop_requested or interrupt.is_set()) and outcome != OUTCOME_PASSED:
             outcome = OUTCOME_STOPPED
     except asyncio.CancelledError:
@@ -861,7 +1006,7 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
     finally:
         store.append_event(session_id, KIND_END, {
             "outcome": outcome, "score": final_score, "iterations": state.iteration,
-            "employee_id": state.employee_id, "tokens_spent": spent, "token_budget": budget,
+            "employee_id": state.employee_id, "tokens_spent": runner.spent, "token_budget": budget,
         })
         with _lock:
             _active.pop(session_id, None)
@@ -870,7 +1015,125 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         except Exception:  # noqa: BLE001
             pass
         logger.info("[employee:%s] assignment %s ended: %s score=%s tokens=%s/%s",
-                    state.employee_name, session_id, outcome, final_score, spent, budget)
+                    state.employee_name, session_id, outcome, final_score, runner.spent, budget)
+
+
+async def _loop_work_first(state, runner: _TurnRunner, first_message: str, budget: int,
+                           max_iter: int, artifact_dir: Path) -> tuple[str, Optional[int]]:
+    """先做后评：工作 → 评审 → 返工，直至结局。"""
+    store, session_id, threshold = runner.store, runner.session_id, runner.threshold
+    last_review: Optional[ReviewResult] = None
+    outcome: str = OUTCOME_EXHAUSTED
+    for i in range(1, max_iter + 1):
+        if runner.interrupt.is_set():
+            outcome = OUTCOME_STOPPED
+            break
+        state.iteration = i
+        # ---- 工作回合 ----
+        if i == 1:
+            message = first_message
+            ensure = False
+        else:
+            assert last_review is not None
+            message = build_rework_order(last_review, threshold, artifact_dir)
+            if budget and runner.spent * 5 >= budget * 4:
+                message = build_budget_warning(runner.spent, budget) + message
+            ensure = True
+        round_outcome, _emitter = await runner.work(message, ensure=ensure)
+        if runner.interrupt.is_set():
+            outcome = OUTCOME_STOPPED
+            break
+        if round_outcome.error:
+            last_review = ReviewResult(score=None, passed=False, kind="failed",
+                                       error=f"工作回合失败：{round_outcome.error}")
+            store.append_event(session_id, KIND_REVIEW, last_review.to_payload(i, threshold))
+            outcome = OUTCOME_REVIEW_FAILED
+            break
+        if budget and runner.spent >= budget:
+            outcome = OUTCOME_BUDGET
+            break
+        # ---- 评审回合 ----
+        last_review = await runner.review(PHASE_REVIEW)
+        if runner.interrupt.is_set():
+            outcome = OUTCOME_STOPPED
+            break
+        store.append_event(session_id, KIND_REVIEW, last_review.to_payload(i, threshold))
+        if last_review.kind == "failed":
+            outcome = OUTCOME_REVIEW_FAILED
+            break
+        if last_review.score is not None and last_review.score >= threshold:
+            return OUTCOME_PASSED, last_review.score
+        if budget and runner.spent >= budget:
+            outcome = OUTCOME_BUDGET
+            break
+    return outcome, last_review.score if last_review is not None else None
+
+
+async def _loop_review_first(state, runner: _TurnRunner, first_message: str,
+                             pre_review_message: str, budget: int, max_iter: int,
+                             artifact_dir: Path, review_scope: str) -> tuple[str, Optional[int]]:
+    """先评后做（ADR-0066）：预检 → 修复 → 复审 → 返工…。
+
+    预检指令在 dispatch 已落库（紧跟首条派活说明、中间不跑模型），故预检回合
+    直接以 ``pre_review_message`` 为 message 跑，不重复 ensure。
+    """
+    store, session_id, threshold = runner.store, runner.session_id, runner.threshold
+    last_review: Optional[ReviewResult] = None
+    # ---- 预检（第 0 步，不计迭代；预检指令已由 dispatch 落库，不重复 ensure）----
+    pre = await runner.review(PHASE_PRE_REVIEW, ensure=False)
+    if runner.interrupt.is_set():
+        return OUTCOME_STOPPED, None
+    store.append_event(session_id, KIND_REVIEW, pre.to_payload(0, threshold))
+    if pre.kind == "failed":
+        return OUTCOME_REVIEW_FAILED, None
+    # 无问题即达标：零 issues 且分数 ≥ 阈值 → 直接结束，不修复不复审
+    if not pre.issues and pre.score is not None and pre.score >= threshold:
+        return OUTCOME_PASSED, pre.score
+    if budget and runner.spent >= budget:
+        return OUTCOME_BUDGET, None
+    last_review = pre
+    outcome: str = OUTCOME_EXHAUSTED
+    for i in range(1, max_iter + 1):
+        if runner.interrupt.is_set():
+            outcome = OUTCOME_STOPPED
+            break
+        state.iteration = i
+        # ---- 修复回合（首轮 = fix-order，后续 = rework-order）----
+        if i == 1:
+            message = build_fix_order(pre, artifact_dir)
+        else:
+            assert last_review is not None
+            message = build_rework_order(last_review, threshold, artifact_dir)
+            if budget and runner.spent * 5 >= budget * 4:
+                message = build_budget_warning(runner.spent, budget) + message
+        round_outcome, _emitter = await runner.work(message, ensure=True)
+        if runner.interrupt.is_set():
+            outcome = OUTCOME_STOPPED
+            break
+        if round_outcome.error:
+            last_review = ReviewResult(score=None, passed=False, kind="failed",
+                                       error=f"修复回合失败：{round_outcome.error}")
+            store.append_event(session_id, KIND_REVIEW, last_review.to_payload(i, threshold))
+            outcome = OUTCOME_REVIEW_FAILED
+            break
+        if budget and runner.spent >= budget:
+            outcome = OUTCOME_BUDGET
+            break
+        # ---- 复审 ----
+        last_review = await runner.review(PHASE_REVIEW)
+        if runner.interrupt.is_set():
+            outcome = OUTCOME_STOPPED
+            break
+        store.append_event(session_id, KIND_REVIEW, last_review.to_payload(i, threshold))
+        if last_review.kind == "failed":
+            outcome = OUTCOME_REVIEW_FAILED
+            break
+        if last_review.score is not None and last_review.score >= threshold:
+            return OUTCOME_PASSED, last_review.score
+        if budget and runner.spent >= budget:
+            outcome = OUTCOME_BUDGET
+            break
+    return outcome, last_review.score if last_review is not None else None
 
 
 def _internal_load_skill_handler(loader, runtime):
@@ -930,27 +1193,60 @@ def dispatch(employee: dict, task: str) -> dict:
 
     agent = get_agent()
     workdir = Path(agent.workdir)
+    mode = employee.get("work_mode") or MODE_WORK_FIRST
+    review_scope = (employee.get("review_scope") or "").strip()
+
+    # 先评后做：审查范围必填且派活时校验存在（不存在 = 配置悬空，明确失败）
+    if mode == MODE_REVIEW_FIRST:
+        if not review_scope:
+            raise DispatchError("先评后做模式需配置审查范围", "SCOPE_MISSING", 400)
+        scope_path = Path(review_scope)
+        scope_abs = scope_path if scope_path.is_absolute() else workdir / scope_path
+        if not scope_abs.is_dir():
+            raise DispatchError(f"审查范围目录不存在：{review_scope}", "SCOPE_MISSING", 400)
+        if employee.get("template_path"):
+            # 既有对象不需要底稿；配了也不使用（表单已隐藏，这里只兜底）
+            logger.info("[employee] review_first ignores template_path for %s", employee.get("name"))
 
     artifact_dir = assignment_dir(workdir, employee["artifact_root"], task)
     artifact_dir.mkdir(parents=True, exist_ok=True)
     (artifact_dir / SCRATCH_SUBDIR).mkdir(exist_ok=True)
-    try:
-        has_template, _template_names = _copy_template(employee.get("template_path"), artifact_dir, workdir)
-    except DispatchError:
-        shutil.rmtree(artifact_dir, ignore_errors=True)
-        raise
+    has_template = False
+    if mode != MODE_REVIEW_FIRST:
+        try:
+            has_template, _template_names = _copy_template(
+                employee.get("template_path"), artifact_dir, workdir)
+        except DispatchError:
+            shutil.rmtree(artifact_dir, ignore_errors=True)
+            raise
 
     session_id = _new_session(employee, task)
+    is_git_repo = (workdir / ".git").exists()
 
     system_extra = build_system_extra(
         employee.get("prompt") or "", workdir, artifact_dir, employee.get("skills_allow") or [],
+        mode=mode, review_scope=review_scope,
     )
     brief = build_brief(
         task, artifact_dir, has_template,
         int(employee.get("score_threshold") or 90), employee.get("review_criteria") or "",
         int(employee.get("max_iterations") or 5),
+        mode=mode, review_scope=review_scope, is_git_repo=is_git_repo,
     )
-    get_sessions_store().ensure_message_user(session_id, brief)
+    store = get_sessions_store()
+    store.ensure_message_user(session_id, brief)
+
+    # 先评后做：预检指令紧跟派活说明连续落库、中间不跑模型（ADR-0066）
+    pre_review_message = ""
+    if mode == MODE_REVIEW_FIRST:
+        pre_review_message = build_review_order(
+            employee.get("review_skill") or "", artifact_dir, task,
+            employee.get("review_criteria") or "",
+            int(employee.get("score_threshold") or 90),
+            int(employee.get("review_tool_rounds") or 0),
+            phase=PHASE_PRE_REVIEW, review_scope=review_scope,
+        )
+        store.ensure_message_user(session_id, pre_review_message)
 
     interrupt = register_interrupt(session_id)
     state = AssignmentState(
@@ -971,7 +1267,8 @@ def dispatch(employee: dict, task: str) -> dict:
 
     # 配置快照：整个派活按此刻的员工配置运行
     cfg = {k: (list(v) if isinstance(v, list) else v) for k, v in employee.items()}
-    task_obj = loop.create_task(_loop(state, cfg, task, brief, system_extra))
+    task_obj = loop.create_task(
+        _loop(state, cfg, task, brief, system_extra, pre_review_message))
 
     if not try_register(session_id, task_obj):
         task_obj.cancel()

@@ -110,6 +110,11 @@ def _decorate(emp: dict) -> dict:
     out = {k: emp.get(k) for k in ("id", "name", "created_at", "updated_at", *_FIELDS)}
     if out.get("enabled") is None:
         out["enabled"] = True
+    # 工作模式缺省兜底（ADR-0066）：旧员工无此字段 = 先做后评，零迁移
+    if not out.get("work_mode"):
+        out["work_mode"] = "work_first"
+    if out.get("review_scope") is None:
+        out["review_scope"] = None
     llm_ids = _llm_preset_ids()
     out["model_missing"] = out.get("model_preset_id") not in llm_ids
     review_list = out.get("review_model_presets") or []

@@ -35,6 +35,13 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
     .emp-row.off { opacity: 0.5; }
     .emp-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
     .emp-name { font-size: var(--cortex-fs-sm); font-weight: 600; }
+    .mode-badge {
+      display: inline-block; margin-left: var(--cortex-space-2);
+      padding: 0 6px; border-radius: var(--cortex-radius-sm);
+      font-size: var(--cortex-fs-xs); font-weight: 500;
+      background: var(--cortex-primary-soft); color: var(--cortex-primary);
+      vertical-align: middle;
+    }
     .emp-desc { font-size: var(--cortex-fs-xs); color: var(--cortex-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     /* 启用开关（复用 mcp-servers-section 的 .toggle 视觉语言） */
     .toggle { position: relative; width: 34px; height: 20px; flex-shrink: 0; cursor: pointer; }
@@ -95,7 +102,9 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
       <div class="emp-row ${e.enabled ? "" : "off"}">
         <doclens-icon name="user-round" title="数字员工"></doclens-icon>
         <div class="emp-main">
-          <div class="emp-name">${e.name}</div>
+          <div class="emp-name">${e.name}${e.work_mode === "review_first"
+            ? html`<span class="mode-badge" title="先评后做：预检 → 修复 → 复审（可修改审查范围外的问题相关文件）">先评后做</span>`
+            : nothing}</div>
           <div class="emp-desc">${e.description || "（无描述）"}</div>
         </div>
         <label class="toggle" title=${e.enabled ? `停用「${e.name}」` : `启用「${e.name}」`}>

@@ -85,24 +85,34 @@ export class ReviewCard extends LitElement {
   @property({ attribute: false }) review!: ReviewEvent;
   /** 返工指令原文（折叠在卡内） */
   @property({ attribute: false }) rework: ChatMessage | null = null;
+  /** 预检指令原文（先评后做，折叠在预检卡内） */
+  @property({ attribute: false }) preOrder: ChatMessage | null = null;
+  /** 修复指令原文（先评后做，折叠在预检卡内） */
+  @property({ attribute: false }) fixOrder: ChatMessage | null = null;
   @state() private _open = false;
 
   render() {
     const r = this.review;
-    const kindCls = r.kind === "failed" ? "error" : r.passed ? "passed" : "failed-pass";
-    const icon = r.kind === "failed" ? "alert-triangle" : r.passed ? "badge-check" : r.kind === "no_artifact" ? "clipboard-check" : "gauge";
-    const verdict =
-      r.kind === "failed" ? "评审失败"
+    const isPre = r.phase === "pre_review";
+    const kindCls = r.kind === "failed" ? "error" : isPre ? "" : r.passed ? "passed" : "failed-pass";
+    const icon = r.kind === "failed" ? "alert-triangle" : isPre ? "search" : r.passed ? "badge-check" : r.kind === "no_artifact" ? "clipboard-check" : "gauge";
+    const issueCount = r.issues?.length ?? 0;
+    // 预检分数不判结局：徽标换成「无问题 / N 个问题」，不做达标判定
+    const verdict = r.kind === "failed"
+      ? (isPre ? "预检失败" : "评审失败")
+      : isPre
+        ? (issueCount === 0 ? "无问题" : `${issueCount} 个问题`)
         : r.kind === "no_artifact" ? "无产物"
           : r.passed ? "达标" : "未达标";
+    const title = isPre ? "预检" : `评审 · 第 ${r.iteration} 轮`;
     return html`
       <div class="card ${kindCls}">
         <div class="head">
           <doclens-icon name=${icon}></doclens-icon>
-          <span class="title">评审 · 第 ${r.iteration} 轮</span>
+          <span class="title">${title}</span>
           <span class="verdict">${verdict}</span>
           ${r.score !== null && r.score !== undefined
-            ? html`<span class="score">${r.score}<span class="thr"> / ${r.threshold}</span></span>`
+            ? html`<span class="score">${r.score}${isPre ? "" : html`<span class="thr"> / ${r.threshold}</span>`}</span>`
             : null}
         </div>
         ${r.summary ? html`<p class="summary">${r.summary}</p>` : null}
@@ -130,6 +140,18 @@ export class ReviewCard extends LitElement {
           ? html`<details ?open=${false} @toggle=${(e: Event) => (this._open = (e.target as HTMLDetailsElement).open)}>
               <summary><doclens-icon name=${this._open ? "chevron-up" : "chevron-down"}></doclens-icon>查看发给员工的返工指令</summary>
               <pre>${this.rework.content}</pre>
+            </details>`
+          : null}
+        ${this.preOrder
+          ? html`<details ?open=${false} @toggle=${(e: Event) => (this._open = (e.target as HTMLDetailsElement).open)}>
+              <summary><doclens-icon name=${this._open ? "chevron-up" : "chevron-down"}></doclens-icon>查看发给员工的预检指令</summary>
+              <pre>${this.preOrder.content}</pre>
+            </details>`
+          : null}
+        ${this.fixOrder
+          ? html`<details ?open=${false} @toggle=${(e: Event) => (this._open = (e.target as HTMLDetailsElement).open)}>
+              <summary><doclens-icon name=${this._open ? "chevron-up" : "chevron-down"}></doclens-icon>查看发给员工的修复指令</summary>
+              <pre>${this.fixOrder.content}</pre>
             </details>`
           : null}
       </div>
