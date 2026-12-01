@@ -32,6 +32,11 @@ employee_presets/
       image-prompt-writing/SKILL.md   # → 配图提示词.md（含 references/style-vocabulary.md）
       platform-formats/SKILL.md       # → 平台稿.md
       review-social-media/SKILL.md    # 评审技能（新写）
+  code-fixer/
+    employee.json                     # work_mode=review_first（先评后做）
+    skills/
+      code-review/SKILL.md            # 评审技能（预检/复审共用；合并上游三技能方法论）
+      code-fix/SKILL.md               # 修复技能（新写——上游 code-reviewer 不改代码）
 ```
 
 技能为**单层单语（zh）**，与内部技能库（`~/.doclens/employee_skills/<名>/SKILL.md`）同构，
@@ -44,8 +49,9 @@ copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各�
 | 归宿 | 角色 | 理由 |
 |---|---|---|
 | **已移植为员工** | researcher、social-media | 产物是有独立价值的 md 文档；质量可结构化评审；无人值守可完成 |
+| **已移植为先评后做员工** | code-reviewer → code-fixer | **先评后做解锁了「产物即判断」类角色**（2026-12-01）：先做后评下它无交付物可评，先评后做下产物 = 对既有代码的修复（真实改动），预检的判断变成修复清单。只迁方法论（审查清单/安全审查/缺陷记录纪律），persona 重写（上游「我不改代码」与修复互斥），改名 code-fixer |
 | 可迁，未做 | qa-engineer、data-analyst、copywriter | qa 产物全是文档、有「未执行」合法出口；copywriter 与 social-media 重叠待定 |
-| 不适合员工模型 | code-reviewer（产物即判断）、fullstack-dev（要改用户代码树）、personal-assistant（对话助手形态，todo-followup 依赖 Pi Bot 工具） | 方法论可拆作对话技能或评审技能骨架 |
+| 不适合员工模型 | fullstack-dev（要改用户代码树）、personal-assistant（对话助手形态，todo-followup 依赖 Pi Bot 工具） | 方法论可拆作对话技能或评审技能骨架 |
 | 暂缓 | presentation-designer | 技能核心是 Office 工具操作流程，md-only 下无意义 |
 | 不迁 | plugin-builder（Pi Bot 产品绑定）、general-assistant（空壳）、default（团队兜底） | |
 
@@ -65,6 +71,19 @@ copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各�
 | `review_tool_rounds` | `7` | 真机验证配置；评审技能也限最多 7 次工具调用 |
 | `review_criteria` | 跨产物的研究纪律 | 用户可改；分类型的检查清单在评审技能里，不在此 |
 | `template_path` | `null` | 无模板 |
+
+**code-fixer（先评后做）字段差异**：
+| 字段 | 模板值 | 说明 |
+|---|---|---|
+| `work_mode` | `review_first` | 预检 → 修复 → 复审 |
+| `review_scope` | `null` | **本期忽略**——审查范围固定 = 知识库工作目录（ADR-0066 修订）；派活时从任务文本提取目录的三层解析留待以后 |
+| `artifact_root` | `员工产物/code-fixer` | **工作台**（预检报告/笔记/tmp），不是交付物——交付物是对既有代码的修改 |
+| `skills_allow` | `["code-fix"]` | 修复技能（工作回合用） |
+| `review_skill` | `code-review` | 预检/复审共用同一技能 |
+| `thinking_depth` | `medium` | 审查 + 修复需要推理 |
+| `score_threshold` | `85` | 预检分数不判结局（零 issues 且 ≥85 直接达标）；复审 ≥85 才达标 |
+| `token_budget` | `2000000` | 本地审查 + 修复，比联网研究省 |
+| 写入权限 | 整个工作目录 | 先评后做 = 问题导向写入：审查说哪里有问题就可改哪里，复审 diff 核实改动面 |
 
 ## 真机验证记录
 
