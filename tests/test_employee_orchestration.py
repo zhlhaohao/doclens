@@ -1,0 +1,181 @@
+"""数字员工会话编排服务与工具（ADR-0067）。"""
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from doclens.web_v2 import employee_runner as er
+from doclens.web_v2 import employee_service as svc
+from doclens.web_v2 import employee_tools
+from doclens.web_v2 import employees_store as es
+from doclens.web_v2.sessions_store import SessionsStore, SessionSummary, SessionType
+
+
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path, monkeypatch):
+    monkeypatch.setattr(es, "get_global_cortex_dir", lambda: tmp_path / "global")
+    er._active.clear()
+    yield
+    er._active.clear()
+
+
+def _session(store, sid="a1", mode=er.SESSION_MODE):
+    now = datetime.now(timezone.utc)
+    store.create(SessionSummary(id=sid, type=SessionType.CHAT, title="t", preview="",
+                                mode=mode, created_at=now, updated_at=now))
+
+
+def _assignment(store, sid="a1", *, outcome=er.OUTCOME_PASSED, scope="session:main", key="research-1"):
+    _session(store, sid)
+    store.append_event(sid, er.KIND_START, {
+        "employee_id": "e1", "employee_name": "researcher", "artifact_dir": "员工产物/a1",
+        "work_mode": er.MODE_WORK_FIRST, "origin_scope": scope, "request_id": key,
+    })
+    if outcome is not None:
+        store.append_event(sid, er.KIND_END, {
+            "employee_id": "e1", "outcome": outcome, "score": 95 if outcome == er.OUTCOME_PASSED else 70,
+            "iterations": 2, "tokens_spent": 123, "token_budget": 1000,
+        })
+
+
+def test_capability_summary_exposes_skills_not_private_configuration(tmp_path, monkeypatch):
+    root = tmp_path / "global" / "employee_skills" / "paper-survey"
+    root.mkdir(parents=True)
+    (root / "SKILL.md").write_text("---\nname: paper-survey\ndescription: 论文检索与综述\n---\n", encoding="utf-8")
+    review = root.parent / "paper-review"
+    review.mkdir()
+    (review / "SKILL.md").write_text("---\nname: paper-review\ndescription: 秘密评审法\n---\n", encoding="utf-8")
+    monkeypatch.setattr("doclens.web_v2.presets_store.list_presets", lambda kind=None: [{"id": "p1", "kind": "llm"}])
+    from doclens.web_v2.models.employee import EmployeeCreate
+    es.create_employee(EmployeeCreate(
+        name="researcher", description="研究员", prompt="私有提示词", model_preset_id="p1",
+        artifact_root="员工产物/research", review_criteria="私有标准", review_skill="paper-review",
+        skills_allow=["paper-survey"],
+    ))
+    result = svc.list_employees()
+    emp = result["employees"][0]
+    assert emp["skills"] == [{"name": "paper-survey", "description": "论文检索与综述"}]
+    assert emp["available"] is True and emp["work_mode"] == er.MODE_WORK_FIRST
+    serialized = json.dumps(result, ensure_ascii=False)
+    assert "私有提示词" not in serialized and "秘密评审法" not in serialized
+    assert "review_skill" not in emp and "model_preset_id" not in emp and "tools_allow" not in emp
+
+
+def test_get_assignment_structures_delivery_and_unqualified_state(tmp_path, monkeypatch):
+    store = SessionsStore(tmp_path / "sessions.db")
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
+    _assignment(store, outcome=er.OUTCOME_EXHAUSTED)
+    store.append_event("a1", er.KIND_REVIEW, {"score": 70, "issues": ["缺来源"], "summary": "未完成"})
+    store.append_event("a1", er.KIND_DELIVERY, {
+        "summary": "部分调研", "deliverables": [{"path": "papers.md", "exists": True}],
+        "modified_files": [], "verified": True,
+    })
+    result = svc.get_assignment("a1")
+    json.dumps(result)  # MCP/主会话工具必须可直接序列化（含时间戳）
+    assert result["status"] == "failed" and result["qualified"] is False
+    assert result["unqualified_delivery"] is True and result["delivery_verified"] is True
+    assert result["deliverables"][0]["path"] == "papers.md"
+    assert result["latest_review"]["issues"] == ["缺来源"] and result["tokens_spent"] == 123
+
+
+def test_idempotent_lookup_covers_completed_assignments(tmp_path, monkeypatch):
+    store = SessionsStore(tmp_path / "sessions.db")
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
+    _assignment(store)
+    found = svc.find_assignment("session:main", "research-1")
+    assert found["assignment_id"] == "a1"
+    assert svc.find_assignment("session:other", "research-1") is None
+    assert svc.find_assignment("session:main", "research-2") is None
+
+
+def test_dispatch_validates_request_key_before_employee(tmp_path, monkeypatch):
+    store = SessionsStore(tmp_path / "sessions.db")
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
+    with pytest.raises(er.DispatchError) as exc:
+        asyncio.run(svc.dispatch_employee("e1", "task", request_id="bad key", origin_scope="session:s"))
+    assert exc.value.code == "INVALID_REQUEST_ID"
+
+
+def test_wait_timeout_does_not_stop_assignment(tmp_path, monkeypatch):
+    store = SessionsStore(tmp_path / "sessions.db")
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
+    _assignment(store, outcome=None)
+    state = er.AssignmentState(session_id="a1", employee_id="e1", employee_name="r",
+                               artifact_dir=Path("a"), started_at="now")
+    er._active["a1"] = state
+    result = asyncio.run(svc.wait_assignment("a1", 0))
+    assert result["status"] == "running" and not state.stop_requested
+    with pytest.raises(er.DispatchError) as exc:
+        asyncio.run(svc.wait_assignment("a1", 61))
+    assert exc.value.code == "INVALID_TIMEOUT"
+
+
+def test_origin_cascade_stops_only_owned_running_assignments(tmp_path, monkeypatch):
+    store = SessionsStore(tmp_path / "sessions.db")
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
+    _assignment(store, "mine", outcome=None, scope="session:main")
+    _assignment(store, "other", outcome=None, scope="session:other")
+    _assignment(store, "done", outcome=er.OUTCOME_PASSED, scope="session:main")
+    stopped = []
+    monkeypatch.setattr(er, "stop", lambda sid: stopped.append(sid) or True)
+    assert svc.stop_for_origin("main") == ["mine"]
+    assert stopped == ["mine"]
+
+
+def test_orchestrator_activation_uses_persistent_history():
+    assert svc.orchestration_active([], "employee-orchestrator")
+    assert svc.orchestration_active([{"content": '<loaded-skill name="employee-orchestrator">x'}])
+    assert svc.orchestration_active([{"content": '<slash-skill-hint name="employee-orchestrator">'}])
+    assert not svc.orchestration_active([{"content": "普通消息"}], "")
+
+
+def test_bound_tool_returns_json_and_structured_errors(monkeypatch):
+    handlers = {}
+    employee_tools.bind_handlers(handlers, "main")
+    monkeypatch.setattr(svc, "list_employees", lambda: {"employees": [{"name": "研究员"}]})
+    result = json.loads(asyncio.run(handlers["list_employees"]()))
+    assert result["employees"][0]["name"] == "研究员"
+
+    def missing(assignment_id):
+        raise er.DispatchError("不存在", "ASSIGNMENT_NOT_FOUND", 404)
+    monkeypatch.setattr(svc, "get_assignment", missing)
+    error = json.loads(asyncio.run(handlers["get_assignment"]("missing")))["error"]
+    assert error["code"] == "ASSIGNMENT_NOT_FOUND" and error["status"] == 404
+
+
+def test_main_session_tool_binding_does_not_mutate_shared_handlers(monkeypatch):
+    shared = {"read_file": lambda: "ok"}
+    private = dict(shared)
+    employee_tools.bind_handlers(private, "main")
+    assert set(private) - set(shared) == {
+        "list_employees", "dispatch_employee", "get_assignment", "wait_assignment", "stop_assignment",
+    }
+    assert shared == {"read_file": shared["read_file"]}
+    names = {t["name"] for t in employee_tools.tool_definitions()}
+    assert "dispatch_employee" in names and "stop_assignment" in names
+
+
+def test_delivery_validation_checks_paths(tmp_path):
+    (tmp_path / "ok.md").write_text("ok", encoding="utf-8")
+    result = er.validate_delivery_declaration(tmp_path, {
+        "summary": "done", "deliverables": [
+            {"path": "ok.md", "description": "报告"},
+            {"path": "missing.md", "description": "不存在"},
+            {"path": "../outside.md", "description": "越界"},
+        ], "modified_files": ["ok.md"],
+    })
+    assert result["verified"] is False
+    assert result["deliverables"][0]["exists"] is True
+    assert result["deliverables"][1]["exists"] is False
+    assert result["deliverables"][2]["error"] == "路径超出知识库工作目录"
+    assert result["modified_files"] == [{"path": "ok.md", "exists": True}]
+
+
+def test_employee_tools_are_forbidden_to_employees():
+    for tool in employee_tools.tool_definitions():
+        assert tool["name"] in er.FORBIDDEN_TOOLS

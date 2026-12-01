@@ -116,19 +116,21 @@ def test_dispatch_delegates_and_maps_busy(monkeypatch):
     created = asyncio.run(api.create_employee(_req()))
     captured = {}
 
-    def fake_dispatch(emp, task):
+    def fake_prepare(emp, task, origin_scope, request_id):
         captured["emp"], captured["task"] = emp, task
+        captured["origin"] = {"origin_scope": origin_scope, "request_id": request_id}
         return {"session_id": "s1", "artifact_dir": "调研/x"}
 
-    monkeypatch.setattr(er, "dispatch", fake_dispatch)
+    monkeypatch.setattr(er, "prepare_dispatch", fake_prepare)
+    monkeypatch.setattr(er, "start_prepared_dispatch", lambda prepared: prepared)
     res = asyncio.run(api.dispatch_employee(created.id, EmployeeDispatchRequest(task="写报告")))
     assert res.session_id == "s1" and res.employee_id == created.id and res.artifact_dir == "调研/x"
     assert captured["emp"]["id"] == created.id and captured["task"] == "写报告"
 
-    def busy(emp, task):
+    def busy(emp, task, origin_scope, request_id):
         raise er.DispatchError("有进行中的派活", "EMPLOYEE_BUSY", 409)
 
-    monkeypatch.setattr(er, "dispatch", busy)
+    monkeypatch.setattr(er, "prepare_dispatch", busy)
     with pytest.raises(CortexAPIError) as ei:
         asyncio.run(api.dispatch_employee(created.id, EmployeeDispatchRequest(task="再来")))
     assert ei.value.status == 409 and ei.value.code == "EMPLOYEE_BUSY"
@@ -160,8 +162,9 @@ def test_enabled_toggle_and_dispatch_guard(monkeypatch):
 
     # 重新启用后可派活
     captured = {}
-    monkeypatch.setattr(er, "dispatch", lambda emp, task: captured.update(emp=emp) or
-                        {"session_id": "s2", "artifact_dir": "调研/y"})
+    monkeypatch.setattr(er, "prepare_dispatch", lambda emp, task, origin_scope, request_id:
+                        captured.update(emp=emp) or {"session_id": "s2", "artifact_dir": "调研/y"})
+    monkeypatch.setattr(er, "start_prepared_dispatch", lambda prepared: prepared)
     assert asyncio.run(api.dispatch_employee(created.id, EmployeeDispatchRequest(task="再来"))).session_id == "s2"
 
     with pytest.raises(CortexAPIError) as ei2:
@@ -187,7 +190,9 @@ def test_legacy_record_without_enabled_key_defaults_on(monkeypatch):
 
     emp = es.list_employees()[0]
     assert emp["enabled"] is True
-    monkeypatch.setattr(er, "dispatch", lambda emp, task: {"session_id": "s3", "artifact_dir": "z"})
+    monkeypatch.setattr(er, "prepare_dispatch", lambda emp, task, origin_scope, request_id:
+                        {"session_id": "s3", "artifact_dir": "z"})
+    monkeypatch.setattr(er, "start_prepared_dispatch", lambda prepared: prepared)
     assert asyncio.run(api.dispatch_employee(emp["id"], EmployeeDispatchRequest(task="x"))).session_id == "s3"
 
 
@@ -216,4 +221,4 @@ def test_delete_blocked_and_stop_when_running(monkeypatch):
     er._active.clear()
     assert asyncio.run(api.stop_employee(created.id)).stopped is False
     r204 = asyncio.run(api.running_assignment(created.id))
-    assert isinstance(r204, JSONResponse) and r204.status_code == 204
+    assert r204.status_code == 204 and not r204.body

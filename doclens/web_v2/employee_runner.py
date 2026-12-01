@@ -53,6 +53,7 @@ SESSION_MODE = "employee"          # sessions.mode 标记
 KIND_START = "assignment_start"
 KIND_REVIEW = "review"
 KIND_END = "assignment_end"
+KIND_DELIVERY = "delivery"
 REWORK_TAG = "rework-order"
 PRE_REVIEW_TAG = "pre-review-order"
 FIX_TAG = "fix-order"
@@ -65,12 +66,38 @@ MODE_REVIEW_FIRST = "review_first"
 PHASE_REVIEW = "review"
 PHASE_PRE_REVIEW = "pre_review"
 
+DELIVERY_TOOL_SCHEMA = {
+    "name": "submit_deliverables",
+    "description": (
+        "在工作回合完成交付后调用，申报交付物路径与用途。路径相对知识库工作目录；"
+        "先评后做还须列出实际修改的既有文件。此工具只负责交接，不代替后续评审。"
+    ),
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "summary": {"type": "string", "description": "一两句话说明交付内容"},
+            "deliverables": {
+                "type": "array", "items": {"type": "object", "properties": {
+                    "path": {"type": "string", "description": "相对知识库工作目录的文件或目录路径"},
+                    "kind": {"type": "string", "description": "产物类型或格式"},
+                    "description": {"type": "string", "description": "用途，供后续编排步骤使用"},
+                }, "required": ["path", "description"]},
+            },
+            "modified_files": {"type": "array", "items": {"type": "string"},
+                               "description": "先评后做实际修改的既有文件（相对工作目录）"},
+        },
+        "required": ["summary", "deliverables"],
+    },
+}
+
 #: 对全部数字员工无条件不可用的工具（ADR-0063）：向人提问、子代理、后台任务、
 #: 技能加载（走预加载）、团队协作、手动压缩、任务管理。
 FORBIDDEN_TOOLS: frozenset[str] = frozenset({
     "ask_user_question", "ask_user", "user_confirm",
     "task",
     "background_run", "check_background",
+    # ADR-0067：递归派活禁止；主会话工具从不进共享 runtime，这里再 fail-closed。
+    "list_employees", "dispatch_employee", "get_assignment", "wait_assignment", "stop_assignment",
     "spawn_teammate", "list_teammates", "send_message", "read_inbox", "broadcast",
     "shutdown_request", "plan_approval", "idle",
     "compress",
@@ -205,6 +232,10 @@ def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
             f"- 临时脚本与中间文件放产物目录下的 `{SCRATCH_SUBDIR}/`。",
             "- 完成后用一两句话说明产出了哪些文件（路径）。",
         ]
+    rules.append(
+        "- 每个工作/修复回合完成交付时调用 `submit_deliverables`，申报交付物的相对路径与用途；"
+        "先评后做还须填写 `modified_files`。申报只用于交接，后续仍会评审。"
+    )
     if work_skills:
         rules.append(
             "- 工作技能（任务开始前先 load_skill 加载）：" + ", ".join(f"`{s}`" for s in work_skills)
@@ -611,6 +642,8 @@ class AssignmentState:
     iteration: int = 0
     interrupt: threading.Event = field(default_factory=threading.Event)
     stop_requested: bool = False
+    origin_scope: str = ""
+    request_id: str = ""
 
 
 _active: dict[str, AssignmentState] = {}       # session_id -> state
@@ -623,6 +656,11 @@ def running_for(employee_id: str) -> Optional[AssignmentState]:
             if st.employee_id == employee_id:
                 return st
     return None
+
+
+def get_active(session_id: str) -> Optional[AssignmentState]:
+    with _lock:
+        return _active.get(session_id)
 
 
 def is_assignment(session_id: str) -> bool:
@@ -779,6 +817,60 @@ def _loaded_skill_marker() -> str:
     return LOADED_SKILL_MARKER
 
 
+def validate_delivery_declaration(workdir: Path, data: dict) -> dict:
+    """核验申报路径存在且在工作目录内；只验证交接事实，不判断质量。"""
+    root = workdir.resolve()
+
+    def _check(raw: str) -> tuple[str, bool, str]:
+        text = str(raw or "").strip()
+        if not text:
+            return "", False, "空路径"
+        candidate = Path(text)
+        candidate = candidate if candidate.is_absolute() else root / candidate
+        try:
+            resolved = candidate.resolve()
+            relative = resolved.relative_to(root).as_posix()
+        except (OSError, ValueError):
+            return text, False, "路径超出知识库工作目录"
+        return relative, resolved.exists(), "" if resolved.exists() else "路径不存在"
+
+    items = []
+    for item in data.get("deliverables") or []:
+        if not isinstance(item, dict):
+            continue
+        path, exists, error = _check(str(item.get("path") or ""))
+        if path:
+            items.append({
+                "path": path, "kind": str(item.get("kind") or ""),
+                "description": str(item.get("description") or ""),
+                "exists": exists, **({"error": error} if error else {}),
+            })
+    modified = []
+    for raw in data.get("modified_files") or []:
+        path, exists, error = _check(str(raw))
+        if path:
+            modified.append({"path": path, "exists": exists,
+                             **({"error": error} if error else {})})
+    return {
+        "summary": str(data.get("summary") or ""),
+        "deliverables": items, "modified_files": modified,
+        "verified": bool(items) and all(x["exists"] for x in items)
+                    and all(x["exists"] for x in modified),
+    }
+
+
+class _SubmitDeliveryCatcher:
+    def __init__(self, store, session_id: str, workdir: Path):
+        self.store, self.session_id, self.workdir = store, session_id, workdir
+        self.result: Optional[dict] = None
+
+    def __call__(self, **kw):
+        if self.result is None:
+            self.result = validate_delivery_declaration(self.workdir, kw)
+            self.store.append_event(self.session_id, KIND_DELIVERY, self.result)
+        return json.dumps(self.result, ensure_ascii=False)
+
+
 class _SubmitReviewCatcher:
     """评审回合的 submit_review handler：收到入参即记录；重复调用以首次为准。"""
 
@@ -840,9 +932,13 @@ class _TurnRunner:
             self.store.ensure_message_user(self.session_id, message)
         outcome, emitter = await _run_turn(
             self.store, self.session_id, message, runtime=self.runtime, workdir=self.workdir,
-            provider=self.provider, model=self.model, tools=self.tools, handlers=self.handlers,
+            provider=self.provider, model=self.model,
+            tools=self.tools + [DELIVERY_TOOL_SCHEMA],
+            handlers={**self.handlers, "submit_deliverables": _SubmitDeliveryCatcher(
+                self.store, self.session_id, self.workdir)},
             skills_loader=self.skills_loader, system_extra=self.system_extra,
             interrupt=self.interrupt, tracer=self.tracer, max_tool_rounds=self.max_rounds,
+            keep_tools_on_force=("submit_deliverables",),
         )
         self.spent += sum_usage(emitter.usages)
         return outcome, emitter
@@ -978,6 +1074,7 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         "artifact_dir": artifact_dir.as_posix(), "threshold": threshold,
         "max_iterations": max_iter, "token_budget": budget, "task": task,
         "work_mode": mode, "review_scope": review_scope,
+        "origin_scope": state.origin_scope, "request_id": state.request_id,
     })
     outcome: str = OUTCOME_INTERRUPTED
     final_score: Optional[int] = None
@@ -1169,109 +1266,122 @@ def _new_session(employee: dict, task: str) -> str:
     return session_id
 
 
-def dispatch(employee: dict, task: str) -> dict:
-    """派活入口（同步预处理 + 后台 task）。返回 {session_id, artifact_dir}。
-
-    错误以 DispatchError 抛出：同员工有进行中派活（409）/ 模型预设缺失（400）/
-    内部技能缺失（400）/ 模板缺失（400）。
-    """
+def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: str) -> dict:
+    """worker 线程预处理：校验、预留员工、建目录与会话，不创建 asyncio task。"""
     from doclens.web_v2.chat_interrupt import register_interrupt_hook
     from doclens.web_v2.deps import get_agent, get_sessions_store
 
     task = (task or "").strip()
     if not task:
         raise DispatchError("任务不能为空", "EMPTY_TASK", 400)
-    if running_for(employee["id"]) is not None:
-        raise DispatchError(f"员工「{employee['name']}」有进行中的派活", "EMPLOYEE_BUSY", 409)
-    if _preset_or_none(employee.get("model_preset_id")) is None:
-        raise DispatchError("工作模型预设不存在，请先在员工设置里改配", "MODEL_MISSING", 400)
-    if not employee.get("review_skill"):
-        raise DispatchError("未配置评审技能", "SKILL_MISSING", 400)
-    loader = internal_skill_loader()
-    if loader is None:
-        raise DispatchError("内部技能库不存在", "SKILL_MISSING", 400)
-    _check_internal_skills(employee, loader)
-
-    agent = get_agent()
-    workdir = Path(agent.workdir)
-    mode = employee.get("work_mode") or MODE_WORK_FIRST
-    # 审查范围当前阶段固定 = 知识库工作目录（ADR-0066 修订）：
-    # 不做任务文本目录提取、不做员工配置覆盖、不校验存在性（工作目录必然存在）。
-    # 员工的 review_scope 字段本期忽略。
-    review_scope = workdir.as_posix()
-
-    if mode == MODE_REVIEW_FIRST and employee.get("template_path"):
-        # 既有对象不需要底稿；配了也不使用（表单已隐藏，这里只兜底）
-        logger.info("[employee] review_first ignores template_path for %s", employee.get("name"))
-
-    artifact_dir = assignment_dir(workdir, employee["artifact_root"], task)
-    artifact_dir.mkdir(parents=True, exist_ok=True)
-    (artifact_dir / SCRATCH_SUBDIR).mkdir(exist_ok=True)
-    has_template = False
-    if mode != MODE_REVIEW_FIRST:
-        try:
-            has_template, _template_names = _copy_template(
-                employee.get("template_path"), artifact_dir, workdir)
-        except DispatchError:
-            shutil.rmtree(artifact_dir, ignore_errors=True)
-            raise
-
-    session_id = _new_session(employee, task)
-    is_git_repo = (workdir / ".git").exists()
-
-    system_extra = build_system_extra(
-        employee.get("prompt") or "", workdir, artifact_dir, employee.get("skills_allow") or [],
-        mode=mode, review_scope=review_scope,
-    )
-    brief = build_brief(
-        task, artifact_dir, has_template,
-        int(employee.get("score_threshold") or 90), employee.get("review_criteria") or "",
-        int(employee.get("max_iterations") or 5),
-        mode=mode, review_scope=review_scope, is_git_repo=is_git_repo,
-    )
-    store = get_sessions_store()
-    store.ensure_message_user(session_id, brief)
-
-    # 先评后做：预检指令紧跟派活说明连续落库、中间不跑模型（ADR-0066）
-    pre_review_message = ""
-    if mode == MODE_REVIEW_FIRST:
-        pre_review_message = build_review_order(
-            employee.get("review_skill") or "", artifact_dir, task,
-            employee.get("review_criteria") or "",
-            int(employee.get("score_threshold") or 90),
-            int(employee.get("review_tool_rounds") or 0),
-            phase=PHASE_PRE_REVIEW, review_scope=review_scope,
-        )
-        store.ensure_message_user(session_id, pre_review_message)
-
-    interrupt = register_interrupt(session_id)
-    state = AssignmentState(
-        session_id=session_id, employee_id=employee["id"], employee_name=employee["name"],
-        artifact_dir=artifact_dir, started_at=datetime.now(timezone.utc).isoformat(),
-        interrupt=interrupt,
-    )
-    register_interrupt_hook(session_id, _kill_shells_hook(session_id))
     with _lock:
-        _active[session_id] = state
+        busy = next((st for st in _active.values() if st.employee_id == employee["id"]), None)
+        if busy is not None:
+            raise DispatchError(f"员工「{employee['name']}」有进行中的派活", "EMPLOYEE_BUSY", 409)
+        reserved = AssignmentState(
+            session_id=f"reserved-{employee['id']}", employee_id=employee["id"],
+            employee_name=employee["name"], artifact_dir=Path(), started_at="",
+            origin_scope=origin_scope, request_id=request_id,
+        )
+        _active[reserved.session_id] = reserved
+    session_id = ""
+    try:
+        if _preset_or_none(employee.get("model_preset_id")) is None:
+            raise DispatchError("工作模型预设不存在，请先在员工设置里改配", "MODEL_MISSING", 400)
+        if not employee.get("review_skill"):
+            raise DispatchError("未配置评审技能", "SKILL_MISSING", 400)
+        loader = internal_skill_loader()
+        if loader is None:
+            raise DispatchError("内部技能库不存在", "SKILL_MISSING", 400)
+        _check_internal_skills(employee, loader)
 
+        agent = get_agent()
+        workdir = Path(agent.workdir)
+        mode = employee.get("work_mode") or MODE_WORK_FIRST
+        review_scope = workdir.as_posix()
+        artifact_dir = assignment_dir(workdir, employee["artifact_root"], task)
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        (artifact_dir / SCRATCH_SUBDIR).mkdir(exist_ok=True)
+        has_template = False
+        if mode != MODE_REVIEW_FIRST:
+            try:
+                has_template, _ = _copy_template(employee.get("template_path"), artifact_dir, workdir)
+            except DispatchError:
+                shutil.rmtree(artifact_dir, ignore_errors=True)
+                raise
+
+        session_id = _new_session(employee, task)
+        system_extra = build_system_extra(
+            employee.get("prompt") or "", workdir, artifact_dir, employee.get("skills_allow") or [],
+            mode=mode, review_scope=review_scope,
+        )
+        brief = build_brief(
+            task, artifact_dir, has_template, int(employee.get("score_threshold") or 90),
+            employee.get("review_criteria") or "", int(employee.get("max_iterations") or 5),
+            mode=mode, review_scope=review_scope, is_git_repo=(workdir / ".git").exists(),
+        )
+        store = get_sessions_store()
+        store.ensure_message_user(session_id, brief)
+        store.append_event(session_id, KIND_START, {
+            "employee_id": employee["id"], "employee_name": employee["name"],
+            "artifact_dir": artifact_dir.as_posix(), "task": task,
+            "work_mode": mode, "review_scope": review_scope,
+            "origin_scope": origin_scope, "request_id": request_id,
+        })
+        pre_review_message = ""
+        if mode == MODE_REVIEW_FIRST:
+            pre_review_message = build_review_order(
+                employee.get("review_skill") or "", artifact_dir, task,
+                employee.get("review_criteria") or "", int(employee.get("score_threshold") or 90),
+                int(employee.get("review_tool_rounds") or 0),
+                phase=PHASE_PRE_REVIEW, review_scope=review_scope,
+            )
+            store.ensure_message_user(session_id, pre_review_message)
+
+        state = AssignmentState(
+            session_id=session_id, employee_id=employee["id"], employee_name=employee["name"],
+            artifact_dir=artifact_dir, started_at=datetime.now(timezone.utc).isoformat(),
+            interrupt=register_interrupt(session_id), origin_scope=origin_scope, request_id=request_id,
+        )
+        register_interrupt_hook(session_id, _kill_shells_hook(session_id))
+        with _lock:
+            _active.pop(reserved.session_id, None)
+            _active[session_id] = state
+        cfg = {k: (list(v) if isinstance(v, list) else v) for k, v in employee.items()}
+        return {"state": state, "cfg": cfg, "task": task, "brief": brief,
+                "system_extra": system_extra, "pre_review_message": pre_review_message}
+    except Exception:
+        with _lock:
+            _active.pop(reserved.session_id, None)
+            if session_id:
+                _active.pop(session_id, None)
+        raise
+
+
+def start_prepared_dispatch(prepared: dict) -> dict:
+    """在调用方事件循环创建并登记后台 task，立即返回受理结果。"""
+    state: AssignmentState = prepared["state"]
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError as e:
         with _lock:
-            _active.pop(session_id, None)
+            _active.pop(state.session_id, None)
         raise DispatchError("派活需要在事件循环上启动", "NO_LOOP", 500) from e
-
-    # 配置快照：整个派活按此刻的员工配置运行
-    cfg = {k: (list(v) if isinstance(v, list) else v) for k, v in employee.items()}
-    task_obj = loop.create_task(
-        _loop(state, cfg, task, brief, system_extra, pre_review_message))
-
-    if not try_register(session_id, task_obj):
+    task_obj = loop.create_task(_loop(
+        state, prepared["cfg"], prepared["task"], prepared["brief"],
+        prepared["system_extra"], prepared["pre_review_message"],
+    ))
+    if not try_register(state.session_id, task_obj):
         task_obj.cancel()
         with _lock:
-            _active.pop(session_id, None)
+            _active.pop(state.session_id, None)
         raise DispatchError("会话登记失败，请重试", "REGISTER_FAILED", 409)
-    return {"session_id": session_id, "artifact_dir": artifact_dir.as_posix()}
+    return {"session_id": state.session_id, "artifact_dir": state.artifact_dir.as_posix()}
+
+
+def dispatch(employee: dict, task: str, *, origin_scope: str = "", request_id: str = "") -> dict:
+    """兼容入口：同步预处理 + 当前事件循环启动。"""
+    return start_prepared_dispatch(prepare_dispatch(employee, task, origin_scope, request_id))
 
 
 def mark_interrupted_on_startup() -> int:

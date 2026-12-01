@@ -78,6 +78,8 @@ _CONCURRENT_READ_TOOLS = frozenset({
     "search_kb", "kb_grep", "read_document", "file_info",
     "manage_kb",
     "read_file", "grep", "glob",
+    # 员工派活查询/有界等待（ADR-0067）：只读、可安全并行；派活与停止不在此列。
+    "get_assignment", "wait_assignment",
 })
 
 

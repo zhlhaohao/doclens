@@ -19,6 +19,7 @@ from types import SimpleNamespace
 import pytest
 
 from doclens.web_v2 import employee_runner as er
+from doclens.web_v2 import employee_service as svc
 from doclens.web_v2 import employees_store as es
 from doclens.web_v2.models.employee import EmployeeCreate, EmployeeUpdate
 from doclens.web_v2.sessions_store import SessionsStore, SessionSummary, SessionType
@@ -384,7 +385,7 @@ def test_loop_passes_on_second_iteration(tmp_path, monkeypatch):
     rt = [t for t in w2.seen["turns"] if t["kind"] == "review"][0]
     wt = [t for t in w2.seen["turns"] if t["kind"] == "work"][0]
     assert rt["force_rounds"] == 15 and rt["keep_on_force"] == ("submit_review",)
-    assert wt["force_rounds"] == 40 and wt["keep_on_force"] is None
+    assert wt["force_rounds"] == 40 and wt["keep_on_force"] == ("submit_deliverables",)
     # 消息流：brief、评审指令、返工指令（评审指令以 user 消息落库）
     users = [json.loads(i.payload)["content"] for i in w.store.get_detail("sess-test") if i.kind == "message_user"]
     assert users[0].startswith("<assignment>") and users[1].startswith("<review-order") and users[2].startswith("<rework-order")
@@ -594,6 +595,25 @@ def test_loop_rf_pre_review_failed(tmp_path, monkeypatch):
     revs = _events(w.store, "sess-test", er.KIND_REVIEW)
     assert revs[0]["kind"] == "failed" and "预检" in revs[0]["error"]
     assert [t["kind"] for t in w.seen["turns"]] == ["review"]   # 只有预检回合
+
+
+def test_service_dispatch_wait_and_idempotent_replay(tmp_path, monkeypatch):
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+
+    async def _go():
+        out = await svc.dispatch_employee(
+            "e1", "写周报", request_id="weekly-1", origin_scope="session:main",
+        )
+        sid = out["assignment_id"]
+        current = await svc.wait_assignment(sid, 30)
+        assert current["status"] == "completed" and current["outcome"] == er.OUTCOME_PASSED
+        again = await svc.dispatch_employee(
+            "e1", "写周报", request_id="weekly-1", origin_scope="session:main",
+        )
+        assert again["assignment_id"] == sid and again["idempotent"] is True
+
+    monkeypatch.setattr(es, "get_employee", lambda _id: _emp())
+    asyncio.run(_go())
 
 
 def test_dispatch_rf_scope_fixed_to_workdir(tmp_path, monkeypatch):

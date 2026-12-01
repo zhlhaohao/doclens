@@ -9,8 +9,9 @@
 """
 
 import logging
+import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
 
 from doclens.web_v2 import employees_store
@@ -140,32 +141,28 @@ async def running_assignment(emp_id: str):
 
     run = employee_runner.running_for(emp_id)
     if run is None:
-        return JSONResponse(status_code=204, content=None)
+        return Response(status_code=204)
     return EmployeeRunInfo(session_id=run.session_id, started_at=run.started_at, iteration=run.iteration)
 
 
 @router.post("/employees/{emp_id}/dispatch", response_model=EmployeeDispatchResponse, status_code=202)
 async def dispatch_employee(emp_id: str, req: EmployeeDispatchRequest):
-    from doclens.web_v2 import employee_runner
+    """派活：``POST /employees/{id}/dispatch`` 的兼容 HTTP 入口。
 
-    emp = employees_store.get_employee(emp_id)
-    if emp is None:
-        raise CortexAPIError(404, "NOT_FOUND", f"员工不存在: {emp_id}")
-    if not emp.get("enabled", True):
-        raise CortexAPIError(400, "EMPLOYEE_DISABLED", f"员工「{emp['name']}」已停用，请先在设置里启用")
-    if emp.get("model_missing"):
-        raise CortexAPIError(400, "MODEL_MISSING", "工作模型预设缺失，请先在员工设置里改配")
-    if emp.get("review_model_missing"):
-        raise CortexAPIError(400, "MODEL_MISSING", "评审模型清单里有预设缺失，请先在员工设置里改配")
-    if emp.get("skills_missing"):
-        raise CortexAPIError(400, "SKILL_MISSING",
-                             f"内部技能不存在：{', '.join(emp['skills_missing'])}")
+    无来源的旧客户端使用员工级兼容作用域；主会话编排应使用内置协作工具，
+    外部编排应使用 MCP，以获得显式来源与请求键幂等。
+    """
+    from doclens.web_v2 import employee_runner, employee_service
     try:
-        res = employee_runner.dispatch(emp, req.task)
+        result = await employee_service.dispatch_employee(
+            emp_id, req.task, request_id=f"http-{uuid.uuid4().hex}",
+            origin_scope=f"http:{emp_id}",
+        )
     except employee_runner.DispatchError as e:
         raise CortexAPIError(e.status, e.code, str(e))
     return EmployeeDispatchResponse(
-        session_id=res["session_id"], employee_id=emp_id, artifact_dir=res["artifact_dir"],
+        session_id=result["assignment_id"], employee_id=emp_id,
+        artifact_dir=result["artifact_dir"],
     )
 
 

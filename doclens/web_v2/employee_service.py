@@ -1,0 +1,254 @@
+"""数字员工协作应用服务（ADR-0067）。
+
+主会话内置工具、HTTP API 与对外 MCP 共用此处的语义。派活执行仍由
+``employee_runner`` 负责；本模块只负责能力摘要、来源作用域、幂等、状态查询、
+有界等待与来源会话的派活生命周期。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import threading
+from typing import Any, Optional
+
+from doclens.web_v2 import employee_runner as runner
+from doclens.web_v2 import employees_store
+
+logger = logging.getLogger(__name__)
+
+ORCHESTRATOR_SKILL = "employee-orchestrator"
+MAX_WAIT_SECONDS = 60.0
+_REQUEST_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+# 同一 ASGI loop 内并发工具可能交错 await；每请求键一把锁，锁内复查持久事件。
+_dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
+_dispatch_locks_guard = threading.Lock()
+
+
+def _validate_employee(emp: Optional[dict]) -> dict:
+    if emp is None:
+        raise runner.DispatchError("员工不存在", "NOT_FOUND", 404)
+    if not emp.get("enabled", True):
+        raise runner.DispatchError(f"员工「{emp['name']}」已停用", "EMPLOYEE_DISABLED", 400)
+    if emp.get("model_missing") or emp.get("review_model_missing"):
+        raise runner.DispatchError("员工模型预设缺失", "MODEL_MISSING", 400)
+    if emp.get("skills_missing"):
+        raise runner.DispatchError(
+            f"内部技能不存在：{', '.join(emp['skills_missing'])}", "SKILL_MISSING", 400,
+        )
+    return emp
+
+
+def _request_key(request_id: str) -> str:
+    key = (request_id or "").strip()
+    if not _REQUEST_KEY_RE.fullmatch(key):
+        raise runner.DispatchError(
+            "request_id 须为 1–128 位字母、数字、点、下划线、冒号或连字符，且以字母或数字开头",
+            "INVALID_REQUEST_ID", 400,
+        )
+    return key
+
+
+def _payload(item) -> dict:
+    try:
+        value = json.loads(item.payload)
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def list_employees() -> dict:
+    """只返回编排选人所需的能力摘要，不泄露提示词、评审方法与授权细节。"""
+    loader = runner.internal_skill_loader()
+    descriptions = {
+        name: str(((info or {}).get("meta") or {}).get("description", "") or "").strip()
+        for name, info in ((getattr(loader, "skills", {}) or {}).items())
+    }
+    employees = []
+    for emp in employees_store.list_employees():
+        if not emp.get("enabled", True):
+            continue
+        missing = list(emp.get("skills_missing") or [])
+        employees.append({
+            "id": emp["id"], "name": emp["name"],
+            "description": emp.get("description") or "",
+            "work_mode": emp.get("work_mode") or runner.MODE_WORK_FIRST,
+            "skills": [
+                {"name": name, "description": descriptions.get(name, "")}
+                for name in emp.get("skills_allow") or []
+            ],
+            "available": not (emp.get("model_missing") or emp.get("review_model_missing") or missing),
+            "configuration_error": (
+                "模型预设缺失" if emp.get("model_missing") or emp.get("review_model_missing")
+                else f"内部技能缺失：{', '.join(missing)}" if missing else ""
+            ),
+            "running": bool(runner.running_for(emp["id"])),
+        })
+    return {"employees": employees}
+
+
+def find_assignment(scope: str, request_id: str) -> Optional[dict]:
+    """按来源作用域 + 请求键寻找既有派活（持久事件为真相源）。"""
+    from doclens.web_v2.deps import get_sessions_store
+
+    store = get_sessions_store()
+    sid = store.find_assignment_by_request(runner.KIND_START, scope, request_id)
+    return get_assignment(sid) if sid is not None else None
+
+
+async def dispatch_employee(
+    employee_id: str, task: str, *, request_id: str, origin_scope: str,
+) -> dict:
+    """在调用方事件循环上异步受理；同步预处理不阻塞 ASGI loop。"""
+    key = _request_key(request_id)
+    if not origin_scope:
+        raise runner.DispatchError("缺少派活来源作用域", "ORIGIN_REQUIRED", 400)
+    with _dispatch_locks_guard:
+        lock = _dispatch_locks.setdefault((origin_scope, key), asyncio.Lock())
+    async with lock:
+        existing = await asyncio.to_thread(find_assignment, origin_scope, key)
+        if existing is not None:
+            return {**existing, "idempotent": True}
+        emp = await asyncio.to_thread(employees_store.get_employee, employee_id)
+        _validate_employee(emp)
+        # 预处理在 worker 线程；只有 runner.dispatch 的 task 创建回到调用方 loop。
+        prepared = await asyncio.to_thread(runner.prepare_dispatch, emp, task, origin_scope, key)
+        result = runner.start_prepared_dispatch(prepared)
+        return {
+            "assignment_id": result["session_id"], "session_id": result["session_id"],
+            "employee_id": emp["id"], "employee_name": emp["name"],
+            "artifact_dir": result["artifact_dir"], "status": "running", "outcome": None,
+            "qualified": False, "request_id": key, "origin_scope": origin_scope,
+        }
+
+
+def get_assignment(assignment_id: str) -> dict:
+    from doclens.web_v2.deps import get_sessions_store
+
+    store = get_sessions_store()
+    summary = store.get(assignment_id)
+    if summary is None or summary.mode != runner.SESSION_MODE:
+        raise runner.DispatchError("派活不存在", "ASSIGNMENT_NOT_FOUND", 404)
+    starts = store.get_events(assignment_id, runner.KIND_START)
+    ends = store.get_events(assignment_id, runner.KIND_END)
+    reviews = store.get_events(assignment_id, runner.KIND_REVIEW)
+    declarations = store.get_events(assignment_id, runner.KIND_DELIVERY)
+    start = _payload(starts[0]) if starts else {}
+    if not start:
+        raise runner.DispatchError("派活尚未完成受理", "ASSIGNMENT_PENDING", 409)
+    end = _payload(ends[-1]) if ends else {}
+    latest_review = _payload(reviews[-1]) if reviews else None
+    declaration = _payload(declarations[-1]) if declarations else None
+    active = runner.get_active(assignment_id)
+    outcome = end.get("outcome")
+    status = "completed" if outcome == runner.OUTCOME_PASSED else "running"
+    if outcome and outcome != runner.OUTCOME_PASSED:
+        status = "stopped" if outcome == runner.OUTCOME_STOPPED else "failed"
+    deliverables = list((declaration or {}).get("deliverables") or [])
+    delivery_summary = (declaration or {}).get("summary", "")
+    if not delivery_summary:
+        # 未申报不失败：给编排者最后的员工说明作线索，但仍明确 declared=false。
+        for item in reversed(store.get_detail(assignment_id)):
+            if item.kind == "message_ai":
+                try:
+                    content = _payload(item).get("content", "")
+                except (AttributeError, TypeError):
+                    content = ""
+                if content:
+                    delivery_summary = str(content)[:2000]
+                    break
+    return {
+        "assignment_id": assignment_id, "session_id": assignment_id,
+        "employee_id": start.get("employee_id") or end.get("employee_id"),
+        "employee_name": start.get("employee_name", ""),
+        "status": status, "outcome": outcome,
+        "qualified": outcome == runner.OUTCOME_PASSED,
+        "iteration": active.iteration if active else end.get("iterations", 0),
+        "started_at": active.started_at if active else (
+            starts[0].created_at.isoformat() if starts and starts[0].created_at else None),
+        "finished_at": ends[-1].created_at.isoformat() if ends and ends[-1].created_at else None,
+        "artifact_dir": start.get("artifact_dir", ""),
+        "work_mode": start.get("work_mode", runner.MODE_WORK_FIRST),
+        "request_id": start.get("request_id"), "origin_scope": start.get("origin_scope"),
+        "score": end.get("score"), "latest_review": latest_review,
+        "delivery_summary": delivery_summary,
+        "deliverables": deliverables,
+        "modified_files": list((declaration or {}).get("modified_files") or []),
+        "delivery_verified": bool((declaration or {}).get("verified")),
+        "delivery_declared": declaration is not None,
+        "tokens_spent": end.get("tokens_spent", 0), "token_budget": end.get("token_budget", 0),
+        "unqualified_delivery": bool(outcome and outcome != runner.OUTCOME_PASSED and deliverables),
+    }
+
+
+async def wait_assignment(assignment_id: str, timeout_seconds: float = 30.0) -> dict:
+    try:
+        timeout = float(timeout_seconds)
+    except (TypeError, ValueError):
+        raise runner.DispatchError("timeout_seconds 必须是数字", "INVALID_TIMEOUT", 400)
+    if timeout < 0 or timeout > MAX_WAIT_SECONDS:
+        raise runner.DispatchError(
+            f"timeout_seconds 须在 0–{MAX_WAIT_SECONDS:g} 之间", "INVALID_TIMEOUT", 400,
+        )
+    # 先确认 ID 合法；timeout=0 是纯查询。
+    current = await asyncio.to_thread(get_assignment, assignment_id)
+    if current["status"] != "running" or timeout == 0:
+        return current
+    deadline = asyncio.get_running_loop().time() + timeout
+    while True:
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            return await asyncio.to_thread(get_assignment, assignment_id)
+        await asyncio.sleep(min(0.25, remaining))
+        current = await asyncio.to_thread(get_assignment, assignment_id)
+        if current["status"] != "running":
+            return current
+
+
+def stop_assignment(assignment_id: str) -> dict:
+    current = get_assignment(assignment_id)
+    if current["status"] != "running":
+        return {"stopped": False, "assignment": current}
+    runner.stop(assignment_id)
+    return {"stopped": True, "assignment_id": assignment_id}
+
+
+def running_for_origin(origin_scope: str) -> list[dict]:
+    """某主会话发起且尚未结束的派活（含 runner 正在收尾的窗口）。"""
+    from doclens.web_v2.deps import get_sessions_store
+
+    store = get_sessions_store()
+    out = []
+    for sid in store.sessions_with_open_event(runner.KIND_START, runner.KIND_END):
+        start = store.get_events(sid, runner.KIND_START)
+        if start and _payload(start[0]).get("origin_scope") == f"session:{origin_scope}":
+            out.append(get_assignment(sid))
+    return out
+
+
+def stop_for_origin(origin_scope: str) -> list[str]:
+    stopped = []
+    for assignment in running_for_origin(origin_scope):
+        runner.stop(assignment["assignment_id"])
+        stopped.append(assignment["assignment_id"])
+    return stopped
+
+
+def finish_origin(origin_scope: str) -> list[str]:
+    """主回合结束不得静默遗留派活；返回被停止的 ID，由调用方告知用户。"""
+    return stop_for_origin(origin_scope)
+
+
+def orchestration_active(history: list[dict], slash_skill: str = "") -> bool:
+    """从本轮斜杠身份或持久化回放历史恢复工具激活，不依赖易失内存。"""
+    if slash_skill == ORCHESTRATOR_SKILL:
+        return True
+    needle = f'name="{ORCHESTRATOR_SKILL}"'
+    for message in history:
+        content = message.get("content")
+        if isinstance(content, str) and (
+            needle in content or f'<slash-skill-hint name="{ORCHESTRATOR_SKILL}">' in content
+        ):
+            return True
+    return False

@@ -61,8 +61,22 @@ class McpServerHandle:
             thread.join(timeout=timeout)
 
 
+def _employee_errors(func):
+    """把应用服务的业务错误转换成 MCP 工具结果，不吞掉成功业务结局。"""
+    import functools
+
+    @functools.wraps(func)
+    async def wrapped(*args, **kwargs):
+        from doclens.web_v2.employee_runner import DispatchError
+        try:
+            return await func(*args, **kwargs)
+        except DispatchError as exc:
+            return {"error": {"code": exc.code, "message": str(exc), "status": exc.status}}
+    return wrapped
+
+
 def create_mcp_server(idx_manager: IndexManager, workdir: Path) -> MCPServer:
-    """构建 MCPServer 实例，注册 search_kb / read_document 工具。
+    """构建 MCPServer，暴露知识库检索与数字员工协作工具。
 
     工具实现直接委派给 kb_tools 的同步 handler（MCPServer 自动丢进 threadpool
     执行），与 CLI `search_kb` 子命令、Agent tool-use 走完全相同的代码路径。
@@ -70,7 +84,7 @@ def create_mcp_server(idx_manager: IndexManager, workdir: Path) -> MCPServer:
     注：mcp 2.0 起 FastMCP 改名为 MCPServer（import 路径 mcp.server.fastmcp
     → mcp.server.mcpserver），@tool() / streamable_http_app() 签名不变。
     """
-    mcp = MCPServer("doclens-kb")
+    mcp = MCPServer("doclens")
 
     @mcp.tool()
     async def search_kb(
@@ -123,6 +137,44 @@ def create_mcp_server(idx_manager: IndexManager, workdir: Path) -> MCPServer:
             workdir,
             path=path,
         )
+
+    @_employee_errors
+    @mcp.tool()
+    async def list_employees() -> dict:
+        """列出可用数字员工的能力摘要，用于按需求选择员工。"""
+        from doclens.web_v2 import employee_service
+        return await asyncio.to_thread(employee_service.list_employees)
+
+    @_employee_errors
+    @mcp.tool()
+    async def dispatch_employee(employee_id: str, task: str, request_id: str,
+                                client_scope: str = "default") -> dict:
+        """异步派活，立即返回 assignment_id；request_id 在同一 client_scope 内幂等。"""
+        from doclens.web_v2 import employee_service
+        return await employee_service.dispatch_employee(
+            employee_id, task, request_id=request_id, origin_scope=f"mcp:{client_scope}",
+        )
+
+    @_employee_errors
+    @mcp.tool()
+    async def get_assignment(assignment_id: str) -> dict:
+        """查询派活结局、评审摘要与交付申报，不返回整段会话。"""
+        from doclens.web_v2 import employee_service
+        return await asyncio.to_thread(employee_service.get_assignment, assignment_id)
+
+    @_employee_errors
+    @mcp.tool()
+    async def wait_assignment(assignment_id: str, timeout_seconds: float = 30.0) -> dict:
+        """有界等待派活变化（最长 60 秒）；超时不停止员工。"""
+        from doclens.web_v2 import employee_service
+        return await employee_service.wait_assignment(assignment_id, timeout_seconds)
+
+    @_employee_errors
+    @mcp.tool()
+    async def stop_assignment(assignment_id: str) -> dict:
+        """停止派活；MCP 连接断开本身不会停止员工。"""
+        from doclens.web_v2 import employee_service
+        return await asyncio.to_thread(employee_service.stop_assignment, assignment_id)
 
     return mcp
 

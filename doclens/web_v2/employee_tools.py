@@ -1,0 +1,102 @@
+"""主会话的数字员工协作工具（ADR-0067）。
+
+工具定义在宿主侧；仅 ``api/chat`` 在编排技能激活的主会话注入，绝不放进共享
+runtime，因此员工、子代理与团队 Bot 无法递归派活。
+"""
+from __future__ import annotations
+
+import json
+from typing import Any, Callable
+
+from doclens.web_v2 import employee_runner
+from doclens.web_v2 import employee_service
+
+
+def tool_definitions() -> list[dict]:
+    return [
+        {
+            "name": "list_employees",
+            "description": "列出可用数字员工的能力摘要（描述、工作模式、工作技能与可用状态），用于选择合适员工。",
+            "input_schema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "dispatch_employee",
+            "description": (
+                "异步派活给一个数字员工，立即返回 assignment_id。每次派活对应独立员工会话。"
+                "同一来源会话中 request_id 是幂等键；真正重做须换新键。"
+            ),
+            "input_schema": {"type": "object", "properties": {
+                "employee_id": {"type": "string"},
+                "task": {"type": "string", "description": "完整任务、输入材料、预期交付物及质量要求"},
+                "request_id": {"type": "string", "description": "稳定且唯一的逻辑步骤键，如 research-1"},
+            }, "required": ["employee_id", "task", "request_id"]},
+        },
+        {
+            "name": "get_assignment",
+            "description": "查询派活状态、结局、评审摘要与经存在性核验的交付申报；不返回整段员工会话。",
+            "input_schema": {"type": "object", "properties": {
+                "assignment_id": {"type": "string"},
+            }, "required": ["assignment_id"]},
+        },
+        {
+            "name": "wait_assignment",
+            "description": (
+                "有界等待派活状态变化，最长 60 秒。超时只返回最新状态，不停止员工，也不代表派活失败。"
+                "多个无依赖派活可在同一轮并行调用本工具等待。"
+            ),
+            "input_schema": {"type": "object", "properties": {
+                "assignment_id": {"type": "string"},
+                "timeout_seconds": {"type": "number", "minimum": 0, "maximum": 60, "default": 30},
+            }, "required": ["assignment_id"]},
+        },
+        {
+            "name": "stop_assignment",
+            "description": "停止指定派活；已结束时幂等返回 stopped=false。",
+            "input_schema": {"type": "object", "properties": {
+                "assignment_id": {"type": "string"},
+            }, "required": ["assignment_id"]},
+        },
+    ]
+
+
+def _error(exc: employee_runner.DispatchError) -> str:
+    return json.dumps({"error": {"code": exc.code, "message": str(exc), "status": exc.status}},
+                      ensure_ascii=False)
+
+
+def bind_handlers(handlers: dict[str, Callable], session_id: str) -> None:
+    """在请求私有 handler 浅拷贝上绑定当前主会话，不修改共享 runtime。"""
+    async def _call(func, *args, **kwargs):
+        try:
+            result = func(*args, **kwargs)
+            if hasattr(result, "__await__"):
+                result = await result
+            return json.dumps(result, ensure_ascii=False)
+        except employee_runner.DispatchError as exc:
+            return _error(exc)
+
+    async def list_employees():
+        return await _call(employee_service.list_employees)
+
+    async def dispatch(employee_id: str, task: str, request_id: str):
+        return await _call(
+            employee_service.dispatch_employee, employee_id, task,
+            request_id=request_id, origin_scope=f"session:{session_id}",
+        )
+
+    async def get_assignment(assignment_id: str):
+        return await _call(employee_service.get_assignment, assignment_id)
+
+    async def wait_assignment(assignment_id: str, timeout_seconds: float = 30.0):
+        return await _call(employee_service.wait_assignment, assignment_id, timeout_seconds)
+
+    async def stop_assignment(assignment_id: str):
+        return await _call(employee_service.stop_assignment, assignment_id)
+
+    handlers.update({
+        "list_employees": list_employees,
+        "dispatch_employee": dispatch,
+        "get_assignment": get_assignment,
+        "wait_assignment": wait_assignment,
+        "stop_assignment": stop_assignment,
+    })

@@ -951,6 +951,24 @@ class SessionsStore(_StorePart):
         """生成新的会话 id（ULID；与 find_or_create 同源）。"""
         return str(_ulid.new())
 
+    def find_assignment_by_request(self, start_kind: str, origin_scope: str,
+                                   request_id: str) -> Optional[str]:
+        """按派活开始事件中的来源作用域 + 请求键定位会话（幂等查询）。
+
+        SQLite json_extract 在会话事件表上做定向查询，避免应用层遍历全部
+        会话历史；开始事件不重复，匹配多条时取最早一条。
+        """
+        with self._lock, self._conn() as conn:
+            row = conn.execute(
+                """SELECT session_id FROM session_items
+                   WHERE kind = ?
+                     AND json_extract(payload, '$.origin_scope') = ?
+                     AND json_extract(payload, '$.request_id') = ?
+                   ORDER BY seq ASC LIMIT 1""",
+                (start_kind, origin_scope, request_id),
+            ).fetchone()
+        return row["session_id"] if row is not None else None
+
     def sessions_with_open_event(self, start_kind: str, end_kind: str) -> list[str]:
         """有 ``start_kind`` 条目但**没有** ``end_kind`` 条目的会话 id 列表。
 

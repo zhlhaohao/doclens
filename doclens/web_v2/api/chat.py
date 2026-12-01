@@ -21,7 +21,6 @@
 """
 
 import asyncio
-import json
 import logging
 import threading
 from pathlib import Path
@@ -104,6 +103,17 @@ async def _stream_agent_response(
             from doclens.web_v2.deps import get_sessions_store
 
             store = get_sessions_store()
+            # 编排技能可能在上一轮经 load_skill 自主加载，body 已作为 skill_context
+            # 落库但本轮尚未回放。按持久上下文名恢复工具激活，不等模型二次加载。
+            from doclens.web_v2 import employee_service
+            for item in store.get_events(session_id, "skill_context"):
+                try:
+                    payload = json.loads(item.payload)
+                except (json.JSONDecodeError, TypeError):
+                    continue
+                if isinstance(payload, dict) and payload.get("name") == employee_service.ORCHESTRATOR_SKILL:
+                    history.append({"role": "user", "content": payload.get("content", "")})
+                    break
             # 技能会话身份：会话级显式声明（sessions.mode == 'skill'，由前端
             # 创建技能会话时写入），与消息内容无关、不受历史压缩影响。
             summary = store.get(session_id)
@@ -253,9 +263,21 @@ async def _stream_agent_response(
         except Exception as e:  # noqa: BLE001
             logger.warning("kill session shell procs failed for %s: %s", session_key, e)
 
+    def _cascade_employee_assignments() -> None:
+        if not session_key:
+            return
+        try:
+            from doclens.web_v2 import employee_service
+            stopped = employee_service.stop_for_origin(session_key)
+            if stopped:
+                logger.info("cascade stopped employee assignments for %s: %s", session_key, stopped)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("cascade employee stop failed for %s: %s", session_key, e)
+
     if session_key:
         register_interrupt_hook(session_key, _interrupt_pending_asks)
         register_interrupt_hook(session_key, _kill_running_shells)
+        register_interrupt_hook(session_key, _cascade_employee_assignments)
 
     # 插话槽位预检（ADR-0048）：新回合开始前若上一回合残留未消费插话
     # （竞态窗口：提交后检查点未到回合即结束），此刻丢弃——不带入新回合
@@ -286,11 +308,22 @@ async def _stream_agent_response(
     # ask_user_question：GUI 结构化问答（旧 ask_user/user_confirm 已在
     # runtime 工具集过滤，此处无需绑定）
     bind_ask_user_question_handler(tool_handlers, emitter, waiter)
+    # ADR-0067：编排技能只给主会话激活员工协作工具。激活依据含本轮斜杠
+    # 与已持久化/重注入的技能上下文，压缩或跨轮后不会丢权。
+    from doclens.web_v2 import employee_service, employee_tools
+    orchestration_enabled = bool(session_key) and employee_service.orchestration_active(
+        history, slash_skill or "",
+    )
+    if orchestration_enabled:
+        employee_tools.bind_handlers(tool_handlers, session_key)
+    tools_for_turn = runtime.tools + (
+        employee_tools.tool_definitions() if orchestration_enabled else []
+    )
 
     sa = StreamingAgent(
         client=runtime.client,
         model=runtime.model,
-        tools=runtime.tools,
+        tools=tools_for_turn,
         tool_handlers=tool_handlers,
         emitter=emitter,
         config=StreamingConfig(
@@ -422,6 +455,21 @@ async def _stream_agent_response(
                 unregister_interrupt(session_key, interrupt)
                 unregister_interrupt_hook(session_key, _interrupt_pending_asks)
                 unregister_interrupt_hook(session_key, _kill_running_shells)
+                unregister_interrupt_hook(session_key, _cascade_employee_assignments)
+                if orchestration_enabled:
+                    try:
+                        from doclens.web_v2 import employee_service
+                        orphaned = await asyncio.to_thread(employee_service.finish_origin, session_key)
+                        if orphaned:
+                            notice = "编排回合结束时仍有派活未完成，已停止：" + "、".join(orphaned)
+                            logger.warning("%s: %s", session_key, notice)
+                            store = get_sessions_store()
+                            store.append_event(session_key, "orchestration_notice", {
+                                "message": notice, "assignment_ids": orphaned,
+                            })
+                            queue.put_nowait(toast_event("warning", notice))
+                    except Exception as e:  # noqa: BLE001
+                        logger.warning("finish employee orchestration failed for %s: %s", session_key, e)
             # 插话槽位收尾（ADR-0048）：回合结束仍未消费的插话丢弃 + toast
             # （SSE 在场则送达；断开续跑时无人消费，静默丢弃——回页刷新
             # 即见终态，无需补发）。stale_interject 是本回合开始前上一回合
