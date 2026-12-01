@@ -7,10 +7,8 @@
 ## 来源
 
 源自废弃分支 `1123-1` 的 `planify/roles/`（Pi Bot 角色，Apache-2.0），见 `NOTICE` 与
-`LICENSE-PiBot`。已完成的拆解与决策记录见对话中的分析；本目录是「哪些角色适合迁移」
-结论的落地起点：**先做 researcher**，其余角色（code-reviewer / copywriter / data-analyst /
-fullstack-dev / qa-engineer / personal-assistant / social-media 判定可迁；presentation-designer
-暂缓；plugin-builder / general-assistant / default 不迁）尚未移植。
+`LICENSE-PiBot`。本目录是「哪些角色适合迁移」结论的落地：先做 researcher 与 social-media，
+其余角色的归宿见下「角色归宿」表。
 
 ## 目录结构
 
@@ -18,19 +16,38 @@ fullstack-dev / qa-engineer / personal-assistant / social-media 判定可迁；p
 employee_presets/
   NOTICE  LICENSE-PiBot  README.md
   researcher/
-    employee.json                     # 员工字段（与 EmployeeBase 同形，见下「环境相关字段」）
+    employee.json
     skills/
-      source-notes/SKILL.md           # 工作技能：资料整理 → 资料卡片.md
-      research-report/SKILL.md        # 工作技能：调研报告 → 调研报告.md
-      competitive-analysis/SKILL.md   # 工作技能：竞品分析 → 竞品分析.md
-      fact-check/SKILL.md             # 工作技能：事实核查 → 事实核查.md
-      periodic-brief/SKILL.md         # 工作技能：周期简报 → 简报.md
-      review-research/SKILL.md        # 评审技能（新写，非 Pi Bot 内容）
+      source-notes/SKILL.md           # → 资料卡片.md
+      research-report/SKILL.md        # → 调研报告.md
+      competitive-analysis/SKILL.md   # → 竞品分析.md
+      fact-check/SKILL.md             # → 事实核查.md
+      periodic-brief/SKILL.md         # → 简报.md
+      review-research/SKILL.md        # 评审技能（新写）
+  social-media/
+    employee.json
+    skills/
+      content-pack/SKILL.md           # → 内容包.md（主产物，按需调用下面三个）
+      copy-framework/SKILL.md         # → 文案.md
+      image-prompt-writing/SKILL.md   # → 配图提示词.md（含 references/style-vocabulary.md）
+      platform-formats/SKILL.md       # → 平台稿.md
+      review-social-media/SKILL.md    # 评审技能（新写）
 ```
 
 技能为**单层单语（zh）**，与内部技能库（`~/.doclens/employee_skills/<名>/SKILL.md`）同构，
 日后接入时可整目录拷贝。评审技能与工作技能同层——内部技能库不区分两者，靠员工的
-`skills_allow` / `review_skill` 字段区分。
+`skills_allow` / `review_skill` 字段区分。各员工的技能目录相互独立，不共享（上游
+copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各留一份）。
+
+## 角色归宿（拆解结论）
+
+| 归宿 | 角色 | 理由 |
+|---|---|---|
+| **已移植为员工** | researcher、social-media | 产物是有独立价值的 md 文档；质量可结构化评审；无人值守可完成 |
+| 可迁，未做 | qa-engineer、data-analyst、copywriter | qa 产物全是文档、有「未执行」合法出口；copywriter 与 social-media 重叠待定 |
+| 不适合员工模型 | code-reviewer（产物即判断）、fullstack-dev（要改用户代码树）、personal-assistant（对话助手形态，todo-followup 依赖 Pi Bot 工具） | 方法论可拆作对话技能或评审技能骨架 |
+| 暂缓 | presentation-designer | 技能核心是 Office 工具操作流程，md-only 下无意义 |
+| 不迁 | plugin-builder（Pi Bot 产品绑定）、general-assistant（空壳）、default（团队兜底） | |
 
 ## 环境相关字段（模板不能直接导入）
 
@@ -73,8 +90,11 @@ employee_presets/
   （员工模型无消费方）。
 - **权限**：`tools_allow` = 上游原单 + 知识库四件（研究资料常是 pdf/docx，`read_file` 读不了）；
   `tools_deny` = `bash` / `powershell` / `background_run`（研究员不跑命令是身份边界）。
-- **评审技能新写**：Pi Bot 没有 LLM 评审技能（验收是程序校验）。`review-research` 用三档扣分
-  （硬性 −30 / 质量 −10 / 瑕疵 −3），内含 5 张分类型检查表，`submit_review` 结束。
+- **评审技能新写**：Pi Bot 没有 LLM 评审技能（验收是程序校验）。每员工一个 `review-<角色>`，
+  三档扣分（硬性 −30 / 质量 −10 / 瑕疵 −3），内含分类型检查表（按产物文件名判型），`submit_review` 结束。
+  只查能用工具核实的项；创意/文风类判断明确排除，留给用户。
+- **员工各一份技能目录**：内部技能库是单层，无跨员工共享机制；上游同一文件出现在多个角色时
+  （copy-framework）各自保留拷贝，不做 `_shared/`。
 
 ## 使用（现在）
 

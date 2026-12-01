@@ -15,26 +15,43 @@
 
 ### 二次移植（本目录，2026-11-30）：Pi Bot 团队角色 → 数字员工模板
 
-- `researcher/employee.json` — 由上游 `role.json` 按员工模型（ADR-0062）重写：
-  - `persona` + `norms` 合并为 `prompt`；删去团队协作句（派单给其他角色、交给演示设计师）
-  - `permissions.tools` → `tools_allow`，并追加知识库四件（`search_kb` / `read_document` /
+通用改写（适用于全部已移植角色）：
+- `<角色>/employee.json` — 由上游 `role.json` 按员工模型（ADR-0062）重写：
+  - `persona` + `norms` 合并为 `prompt`，并追加一节「交付规范」（技能分流 + 产物文件名）；
+    删去团队协作句（派单给其他角色、交给演示设计师、开发 Bot 等）
+  - `permissions.tools` → `tools_allow`，追加知识库四件（`search_kb` / `read_document` /
     `file_info` / `kb_grep`）；`permissions.forbid` → `tools_deny`
   - `thinking_level` → `thinking_depth`
   - `ui`（头像/快捷提示）、`needs`、`category`、`version`、`auto_check`、`model` 不移植
   - 新增 `review_skill` / `review_criteria` / `artifact_root` / `model_preset_id` 等员工必填字段
-    （`review_criteria` 由各技能的 `contract.acceptance` 转写）
-- `researcher/skills/*/SKILL.md` — 由上游 `zh/SKILL.md` 改造：
-  - 删除顶部「运行环境说明」段（`1123-1` 一次移植时追加的 Pi Bot 工具替代说明）
-  - frontmatter：删除 `metadata.contract`、`metadata.pibot-verified`；保留 `display_name` / `params`
-  - 产物一律 Markdown：删除 `office_*` 工具引用及其操作段（Word/Excel/PPT 相关整节）
-  - 产物改为固定专名（`调研报告.md` / `竞品分析.md` / `事实核查.md` / `简报.md` / `资料卡片.md`），
-    消除上游多个技能共用 `报告.md` 的撞名
-  - 删除团队机制句（`group_plan` 拆批、程序账本、`task_update`、`assign_task`、程序验收）
-  - 「合同」措辞改为「任务要求」；正文其余方法论内容原样保留
-- `researcher/skills/review-research/SKILL.md` — **新增文件，非 Pi Bot 内容**。
-  Pi Bot 的验收是程序校验（`contract.acceptance`），没有 LLM 评审技能；本文件为按员工模型
-  （ADR-0065 评审回合）新写的评审方法。
+    （`review_criteria` 由各技能的 `contract` / 交付定义转写）
+- `<角色>/skills/*/SKILL.md` — 由上游 `zh/SKILL.md` 改造：
+  - 删除顶部「运行环境说明」段与底部「使用边界」段（前者为 `1123-1` 一次移植时追加，
+    后者的权限纪律已并入 `prompt`）
+  - frontmatter：删除 `metadata.contract`、`metadata.pibot-verified`；保留 `display_name` / `params`；
+    `description` 末尾追加「产物：<文件名>」
+  - 产物一律 Markdown：删除 `office_*` 工具引用及其操作段
+  - 产物改为固定专名，消除上游多个技能共用 `报告.md` 的撞名；原为「回复格式」的技能补「交付」节
+  - 删除团队机制句（`group_plan` 拆批、程序账本、`task_update`、`assign_task`、程序验收、群交接）
+  - 「合同」措辞改为「任务要求」；「先问用户 / 等用户确认」改为「写进产物的待确认节」
+    （员工无人值守，无提问工具）；正文其余方法论内容原样保留
+- `<角色>/skills/review-*/SKILL.md` — **新增文件，非 Pi Bot 内容**。
+  Pi Bot 的验收是程序校验（`contract.acceptance`），没有 LLM 评审技能；这些文件为按员工模型
+  （ADR-0065 评审回合）新写的评审方法：三档扣分（硬性 −30 / 质量 −10 / 瑕疵 −3）+ 分类型检查表。
 - 英文版（`en/SKILL.md`）**未移植**：内部技能库为单层单语结构。需要双语时从分支 `1123-1` 取。
+
+按角色：
+- **researcher**：5 个工作技能（source-notes / research-report / competitive-analysis / fact-check /
+  periodic-brief）产物改为 `资料卡片.md` / `调研报告.md` / `竞品分析.md` / `事实核查.md` / `简报.md`；
+  source-notes 的「批量 PDF 上限」节去掉 group_plan 拆批语义；competitive-analysis 删 xlsx 维度表
+  交付节。评审技能 `review-research`。
+- **social-media**：4 个工作技能（content-pack / copy-framework / image-prompt-writing /
+  platform-formats）。content-pack 原 contract 的 `stop` 三条（找不到来源写待确认 / 付费生图前停下 /
+  不代发布）转为正文纪律：「付费生图前停下」改为「配图需求标『需付费，待确认』，只写提示词」。
+  copy-framework / image-prompt-writing / platform-formats 原为回复格式，补「交付」节，产物
+  `文案.md` / `配图提示词.md` / `平台稿.md`。`image-prompt-writing/references/style-vocabulary.md`
+  原样复制。注意：上游 copywriter 角色的 copy-framework 与本角色的是**同一文件**，本目录按员工
+  各自独立的原则保留了一份拷贝。评审技能 `review-social-media`。
 
 ### 一次移植（历史记录，`1123-1` 的 `planify/roles/`，2026-11-24）
 
