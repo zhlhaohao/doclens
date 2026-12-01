@@ -1,6 +1,6 @@
 /** 员工选择对话框（数字员工，ADR-0062）：列出全部员工，点选即派活。
  *
- * 清单由调用方供给（ChatEmployeesController.employees）；null = 加载中。
+ * 清单由调用方供给（ChatEmployeesController.employees，已过滤停用项）；null = 加载中。
  * 预设缺失的员工标红不可选；副标题展示员工描述 + 模型名。
  * 视觉对齐 skill-toolbox-dialog（Meta 设计语言：钴蓝 tile 卡片网格 / 移动端列表）。
  */
@@ -123,7 +123,7 @@ export class EmployeePickerDialog extends LitElement {
     const list = this.employees;
     if (list === null) return html`<div class="empty">加载中…</div>`;
     if (list.length === 0) {
-      return html`<div class="empty">还没有数字员工。到「设置 → 数字员工」新建一个，再回来派活。</div>`;
+      return html`<div class="empty">没有可用员工。到「设置 → 数字员工」启用一个，或检查其模型预设。</div>`;
     }
     const disabled = (e: Employee) => e.model_missing || e.review_model_missing;
     if (this._isMobile) {

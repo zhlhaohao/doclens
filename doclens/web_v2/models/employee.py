@@ -45,6 +45,10 @@ class EmployeeBase(BaseModel):
     """员工配置的公共字段（创建与更新共用）。"""
 
     description: str = Field(default="", max_length=200, description="一句话描述（选择对话框展示）")
+    enabled: bool = Field(
+        default=True,
+        description="启用开关：停用后不可派活、不进派活清单；进行中的派活不受影响。旧数据缺键 = 启用",
+    )
     prompt: str = Field(
         ...,
         min_length=1,
@@ -145,6 +149,12 @@ class EmployeeUpdate(BaseModel):
     token_budget: Optional[int] = Field(default=None, ge=0)
     max_tool_rounds: Optional[int] = Field(default=None, ge=0)
     review_tool_rounds: Optional[int] = Field(default=None, ge=0)
+
+
+class EmployeeEnabledRequest(BaseModel):
+    """开关员工（``POST /employees/{id}/enabled``）。开关不走 PUT：前端只给启用/停用，不给编辑。"""
+
+    enabled: bool
 
 
 class Employee(EmployeeBase):

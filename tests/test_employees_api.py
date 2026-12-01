@@ -1,6 +1,7 @@
 """数字员工 API 层（路由函数直调 + 桩注入，不起 TestClient——对齐 test_manual_compact_api 先例）。
 
 覆盖：CRUD 映射（201/404/409）、工具/技能目录、派活的前置校验（404/400/409）、
+启用/停用开关（404 / 停用拦派活 / 旧数据缺键 = 启用 / PUT 不碰 enabled）、
 删除被进行中派活阻止、停止。
 """
 from __future__ import annotations
@@ -131,6 +132,63 @@ def test_dispatch_delegates_and_maps_busy(monkeypatch):
     with pytest.raises(CortexAPIError) as ei:
         asyncio.run(api.dispatch_employee(created.id, EmployeeDispatchRequest(task="再来")))
     assert ei.value.status == 409 and ei.value.code == "EMPLOYEE_BUSY"
+
+
+def test_enabled_toggle_and_dispatch_guard(monkeypatch):
+    """启用/停用开关：前端唯一写入口。停用拦新派活、不杀进行中；旧数据缺键 = 启用；PUT 碰不到 enabled。"""
+    monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
+                        lambda kind=None: [{"id": "p1", "kind": "llm"}])
+    created = asyncio.run(api.create_employee(_req()))
+    assert created.enabled is True
+
+    off = asyncio.run(api.set_employee_enabled(created.id, api.EmployeeEnabledRequest(enabled=False)))
+    assert off.enabled is False and off.id == created.id
+    assert es.get_employee(created.id)["enabled"] is False
+    assert off.updated_at >= created.updated_at   # 开关是一次配置变更，bump updated_at
+
+    with pytest.raises(CortexAPIError) as ei:
+        asyncio.run(api.dispatch_employee(created.id, EmployeeDispatchRequest(task="写报告")))
+    assert ei.value.status == 400 and ei.value.code == "EMPLOYEE_DISABLED"
+
+    # 停用时若有进行中派活：不杀不拦——直接落盘，running 仍在
+    st = er.AssignmentState(session_id="s-run", employee_id=created.id, employee_name="tom",
+                            artifact_dir=Path("/k/a"), started_at="now", iteration=1)
+    er._active["s-run"] = st
+    assert asyncio.run(api.set_employee_enabled(created.id, api.EmployeeEnabledRequest(enabled=True))).enabled is True
+    assert asyncio.run(api.running_assignment(created.id)).session_id == "s-run"
+    er._active.clear()
+
+    # 重新启用后可派活
+    captured = {}
+    monkeypatch.setattr(er, "dispatch", lambda emp, task: captured.update(emp=emp) or
+                        {"session_id": "s2", "artifact_dir": "调研/y"})
+    assert asyncio.run(api.dispatch_employee(created.id, EmployeeDispatchRequest(task="再来"))).session_id == "s2"
+
+    with pytest.raises(CortexAPIError) as ei2:
+        asyncio.run(api.set_employee_enabled("nope", api.EmployeeEnabledRequest(enabled=False)))
+    assert ei2.value.status == 404 and ei2.value.code == "NOT_FOUND"
+
+    # PUT 不能改 enabled（开关与编辑职责分离）
+    upd = asyncio.run(api.update_employee(created.id, EmployeeUpdate(score_threshold=70)))
+    assert upd.score_threshold == 70 and upd.enabled is True
+    assert not hasattr(EmployeeUpdate, "enabled") or "enabled" not in EmployeeUpdate.model_fields
+
+
+def test_legacy_record_without_enabled_key_defaults_on(monkeypatch):
+    """旧 JSON 没有 enabled 键 → 视为启用，派活不被拦。"""
+    monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
+                        lambda kind=None: [{"id": "p1", "kind": "llm"}])
+    asyncio.run(api.create_employee(_req()))
+    p = es._path()
+    data = json.loads(p.read_text(encoding="utf-8"))
+    for e in data["employees"]:
+        e.pop("enabled", None)
+    p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    emp = es.list_employees()[0]
+    assert emp["enabled"] is True
+    monkeypatch.setattr(er, "dispatch", lambda emp, task: {"session_id": "s3", "artifact_dir": "z"})
+    assert asyncio.run(api.dispatch_employee(emp["id"], EmployeeDispatchRequest(task="x"))).session_id == "s3"
 
 
 def test_delete_blocked_and_stop_when_running(monkeypatch):

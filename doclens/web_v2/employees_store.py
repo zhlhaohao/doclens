@@ -108,6 +108,8 @@ def internal_skill_names() -> set[str]:
 def _decorate(emp: dict) -> dict:
     """补派生字段（预设缺失 / 内部技能缺失标记），去除非模型字段。"""
     out = {k: emp.get(k) for k in ("id", "name", "created_at", "updated_at", *_FIELDS)}
+    if out.get("enabled") is None:
+        out["enabled"] = True
     llm_ids = _llm_preset_ids()
     out["model_missing"] = out.get("model_preset_id") not in llm_ids
     review_list = out.get("review_model_presets") or []
@@ -192,6 +194,22 @@ def update_employee(emp_id: str, updates: dict) -> dict:
         for k, v in updates.items():
             if k in _FIELDS or k == "name":
                 target[k] = list(v) if isinstance(v, list) else v
+        target["updated_at"] = _now()
+        _save(data)
+    return _decorate(target)
+
+
+def set_employee_enabled(emp_id: str, enabled: bool) -> dict:
+    """启用/停用开关（前端唯一写入口；增删改走 CRUD 路由，前端不暴露）。
+
+    不杀进行中的派活——停用只拦新派活。旧记录缺 ``enabled`` 键视为启用。
+    """
+    with _LOCK:
+        data = _load()
+        target = next((e for e in data["employees"] if e.get("id") == emp_id), None)
+        if target is None:
+            raise EmployeeError("员工不存在", code="NOT_FOUND")
+        target["enabled"] = bool(enabled)
         target["updated_at"] = _now()
         _save(data)
     return _decorate(target)

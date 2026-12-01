@@ -1,6 +1,7 @@
 """数字员工 API（ADR-0062/0063）。
 
-- CRUD：``/api/employees``
+- CRUD：``/api/employees``（前端 UI 不暴露增删改，仅供脚本 / 其他客户端）
+- 开关：``POST /api/employees/{id}/enabled``（前端唯一写入口；停用 = 不可派活，不杀进行中）
 - 工具 / 技能目录：``/api/employees/tools``、``/api/employees/skills``（表单勾选用）
 - 派活：``POST /api/employees/{id}/dispatch``（新建独立会话并启动后台循环）
 - 进行中的派活：``GET /api/employees/{id}/running``
@@ -20,6 +21,7 @@ from doclens.web_v2.models.employee import (
     EmployeeCreate,
     EmployeeDispatchRequest,
     EmployeeDispatchResponse,
+    EmployeeEnabledRequest,
     EmployeeListResponse,
     EmployeeRunInfo,
     EmployeeStopResponse,
@@ -119,6 +121,19 @@ async def delete_employee(emp_id: str):
     return {"ok": True}
 
 
+@router.post("/employees/{emp_id}/enabled", response_model=Employee)
+async def set_employee_enabled(emp_id: str, req: EmployeeEnabledRequest):
+    """启用/停用开关——前端唯一的员工写入口（增删改只走 CRUD 路由，UI 不暴露）。
+
+    停用不杀进行中的派活；派活循环自然跑完，之后的 dispatch 被 400 拦。
+    """
+    try:
+        updated = employees_store.set_employee_enabled(emp_id, req.enabled)
+    except employees_store.EmployeeError as e:
+        raise CortexAPIError(_status_for(e.code), e.code, str(e))
+    return Employee(**updated)
+
+
 @router.get("/employees/{emp_id}/running", response_model=EmployeeRunInfo)
 async def running_assignment(emp_id: str):
     from doclens.web_v2 import employee_runner
@@ -136,6 +151,8 @@ async def dispatch_employee(emp_id: str, req: EmployeeDispatchRequest):
     emp = employees_store.get_employee(emp_id)
     if emp is None:
         raise CortexAPIError(404, "NOT_FOUND", f"员工不存在: {emp_id}")
+    if not emp.get("enabled", True):
+        raise CortexAPIError(400, "EMPLOYEE_DISABLED", f"员工「{emp['name']}」已停用，请先在设置里启用")
     if emp.get("model_missing"):
         raise CortexAPIError(400, "MODEL_MISSING", "工作模型预设缺失，请先在员工设置里改配")
     if emp.get("review_model_missing"):

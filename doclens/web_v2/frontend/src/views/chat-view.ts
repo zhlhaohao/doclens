@@ -561,6 +561,8 @@ export class ChatView extends LitElement {
     this._consumePendingSkillChat();
     // 预拉技能候选（caret 菜单要展示最近技能，与候选求交）
     void this._skills.loadCandidates();
+    // 预拉员工清单：发送键菜单「选择员工…」只在有已启用员工时显示（hasAny）
+    void this._employees.load();
     // 视口跨断点切换（桌面 ↔ 移动）：决定会话导航动作放悬浮三钮组还是菜单
     this._mqMobileViewport = typeof window.matchMedia === "function"
       ? window.matchMedia("(max-width: 1023px)")
@@ -1842,7 +1844,7 @@ export class ChatView extends LitElement {
               .images=${this._pendingImages}
               .skillItems=${this._skills.recentItems}
               .slashItems=${this._skills.candidates}
-              ?showEmployeeMenu=${true}
+              ?showEmployeeMenu=${this._employees.hasAny}
               @input-change=${(e: any) => (this.draft = e.detail.value)}
               @images-change=${(e: any) => (this._pendingImages = e.detail.images)}
               @image-reject=${(e: any) => this._pushToast(e.detail.reason, "error", 4000)}

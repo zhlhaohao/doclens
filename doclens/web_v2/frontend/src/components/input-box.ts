@@ -359,9 +359,9 @@ export class InputBox extends LitElement {
   @property({ attribute: false }) skillItems: { name: string; icon?: string }[] | null = null;
 
   /** 员工菜单项（数字员工，ADR-0062）：true 时在技能菜单下方追加分隔线 +
-   *  「选择员工…」（常驻，不依赖员工列表是否已加载）；false = 不显示
-   *  （focus 态宿主不传）。与技能段行为相反：员工 = 新建会话派活。空输入时
-   *  该项禁用（没有任务无法派活）。点「选择员工…」发 employee-browse。 */
+   *  「选择员工…」；false = 不显示。宿主传「有已启用的员工」——员工清单未加载
+   *  （null）或全部停用时为 false，菜单项随之隐藏。与技能段行为相反：员工 =
+   *  新建会话派活。空输入时该项禁用（没有任务无法派活）。点「选择员工…」发 employee-browse。 */
   @property({ type: Boolean }) showEmployeeMenu = false;
 
   /** 输入历史（chat 专属）：非 null 时启用 ↑/↓ 历史回溯——列表由宿主注入

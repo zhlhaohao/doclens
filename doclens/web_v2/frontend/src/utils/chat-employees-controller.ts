@@ -25,7 +25,7 @@ export interface ChatEmployeesOptions {
 }
 
 export class ChatEmployeesController implements ReactiveController {
-  /** 员工候选 = 全部员工（含预设缺失者，对话框内标红不可选）；null = 未加载。 */
+  /** 员工候选 = 已启用的员工（停用项不进清单；含预设缺失者，对话框内标红不可选）；null = 未加载。 */
   employees: Employee[] | null = null;
   error: string | null = null;
   dialogOpen = false;
@@ -49,7 +49,8 @@ export class ChatEmployeesController implements ReactiveController {
 
   async load(): Promise<void> {
     try {
-      this.employees = await listEmployees();
+      // 停用的员工不进派活清单（后端 dispatch 也会 400 EMPLOYEE_DISABLED 兜底）
+      this.employees = (await listEmployees()).filter((e) => e.enabled);
       this.error = null;
     } catch (e) {
       this.error = (e as Error)?.message || "员工列表加载失败";
@@ -57,6 +58,7 @@ export class ChatEmployeesController implements ReactiveController {
     this._touch();
   }
 
+  /** 有已启用的员工可派活——决定发送键菜单「选择员工…」是否显示（null = 未加载 → false）。 */
   get hasAny(): boolean {
     return (this.employees?.length ?? 0) > 0;
   }

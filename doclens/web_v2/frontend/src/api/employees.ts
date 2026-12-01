@@ -5,6 +5,8 @@ export interface Employee {
   id: string;
   name: string;
   description: string;
+  /** 启用开关：停用后不可派活、不进派活清单（进行中的不受影响） */
+  enabled: boolean;
   prompt: string;
   tools_allow: string[];
   tools_deny: string[];
@@ -29,7 +31,7 @@ export interface Employee {
   skills_missing: string[];
 }
 
-export type EmployeeInput = Omit<Employee, "id" | "created_at" | "updated_at" | "model_missing" | "review_model_missing" | "skills_missing">;
+export type EmployeeInput = Omit<Employee, "id" | "created_at" | "updated_at" | "model_missing" | "review_model_missing" | "skills_missing" | "enabled">;
 
 export interface ToolCatalogItem {
   name: string;
@@ -76,6 +78,14 @@ export async function updateEmployee(id: string, patch: Partial<EmployeeInput>):
 /** 删除；有进行中派活时后端 409，抛出的 Error.message 为后端 detail。 */
 export async function deleteEmployee(id: string): Promise<void> {
   await request<{ ok: true }>(`/api/employees/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+/** 启用/停用——前端唯一的员工写入口（增删改只在后端 CRUD 路由，UI 不暴露）。 */
+export async function setEmployeeEnabled(id: string, enabled: boolean): Promise<Employee> {
+  return request<Employee>(`/api/employees/${encodeURIComponent(id)}/enabled`, {
+    method: "POST",
+    json: { enabled },
+  });
 }
 
 export async function getToolCatalog(): Promise<ToolCatalogItem[]> {
