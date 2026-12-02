@@ -144,6 +144,7 @@ class ReviewResult:
     kind: str = "review"   # review | failed
     error: str = ""
     phase: str = PHASE_REVIEW   # review | pre_review（ADR-0066）
+    recovered_by_submission: bool = False  # 调查未交卷，经独立提交回合恢复
 
     def to_payload(self, iteration: int, threshold: int) -> dict:
         return {
@@ -158,6 +159,7 @@ class ReviewResult:
             "summary": self.summary,
             "checks": list(self.checks),
             "error": self.error,
+            "recovered_by_submission": self.recovered_by_submission,
         }
 
 
@@ -774,43 +776,29 @@ def _check_internal_skills(cfg: dict, loader) -> None:
 async def _run_turn(store, session_id: str, message: str, *, runtime, workdir: Path, provider,
                     model: str, tools: list, handlers: dict, skills_loader, system_extra: str,
                     interrupt, tracer, max_tool_rounds: int,
-                    keep_tools_on_force: tuple = ()) -> Any:
+                    keep_tools_on_force: tuple = (), required_terminal_tool: str = "",
+                    terminal_tool_reminder: str = "") -> Any:
     """跑一个回合（工作或评审通用）并落库。返回 (RoundOutcome, emitter)。"""
-    from planify.streaming.runner import StreamingAgent
-    from planify.streaming.types import StreamingConfig
-    from planify.streaming.waiter import get_global_waiter
     from doclens.web_v2.api._chat_emitter import ChatEventEmitter
+    from doclens.web_v2.conversation_turn import base_streaming_config, run_conversation_turn
 
-    # 调用方已 ensure_message_user（首轮由 dispatch 落库；此处不再 ensure——
-    # ensure 的幂等只看「末条是否同内容 user」，此刻末条是流程事件条目会重复落）
-    history = store.get_chat_history(session_id)
-    if history and history[-1].get("role") == "user":
-        tail = history[-1].get("content")
-        if isinstance(tail, str) and tail == message:
-            history.pop()
-    round_start = len(history)
     emitter = ChatEventEmitter(queue=None, context_window=runtime.config.planify_context_window)
     kw = {}
     if max_tool_rounds:
         kw["force_answer_rounds"] = max_tool_rounds
         if keep_tools_on_force:
             kw["force_answer_keep_tools"] = tuple(keep_tools_on_force)
-    sa = StreamingAgent(
-        client=provider, model=model, tools=tools, tool_handlers=handlers, emitter=emitter,
-        config=StreamingConfig(
-            compact_threshold=int(round(runtime.config.planify_context_window * 0.8)),
-            context_window=runtime.config.planify_context_window,
-            max_tokens=runtime.config.planify_max_tokens, **kw,
+    history = store.get_chat_history(session_id)
+    _, outcome = await run_conversation_turn(
+        store=store, session_id=session_id, message=message, history=history,
+        runtime=runtime, provider=provider, model=model, tools=tools,
+        handlers=handlers, emitter=emitter,
+        config=base_streaming_config(
+            runtime, required_terminal_tool=required_terminal_tool or None,
+            terminal_tool_reminder=terminal_tool_reminder or None, **kw,
         ),
-        waiter=get_global_waiter(), skills_loader=skills_loader, logger_instance=runtime.logger,
-        runtime=runtime, interrupt_event=interrupt, system_prompt_extra=system_extra,
-        tracer=tracer, base_prompt="minimal",
-    )
-    await sa.run_stream(history, message, session_id)
-    outcome = persist_round(
-        store, session_id, history=history, message=message, agent=sa, emitter=emitter,
-        round_start=round_start, loaded_skill_marker=_loaded_skill_marker(),
-        interrupt_event=interrupt,
+        interrupt=interrupt, system_extra=system_extra, skills_loader=skills_loader,
+        tracer=tracer, loaded_skill_marker=_loaded_skill_marker(), base_prompt="minimal",
     )
     return outcome, emitter
 
@@ -883,6 +871,13 @@ class _SubmitReviewCatcher:
 
     def __call__(self, **kw):
         if self.result is None:
+            # 非法交卷不写入 result：handler 抛错给 runner 形成可纠错的 tool_result，
+            # 宿主再提供仅提交工具的补救回合，绝不把空参数当作评审通过。
+            if not isinstance(kw.get("issues"), list):
+                raise ValueError("submit_review 需要 issues 数组（无问题传 []）")
+            score = kw.get("score")
+            if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 100:
+                raise ValueError("submit_review 需要 0–100 的数值 score")
             self.result = dict(kw)
             return "评审结果已提交。评审结束。"
         return "评审结果已提交过，无需重复。"
@@ -975,9 +970,41 @@ class _TurnRunner:
             handlers=handlers, skills_loader=self.skills_loader, system_extra=self.system_extra,
             interrupt=self.interrupt, tracer=self.tracer, max_tool_rounds=self.review_rounds,
             keep_tools_on_force=("submit_review",),
+            required_terminal_tool="submit_review",
         )
         self.spent += sum_usage(emitter.usages)
         label = "预检" if phase == PHASE_PRE_REVIEW else "评审"
+        recovered = False
+        if catcher.result is None and not outcome.error and not self.interrupt.is_set():
+            recovered = True
+            # 独立交卷兜底（ADR-0067 后续）：正常评审即便空响应/文字结束，也再给
+            # 一次只含 submit_review 的机会。Planify required_terminal_tool 会把
+            # 交卷阶段的普通文本再拉回一次；此处不解析自然语言分数、不伪造通过。
+            logger.warning("[%s] %s未提交，启动独立 submit_review 交卷回合", self.session_id, label)
+            submission_message = (
+                "<review-submission-required>\n"
+                "评审调查已结束。禁止继续检索、修改文件或用文字总结代替交卷。"
+                "请仅根据已获得的证据立即调用 submit_review；未能核实的项目写入 issues/checks。"
+                "提交后本回合立即结束。\n"
+                "</review-submission-required>"
+            )
+            self.store.ensure_message_user(self.session_id, submission_message)
+            submit_outcome, submit_emitter = await _run_turn(
+                self.store, self.session_id, submission_message,
+                runtime=self.runtime, workdir=self.workdir,
+                provider=self.review_provider, model=self.review_model,
+                tools=[{"name": "submit_review",
+                        "description": REVIEW_TOOL_SCHEMA["description"],
+                        "input_schema": REVIEW_TOOL_SCHEMA["input_schema"]}],
+                handlers={"submit_review": catcher},
+                skills_loader=None, system_extra=self.system_extra,
+                interrupt=self.interrupt, tracer=self.tracer, max_tool_rounds=1,
+                keep_tools_on_force=("submit_review",),
+                required_terminal_tool="submit_review",
+            )
+            self.spent += sum_usage(submit_emitter.usages)
+            if submit_outcome.error:
+                outcome = submit_outcome
         if catcher.result is None:
             return ReviewResult(
                 score=None, passed=False, kind="failed", phase=phase,
@@ -986,6 +1013,7 @@ class _TurnRunner:
         try:
             r = _review_result_from_input(catcher.result, self.threshold)
             r.phase = phase
+            r.recovered_by_submission = recovered
             return r
         except ValueError as e:
             return ReviewResult(score=None, passed=False, kind="failed", phase=phase, error=str(e))

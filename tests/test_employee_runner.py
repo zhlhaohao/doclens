@@ -77,13 +77,15 @@ def _skill_names_in(loader) -> list[str]:
 
 
 def _fake_world(tmp_path: Path, monkeypatch, *, score_plan: list, usage_per_turn: int = 0,
-                review_submits: bool = True, session_id: str = "sess-test"):
+                review_submits: bool = True, session_id: str = "sess-test",
+                fallback_review_submits: bool = True):
     """装配 _loop 需要的最小依赖。
 
     FakeSA：按 user 消息类型区分回合——
     - 首条（<assignment>）与 <rework-order> → 工作回合：追加 assistant 文本
     - <review-order> → 评审回合：调 handlers["submit_review"]（按 score_plan），
-      review_submits=False 时模拟「忘了调」只输出文字
+      review_submits=False 时模拟「忘了调」只输出文字；<review-submission-required>
+      独立交卷消息由 fallback_review_submits 控制是否补交。
     usage_per_turn：每个回合模拟的 token 消耗。
     """
     workdir = tmp_path / "kb"
@@ -125,7 +127,8 @@ def _fake_world(tmp_path: Path, monkeypatch, *, score_plan: list, usage_per_turn
             await asyncio.sleep(0.005)
             if ev.is_set():
                 return
-            kind = ("review" if message.startswith(("<review-order", "<pre-review-order")) else
+            kind = ("review_submit" if message.startswith("<review-submission-required") else
+                    "review" if message.startswith(("<review-order", "<pre-review-order")) else
                     "work" if message.startswith(("<assignment", "<rework-order", "<fix-order")) else "other")
             seen["turns"].append({
                 "kind": kind, "model": self.kwargs["model"],
@@ -133,13 +136,15 @@ def _fake_world(tmp_path: Path, monkeypatch, *, score_plan: list, usage_per_turn
                 "force_rounds": self.kwargs["config"].force_answer_rounds,
                 "tools": sorted(t["name"] for t in self.kwargs["tools"]),
                 "has_submit": "submit_review" in self.kwargs["tool_handlers"],
+                "required_tool": self.kwargs["config"].required_terminal_tool,
                 "skills": _skill_names_in(self.kwargs["skills_loader"]) if self.kwargs["skills_loader"] else [],
             })
             history.append({"role": "user", "content": message})
             text = f"完成（{kind}）"
-            if kind == "review":
+            if kind in ("review", "review_submit"):
                 h = self.kwargs["tool_handlers"].get("submit_review")
-                if h is not None and review_submits:
+                should_submit = review_submits if kind == "review" else fallback_review_submits
+                if h is not None and should_submit:
                     if seen["review_idx"] < len(score_plan):
                         s = score_plan[seen["review_idx"]]
                     else:
@@ -169,8 +174,9 @@ def _fake_world(tmp_path: Path, monkeypatch, *, score_plan: list, usage_per_turn
             pass
 
     monkeypatch.setattr("planify.streaming.runner.StreamingAgent", _FakeSA)
+    monkeypatch.setattr("doclens.web_v2.conversation_turn.StreamingAgent", _FakeSA)
     monkeypatch.setattr("doclens.web_v2.api._chat_emitter.ChatEventEmitter", _FakeEmitter)
-    monkeypatch.setattr(er, "persist_round", lambda *a, **k: SimpleNamespace(error=None))
+    monkeypatch.setattr("doclens.web_v2.conversation_turn.persist_round", lambda *a, **k: SimpleNamespace(error=None))
     monkeypatch.setattr("planify.core.llm.trace.LLMTracer.create", lambda **k: None)
     monkeypatch.setattr("planify.streaming.waiter.get_global_waiter",
                         lambda: SimpleNamespace(interrupt_session=lambda s: None))
@@ -415,13 +421,36 @@ def test_loop_exhausted(tmp_path, monkeypatch):
     assert end["outcome"] == er.OUTCOME_EXHAUSTED and end["score"] == 80 and end["iterations"] == 3
 
 
-def test_loop_review_failed_when_not_submitted(tmp_path, monkeypatch):
+def test_loop_review_recovers_via_submit_only_turn(tmp_path, monkeypatch):
     w = _fake_world(tmp_path, monkeypatch, score_plan=[95], review_submits=False)
+    asyncio.run(_run_loop(w, CFG))
+    end = _events(w.store, "sess-test", er.KIND_END)[0]
+    assert end["outcome"] == er.OUTCOME_PASSED and end["score"] == 95
+    submit = [t for t in w.seen["turns"] if t["kind"] == "review_submit"]
+    assert len(submit) == 1 and submit[0]["tools"] == ["submit_review"]
+    assert submit[0]["required_tool"] == "submit_review" and submit[0]["skills"] == []
+    assert _events(w.store, "sess-test", er.KIND_REVIEW)[-1]["recovered_by_submission"] is True
+
+
+def test_submit_review_rejects_invalid_payload():
+    catcher = er._SubmitReviewCatcher()
+    with pytest.raises(ValueError, match="score"):
+        catcher(score="90", issues=[])
+    with pytest.raises(ValueError, match="issues"):
+        catcher(score=90, issues="无")
+    assert catcher.result is None
+    assert catcher(score=90, issues=[]) == "评审结果已提交。评审结束。"
+    assert catcher.result == {"score": 90, "issues": []}
+
+
+def test_loop_review_failed_when_submit_only_turn_also_refuses(tmp_path, monkeypatch):
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95], review_submits=False,
+                    fallback_review_submits=False)
     asyncio.run(_run_loop(w, CFG))
     revs = _events(w.store, "sess-test", er.KIND_REVIEW)
     assert revs[-1]["kind"] == "failed" and "未调用 submit_review" in revs[-1]["error"]
     assert _events(w.store, "sess-test", er.KIND_END)[0]["outcome"] == er.OUTCOME_REVIEW_FAILED
-    assert len(w.seen["turns"]) == 2   # 工作一次、评审一次即止
+    assert len(w.seen["turns"]) == 3   # 工作、调查评审、独立交卷；不无限重试
 
 
 def test_loop_budget_exhausted(tmp_path, monkeypatch):
@@ -601,15 +630,16 @@ def test_loop_rf_pre_then_fix_then_pass(tmp_path, monkeypatch):
 
 
 def test_loop_rf_pre_review_failed(tmp_path, monkeypatch):
-    """预检未提交 → 评审失败，不降级为先做后评。"""
-    w = _fake_world(tmp_path, monkeypatch, score_plan=[95], review_submits=False)
+    """预检未提交 → 独立交卷恢复；交卷仍拒绝才失败，不降级为先做后评。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95], review_submits=False,
+                    fallback_review_submits=False)
     cfg = {**CFG, "work_mode": "review_first", "review_scope": "src/api"}
     asyncio.run(_drive_rf(w, cfg))
     end = _events(w.store, "sess-test", er.KIND_END)[0]
     assert end["outcome"] == er.OUTCOME_REVIEW_FAILED
     revs = _events(w.store, "sess-test", er.KIND_REVIEW)
     assert revs[0]["kind"] == "failed" and "预检" in revs[0]["error"]
-    assert [t["kind"] for t in w.seen["turns"]] == ["review"]   # 只有预检回合
+    assert [t["kind"] for t in w.seen["turns"]] == ["review", "review_submit"]  # 预检 + 交卷，不进入修复
 
 
 def test_service_dispatch_wait_and_idempotent_replay(tmp_path, monkeypatch):

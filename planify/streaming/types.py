@@ -418,6 +418,16 @@ class StreamingConfig:
     # None/空 = 全部置空（旧行为）。
     force_answer_keep_tools: Optional[tuple] = None
 
+    # 并行安全的只读工具名（由宿主按工具语义注入；框架不认识具体业务工具）。
+    # 一轮 ≥2 个命中调用时 gather 并发；None/空 = 不额外并发内置工具之外的能力。
+    parallel_safe_tools: Optional[frozenset[str]] = None
+
+    # 结构化交卷契约（默认 None = 普通对话）：指定后，文本/空响应不算回合结束。
+    # 首次未提交时进入「仅该工具」的交卷阶段，最多纠正一次；收到工具调用即结束。
+    # 这是框架机制而非提示词愿望，供需要结构化终值工具的回合使用。
+    required_terminal_tool: Optional[str] = None
+    terminal_tool_reminder: Optional[str] = None
+
     # 纯轮询退避（P3 热轮询止血）：连续纯轮询轮（全部 check_background 且
     # [running]）之间注入确定性等待——每轮轮询都是真实 LLM 往返，无等待时
     # 长任务期间空转烧 token。指数退避 initial→max；initial=0 = 关闭（测试注入）

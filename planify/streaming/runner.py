@@ -70,17 +70,9 @@ _POLL_TOOL_NAME = "check_background"
 # 连续同参调用轮数达到该值 → 真死循环形态，立即注入针对性提醒（不等软阈值）
 _IDENTICAL_ROUNDS_LIMIT = 3
 
-# 只读检索工具白名单：一轮 ≥2 个同类调用时 gather 并发（2026-10-27）。
-# 收录标准：无副作用、无顺序依赖、KB 侧读-读在 RLock 下安全串行化。
-# 刻意排除：write/edit/bash（副作用+顺序语义）、TodoWrite/ask_user_question
-# （交互/状态机）、task（已有专用并发路径）、load_skill（惰性热重载非幂等）。
-_CONCURRENT_READ_TOOLS = frozenset({
-    "search_kb", "kb_grep", "read_document", "file_info",
-    "manage_kb",
-    "read_file", "grep", "glob",
-    # 员工派活查询/有界等待（ADR-0067）：只读、可安全并行；派活与停止不在此列。
-    "get_assignment", "wait_assignment",
-})
+# 框架内建的通用文件读取工具。宿主业务工具（知识库检索、任务等待等）通过
+# StreamingConfig.parallel_safe_tools 注入；主循环不得按具体业务工具名特判。
+_PARALLEL_SAFE_TOOLS = frozenset({"read_file", "grep", "glob"})
 
 
 def _poll_backoff_s(consecutive_polls: int, initial_s: float, max_s: float) -> float:
@@ -607,6 +599,11 @@ class StreamingAgent:
         saw_pending_bg = False
         consecutive_poll_rounds = 0  # 连续纯轮询轮数（退避计算；非纯轮询清零）
         bg_turn_guard_corrections = 0  # 退出护栏纠正次数（限次防乒乓，见退出点）
+        # 结构化交卷：None=调查阶段；True=仅 required_terminal_tool 的交卷阶段。
+        terminal_submission_phase = False
+        terminal_submission_corrections = 0
+        terminal_submission_recovered = False
+        self.terminal_submission_status: Optional[str] = None
         full_text_output = ""
 
         try:
@@ -854,7 +851,64 @@ class StreamingAgent:
                         )
 
                 # === LLM 流式调用 ===
-                stop_reason = await self._stream_llm_call(messages, system)
+                if terminal_submission_phase:
+                    # 交卷阶段物理移除调查工具，仅留结构化提交工具。
+                    stop_reason = await self._stream_llm_call(
+                        messages, system, suppress_tools=True,
+                        force_answer_keep_tools=(self.config.required_terminal_tool,),
+                    )
+                else:
+                    stop_reason = await self._stream_llm_call(messages, system)
+
+                required_tool = self.config.required_terminal_tool
+                if required_tool:
+                    terminal_called = bool(messages and messages[-1].get("role") == "assistant") and any(
+                        isinstance(block, dict)
+                        and block.get("type") == "tool_use"
+                        and block.get("name") == required_tool
+                        for block in (messages[-1].get("content") or [])
+                    )
+                    if terminal_called:
+                        # 只执行交卷工具；提交即结束，禁止再检索或追加文字总结。
+                        # 参数合法性由 handler/schema 校验；非法提交不写入 catcher，
+                        # 宿主随后给出一次独立交卷机会，不解析自然语言分数。
+                        await self._execute_tools(messages)
+                        self.terminal_submission_status = (
+                            "recovered" if terminal_submission_recovered else "submitted"
+                        )
+                        await self._finalize_round_compaction(messages, session_id)
+                        await self.emitter.emit_done(session_id, reason="submitted")
+                        return self._cleanup_messages(messages)
+                    if stop_reason != "tool_use":
+                        if not terminal_submission_phase:
+                            terminal_submission_phase = True
+                            terminal_submission_corrections = 0
+                            terminal_submission_recovered = True
+                            self.logger.warning(
+                                "[StreamingAgent] 未调用 %s，进入独立交卷阶段", required_tool,
+                            )
+                        elif terminal_submission_corrections < 1:
+                            terminal_submission_corrections += 1
+                        else:
+                            self.logger.error(
+                                "[StreamingAgent] 独立交卷阶段仍未调用 %s，按协议失败结束",
+                                required_tool,
+                            )
+                            self.terminal_submission_status = "failed"
+                            await self._finalize_round_compaction(messages, session_id)
+                            await self.emitter.emit_done(session_id, reason="submission_failed")
+                            return self._cleanup_messages(messages)
+                        messages.append({
+                            "role": "user",
+                            "content": self.config.terminal_tool_reminder or (
+                                f"<required-submission tool=\"{required_tool}\">\n"
+                                "调查阶段已结束，禁止继续检索或用文字总结代替提交。"
+                                "请仅依据已经获得的证据，立即调用指定工具提交结构化结果。"
+                                "证据不足应写入结果的问题/检查项，不得因此拒绝提交。\n"
+                                "</required-submission>"
+                            ),
+                        })
+                        continue
 
                 # 检查停止原因
                 if stop_reason != "tool_use":
@@ -957,13 +1011,28 @@ class StreamingAgent:
                         tool_rounds += 1
                         # 硬阈值：强制终答（计数轮达限；轮询不消耗预算）
                         if (
-                            self.config.force_answer_rounds
+                            not terminal_submission_phase
+                            and self.config.force_answer_rounds
                             and tool_rounds >= self.config.force_answer_rounds
                         ):
                             self.logger.warning(
                                 f"[StreamingAgent] 工具轮数达硬阈值 "
                                 f"{self.config.force_answer_rounds}，强制终答"
                             )
+                            if self.config.required_terminal_tool:
+                                # 调查额度耗尽 ≠ 禁止交卷：切到仅提交工具的独立阶段。
+                                terminal_submission_phase = True
+                                terminal_submission_corrections = 0
+                                messages.append({
+                                    "role": "user",
+                                    "content": self.config.terminal_tool_reminder or (
+                                        f"<required-submission tool=\"{self.config.required_terminal_tool}\">\n"
+                                        "调查工具额度已用尽。禁止继续检索；请依据已有证据立即调用指定工具交卷，"
+                                        "证据不足写入结构化结果，不得用文字总结代替。\n"
+                                        "</required-submission>"
+                                    ),
+                                })
+                                continue
                             await self._stream_llm_call(
                                 messages, system, suppress_tools=True
                             )
@@ -1440,6 +1509,7 @@ class StreamingAgent:
         messages: List[Dict],
         system: str,
         suppress_tools: bool = False,
+        force_answer_keep_tools: Optional[tuple] = None,
     ) -> str:
         """
         执行流式 LLM 调用。
@@ -1479,7 +1549,10 @@ class StreamingAgent:
         # 描述占位符（如超时秒数）在转换时现值替换（热生效）。
         # suppress_tools 时仍可按 force_answer_keep_tools 保留「提交结果」类工具。
         if suppress_tools:
-            keep = set(self.config.force_answer_keep_tools or ())
+            keep = set(
+                self.config.force_answer_keep_tools or ()
+                if force_answer_keep_tools is None else force_answer_keep_tools
+            )
             kept = [t for t in self.tools if t.get("name") in keep] if keep else []
             tool_defs = to_tool_defs(kept)
         else:
@@ -1592,7 +1665,7 @@ class StreamingAgent:
         # 被执行；留着会 append 到 messages 末尾成孤儿 tool_use（无配对
         # tool_result），插话分支 continue 跳过 _execute_tools 后，下一轮
         # 请求带孤儿 tool_use → 网关 400 整轮报废。
-        if suppress_tools and assistant_content:
+        if suppress_tools and not tool_defs and assistant_content:
             dropped = sum(
                 1 for b in assistant_content
                 if isinstance(b, dict) and b.get("type") == "tool_use"
@@ -1938,9 +2011,10 @@ class StreamingAgent:
         # SQLite 读-读在 RLock 粗锁下天然串行化（AP-3），并发不会产生交错
         # 事务；纯 CPU 段（scoring）在 to_thread 线程池重叠执行，GIL 间隙
         # + I/O 等待重叠即收益来源。写工具 / 交互工具 / bash 一律不进此集。
+        parallel_safe_tools = _PARALLEL_SAFE_TOOLS | (self.config.parallel_safe_tools or frozenset())
         read_only_calls = [
             p for p in pending
-            if p[1] in _CONCURRENT_READ_TOOLS and p[0] not in precomputed
+            if p[1] in parallel_safe_tools and p[0] not in precomputed
         ]
         if len(read_only_calls) >= 2:
             self.logger.info(
