@@ -6,6 +6,7 @@ import {
   renderDeleteTurnDialog,
   renderFallbackReminderDialog,
   renderForkDialog,
+  renderHistorySearchDialog,
   renderImportDialog,
   renderInfoDialog,
   renderInterjectDialog,
@@ -279,6 +280,8 @@ export class ChatView extends LitElement {
   /** 视觉能力拦截对话框（ADR-0034 L3）：当前模型不支持视觉时弹出，引导
    *  跳设置页切换；拦截的消息/图保留在草稿与暂存区。 */
   @state() private _visionGateOpen = false;
+  /** 历史会话搜索对话框（ADR-0062）：搜索图标 → 关键字 + 范围 → 列表进搜索态。 */
+  @state() private _historySearchOpen = false;
   /** 上一回合的兜底切换记录（ADR-0061 补充）：{base, fallback} = 被切掉的主模型
    *  与切到的兜底（预设名口径）。非空 = 下一条消息发送前要检查激活预设是否
    *  已变——未变则弹提醒框（继续发送会先再撞一次主模型耗尽）。回合结束/
@@ -387,6 +390,16 @@ export class ChatView extends LitElement {
       open: this._interjectDialogOpen,
       onSubmit: this._onInterjectSubmit,
       onCancel: this._onInterjectCancel,
+    }),
+    historySearch: () => renderHistorySearchDialog({
+      open: this._historySearchOpen,
+      prefillQ: this._history.search?.q ?? "",
+      prefillScope: this._history.searchScope,
+      onSubmit: (e) => {
+        this._historySearchOpen = false;
+        void this._history.startSearch(e.detail.q, e.detail.scope);
+      },
+      onCancel: () => { this._historySearchOpen = false; },
     }),
     info: () => {
       if (!this._infoDialogOpen || !this.viewState.currentSession) return nothing;
@@ -1756,6 +1769,8 @@ export class ChatView extends LitElement {
             .page=${this._history.page}
             ?hasMore=${this._history.hasMore}
             .starPin=${this._history.starPin}
+            .searchQ=${this._history.search?.q ?? null}
+            .searchMatched=${this._history.matched ?? 0}
             ?importable=${true}
             @select=${(e: CustomEvent<{ session: Session }>) => this._loadSession(e.detail.session)}
             @toggle-star=${(e: CustomEvent<{ session: Session; starred: boolean }>) => void this._history.toggleStar(e.detail.session.id, e.detail.starred)}
@@ -1763,6 +1778,8 @@ export class ChatView extends LitElement {
             @delete=${(e: CustomEvent<{ session: Session }>) => this._ops.openDeleteSession(e.detail.session)}
             @page-change=${(e: CustomEvent<{ page: number }>) => void this._history.goToPage(e.detail.page)}
             @star-pin-change=${(e: CustomEvent<{ value: boolean }>) => void this._history.setStarPin(e.detail.value)}
+            @search=${() => { this._historySearchOpen = true; }}
+            @exit-search=${() => void this._history.exitSearch()}
             @clear=${() => void this._history.clear()}
             @import=${() => this._ops.importHistory()}>
           </history-list>
@@ -1795,6 +1812,7 @@ export class ChatView extends LitElement {
         ${this._dialogs.fork()}
         ${this._dialogs.deleteSession()}
         ${this._dialogs.import()}
+        ${this._dialogs.historySearch()}
       `;
     }
     const hasPreview = this.previewOpen;

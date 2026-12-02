@@ -4,7 +4,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
-from doclens.web_v2.sessions_store import SESSION_TITLE_MAX, SessionType
+from doclens.web_v2.sessions_store import SESSION_TITLE_MAX, SessionSearchScope, SessionType
 
 
 class SessionCreateRequest(BaseModel):
@@ -64,6 +64,9 @@ class SessionListItem(BaseModel):
 class SessionListResponse(BaseModel):
     sessions: list[SessionListItem]
     returned: int
+    # 搜索时的命中会话总数（ADR-0062 搜索态标题「搜索 "kw" · N 个会话」）；
+    # 非搜索请求为 None——与前端类型里虚构的 total 不是一回事。
+    matched: Optional[int] = None
 
 
 class SessionDetailResponse(BaseModel):

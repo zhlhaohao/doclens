@@ -8,9 +8,11 @@
  */
 import { html, nothing } from "lit";
 import "../components/c-dialog";
+import "../components/history-search-dialog";
 import "../components/session-delete-dialog";
 
 import type { Session } from "../state/types";
+import type { SessionSearchScope } from "../api/sessions";
 import type { SkillInfo } from "../api/skills";
 
 /** 导入确认框状态（phase=confirm/exists/busy；webview 直传路径无文件字节）。 */
@@ -110,6 +112,26 @@ export function renderRenameDialog(props: {
         @submit=${props.onSubmit}
         @cancel=${props.onCancel}
       ></session-rename-dialog>
+    </c-dialog>`;
+}
+
+/** 历史会话搜索对话框宿主（ADR-0062）。搜索态下重开预填上次关键字/范围。 */
+export function renderHistorySearchDialog(props: {
+  open: boolean;
+  prefillQ: string;
+  prefillScope: SessionSearchScope;
+  onSubmit: (e: CustomEvent<{ q: string; scope: SessionSearchScope }>) => void;
+  onCancel: () => void;
+}) {
+  if (!props.open) return nothing;
+  return html`
+    <c-dialog ?open=${true} @cancel=${props.onCancel}>
+      <history-search-dialog
+        .prefillQ=${props.prefillQ}
+        .prefillScope=${props.prefillScope}
+        @submit=${props.onSubmit}
+        @cancel=${props.onCancel}
+      ></history-search-dialog>
     </c-dialog>`;
 }
 

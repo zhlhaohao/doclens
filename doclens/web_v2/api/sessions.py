@@ -25,6 +25,7 @@ from doclens.web_v2.models.session import (
 from doclens.web_v2.sessions_store import (
     SESSION_TITLE_MAX,
     SessionItem,
+    SessionSearchScope,
     SessionSummary,
     SessionType,
     SessionsStore,
@@ -82,21 +83,37 @@ async def list_sessions(
     type: Optional[SessionType] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    q: Optional[str] = Query(default=None, description="关键字（子串、不区分大小写）；缺省不过滤"),
+    scope: SessionSearchScope = Query(default=SessionSearchScope.TEXT, description="搜索范围：text=对话正文，all=含工具往返"),
 ):
+    """会话列表。``q`` 给定时为搜索（ADR-0062）：会话级过滤，排序与普通
+    列表一致，响应附 ``matched``（命中总数）。``type`` 省略时合并两类再分页
+    （搜索同样适用：两类分别搜再合并）。"""
     store = _get_store()
+    # 直接调用（测试/内部）时 FastAPI 默认值未解析：非 str 的 q 视为不过滤
+    if not isinstance(q, str) or not q.strip():
+        q = None
+    matched: Optional[int] = None
     if type is None:
         # Fetch each type with offset=0; paginate after merge to avoid double-offset.
-        items = list(chain(
-            store.list(SessionType.SEARCH, limit=limit + offset),
-            store.list(SessionType.CHAT, limit=limit + offset),
-        ))
+        if q:
+            s_items, m1 = store.search(SessionType.SEARCH, q, scope, limit + offset)
+            c_items, m2 = store.search(SessionType.CHAT, q, scope, limit + offset)
+            matched = m1 + m2
+        else:
+            s_items = store.list(SessionType.SEARCH, limit=limit + offset)
+            c_items = store.list(SessionType.CHAT, limit=limit + offset)
+        items = list(chain(s_items, c_items))
         items.sort(key=lambda s: (s.starred, s.updated_at), reverse=True)
         items = items[offset:offset + limit]
+    elif q:
+        items, matched = store.search(type, q, scope, limit, offset)
     else:
         items = store.list(type, limit, offset)
     return SessionListResponse(
         sessions=[s.model_dump(mode="json") for s in items],
         returned=len(items),
+        matched=matched,
     )
 
 
@@ -579,15 +596,20 @@ async def _stop_orphan_agent(session_id: str) -> None:
 @router.delete("/sessions")
 async def clear_sessions(
     type: Optional[SessionType] = Query(default=None, description="按类型清空；不传则清空全部"),
+    q: Optional[str] = Query(default=None, description="搜索态清空（ADR-0062）：只删命中会话"),
+    scope: SessionSearchScope = Query(default=SessionSearchScope.TEXT),
 ):
-    """批量删除会话。type=None 清全部。加星会话受保护跳过（2026-09-17）。"""
+    """批量删除会话。type=None 清全部。加星会话受保护跳过（2026-09-17）。
+    ``q`` 给定时只删**搜索命中的**未加星会话（搜索态「清空」）。"""
+    if not isinstance(q, str) or not q.strip():
+        q = None
     store = _get_store()
     # 先停全部在跑 agent 再批量删行（同单删：防断开续跑收尾撞 FK 丢数据）
     from doclens.web_v2 import chat_runner
 
     for sid in chat_runner.running_sessions():
         await _stop_orphan_agent(sid)
-    deleted, skipped_starred, deleted_ids = store.delete_by_type(type)
+    deleted, skipped_starred, deleted_ids = store.delete_by_type(type, q=q, scope=scope)
     # 涉及聊天会话时清空 AI 临时工作区（仅 chat 会话会产生 tmp 文件）
     if type is None or type == SessionType.CHAT:
         cleanup_all_tmp(_get_workdir())
