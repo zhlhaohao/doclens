@@ -188,6 +188,33 @@ def test_framework_does_not_know_host_business_tools():
     assert not violations, "Planify 业务耦合（应使用通用配置/元数据）：\n" + "\n".join(violations)
 
 
+def test_employee_tools_do_not_mutate_shared_runtime():
+    """员工协作工具只能由请求级 TurnExtension 提供，禁止写进共享 runtime。"""
+    violations: list[str] = []
+    names = ("list_employees", "dispatch_employee", "get_assignment",
+             "wait_assignment", "stop_assignment")
+    for py in _py_sources("doclens/web_v2"):
+        rel = py.relative_to(REPO).as_posix()
+        if rel.endswith(("employee_tools.py", "employee_runner.py", "mcp_server.py")):
+            continue  # 工具定义、员工禁用清单及对外 MCP 声明
+        src = py.read_text(encoding="utf-8", errors="replace")
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            if node.func.attr not in ("append", "extend", "update", "add"):
+                continue
+            try:
+                owner = ast.unparse(node.func.value)
+            except Exception:  # pragma: no cover
+                continue
+            if "runtime.tools" not in owner and "runtime.tool_handlers" not in owner:
+                continue
+            if any(name in ast.unparse(node) for name in names):
+                violations.append(f"{rel}:{node.lineno}: {ast.unparse(node)}")
+    assert not violations, "员工工具污染共享 runtime：\n" + "\n".join(violations)
+
+
 def test_framework_does_not_read_host_namespace():
     """红线 3：框架层不得读宿主配置命名空间（CORTEX_*）。
 

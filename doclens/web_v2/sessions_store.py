@@ -1019,14 +1019,15 @@ class SessionsStore(_StorePart):
         for r in rows:
             sid = r["session_id"]
             st = out.setdefault(sid, {"start": None, "end": None})
-            if r["kind"] == start_kind:
-                st["start"] = True
-                continue
             try:
                 payload = json.loads(r["payload"])
             except (json.JSONDecodeError, TypeError):
                 continue
-            if isinstance(payload, dict):
+            if not isinstance(payload, dict):
+                continue
+            if r["kind"] == start_kind:
+                st["start"] = payload
+            else:
                 st["end"] = payload
         return {sid: value for sid, value in out.items() if value["start"]}
 

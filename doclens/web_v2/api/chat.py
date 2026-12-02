@@ -313,6 +313,10 @@ async def _stream_agent_response(
     if contribution.active:
         turn_extensions.bind_handlers(turn_ctx, tool_handlers)
     tools_for_turn = runtime.tools + contribution.tools
+    turn_limits = tool_round_limit_kwargs(runtime.config)
+    turn_limits["parallel_safe_tools"] = frozenset(
+        turn_limits.get("parallel_safe_tools") or ()
+    ) | contribution.parallel_safe_tools
 
     sa = StreamingAgent(
         client=runtime.client,
@@ -325,7 +329,7 @@ async def _stream_agent_response(
             # 注入回执总开关：与 subagent/teammate 等 8 处注入点同源，
             # 统一读 core.config.injection_ack_enabled（env/注册配置，热生效）
             injection_ack=injection_ack_enabled(),
-            **tool_round_limit_kwargs(runtime.config),
+            **turn_limits,
         ),
         waiter=waiter,
         todo_manager=runtime.todo_mgr,

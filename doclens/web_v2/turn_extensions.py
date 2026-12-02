@@ -32,6 +32,7 @@ class TurnContext:
 @dataclass
 class TurnContribution:
     tools: list[dict] = field(default_factory=list)
+    parallel_safe_tools: frozenset[str] = frozenset()
     history_prefix: list[dict] = field(default_factory=list)
     # 请求级停止回调；由 chat.py 与既有中断 hook 生命周期统一登记/注销。
     stop_hook: Optional[Callable[[], None]] = None
@@ -58,11 +59,13 @@ class CompositeTurnExtension(SessionTurnExtension):
 
     def prepare(self, ctx: TurnContext) -> TurnContribution:
         merged = TurnContribution()
+        parallel_safe_tools = set()
         ctx.extension_states = []
         for extension in self.extensions:
             state = extension.prepare(ctx)
             ctx.extension_states.append(ExtensionState(extension, state))
             merged.tools.extend(state.tools)
+            parallel_safe_tools.update(state.parallel_safe_tools)
             merged.history_prefix.extend(state.history_prefix)
             merged.active = merged.active or state.active
             if state.stop_hook is not None:
@@ -71,6 +74,7 @@ class CompositeTurnExtension(SessionTurnExtension):
                     state.stop_hook if previous is None
                     else lambda previous=previous, current=state.stop_hook: (previous(), current())
                 )
+        merged.parallel_safe_tools = frozenset(parallel_safe_tools)
         return merged
 
     def bind_handlers(self, ctx: TurnContext, handlers: dict[str, Callable]) -> None:

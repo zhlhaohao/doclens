@@ -43,8 +43,9 @@ class EmployeeChatExtension(SessionTurnExtension):
         if not active:
             return TurnContribution()
         return TurnContribution(
-            tools=employee_tools.tool_definitions(), history_prefix=prefix,
-            active=True, stop_hook=lambda: self._stop(ctx.session_id),
+            tools=employee_tools.tool_definitions(),
+            parallel_safe_tools=frozenset({"get_assignment", "wait_assignment"}),
+            history_prefix=prefix, active=True, stop_hook=lambda: self._stop(ctx.session_id),
         )
 
     def bind_handlers(self, ctx: TurnContext, handlers: dict) -> None:

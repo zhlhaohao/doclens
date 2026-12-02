@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
 from doclens.web_v2.sessions_store import SessionsStore, SessionSummary, SessionType
-from doclens.web_v2.turn_extensions import TurnContext
+from doclens.web_v2.turn_extensions import (
+    CompositeTurnExtension, SessionTurnExtension, TurnContext, TurnContribution,
+)
 
 
 def _store(tmp_path):
@@ -22,6 +24,7 @@ def test_plain_session_has_no_employee_tools_or_stop_hook(tmp_path):
     ctx = TurnContext(session_id="s1", message="hello", slash_skill=None, history=[], store=_store(tmp_path))
     state = EmployeeChatExtension().prepare(ctx)
     assert not state.active and not state.tools and state.stop_hook is None
+    assert not state.parallel_safe_tools
 
 
 def test_persistent_skill_context_restores_employee_tools(tmp_path):
@@ -32,7 +35,18 @@ def test_persistent_skill_context_restores_employee_tools(tmp_path):
     ctx = TurnContext(session_id="s1", message="继续", slash_skill=None, history=[], store=store)
     state = EmployeeChatExtension().prepare(ctx)
     assert state.active and len(state.tools) == 5 and state.stop_hook is not None
+    assert state.parallel_safe_tools == frozenset({"get_assignment", "wait_assignment"})
     assert state.history_prefix[0]["content"].endswith("body")
+
+
+def test_composite_merges_parallel_policy_from_active_extension():
+    class Ext(SessionTurnExtension):
+        def prepare(self, ctx):
+            return TurnContribution(active=True, parallel_safe_tools=frozenset({"wait_custom"}))
+
+    ctx = TurnContext(session_id="s", message="x", slash_skill=None, history=[])
+    state = CompositeTurnExtension([EmployeeChatExtension(), Ext()]).prepare(ctx)
+    assert state.parallel_safe_tools == frozenset({"wait_custom"})
 
 
 def test_neutral_event_queries_do_not_expose_domain_projection(tmp_path):
@@ -44,7 +58,10 @@ def test_neutral_event_queries_do_not_expose_domain_projection(tmp_path):
     store.append_event("s1", "end", {"result": "ok", "score": 90})
     assert store.latest_event_payload("s1", "end") == {"result": "ok", "score": 90}
     facts = store.open_event_payloads_for(["s1"], "start", "end")
-    assert facts == {"s1": {"start": True, "end": {"result": "ok", "score": 90}}}
+    assert facts == {"s1": {
+        "start": {"owner": "main", "key": "one", "score": 999},
+        "end": {"result": "ok", "score": 90},
+    }}
 
 
 def test_session_enrichment_returns_extra_fields_without_mutating_model(tmp_path):
