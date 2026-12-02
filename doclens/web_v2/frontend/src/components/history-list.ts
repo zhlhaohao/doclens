@@ -134,7 +134,7 @@ export class HistoryList extends LitElement {
     .assign-toggle {
       display: flex; align-items: center; gap: 4px;
       width: 100%; border: none; background: transparent;
-      padding: 2px 4px 4px 18px; cursor: pointer;
+      padding: 2px 4px 4px 4px; cursor: pointer;
       font-size: var(--cortex-fs-xs); font-family: var(--cortex-font);
       color: var(--cortex-text-subtle); text-align: left;
     }
@@ -143,7 +143,7 @@ export class HistoryList extends LitElement {
     .assign-children { display: flex; flex-direction: column; }
     .assign-child {
       display: flex; align-items: center; gap: 6px;
-      padding: 5px 4px 5px 30px;
+      padding: 5px 4px;
       border: none; border-bottom: 1px solid var(--cortex-border-muted);
       background: transparent; cursor: pointer; text-align: left;
       font-size: var(--cortex-fs-xs); font-family: var(--cortex-font);
