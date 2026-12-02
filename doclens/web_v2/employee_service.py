@@ -93,7 +93,9 @@ def find_assignment(scope: str, request_id: str) -> Optional[dict]:
     from doclens.web_v2.deps import get_sessions_store
 
     store = get_sessions_store()
-    sid = store.find_assignment_by_request(runner.KIND_START, scope, request_id)
+    sid = store.find_event_by_payload(
+        runner.KIND_START, {"origin_scope": scope, "request_id": request_id},
+    )
     return get_assignment(sid) if sid is not None else None
 
 
@@ -238,6 +240,26 @@ def stop_for_origin(origin_scope: str) -> list[str]:
 def finish_origin(origin_scope: str) -> list[str]:
     """主回合结束不得静默遗留派活；返回被停止的 ID，由调用方告知用户。"""
     return stop_for_origin(origin_scope)
+
+
+def enrich_session_list(items: list, store) -> dict[str, dict]:
+    """会话列表的员工投影；返回 ``session_id → 附加字段``，不改通用模型。"""
+    facts = store.open_event_payloads_for(
+        [s.id for s in items if s.mode == runner.SESSION_MODE],
+        runner.KIND_START, runner.KIND_END,
+    )
+    enriched = {}
+    for summary in items:
+        fact = facts.get(summary.id)
+        if not fact:
+            continue
+        end = fact.get("end")
+        enriched[summary.id] = {"assignment": (
+            {"outcome": end.get("outcome"), "score": end.get("score"),
+             "iterations": end.get("iterations", 0)}
+            if end else {"outcome": None, "score": None, "iterations": 0}
+        )}
+    return enriched
 
 
 def orchestration_active(history: list[dict], slash_skill: str = "") -> bool:

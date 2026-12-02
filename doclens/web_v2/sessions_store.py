@@ -951,23 +951,34 @@ class SessionsStore(_StorePart):
         """生成新的会话 id（ULID；与 find_or_create 同源）。"""
         return str(_ulid.new())
 
-    def find_assignment_by_request(self, start_kind: str, origin_scope: str,
-                                   request_id: str) -> Optional[str]:
-        """按派活开始事件中的来源作用域 + 请求键定位会话（幂等查询）。
+    def find_event_by_payload(self, kind: str, fields: dict[str, str]) -> Optional[str]:
+        """按事件 payload 的字符串字段定位会话 id（中性 JSON 查询）。
 
-        SQLite json_extract 在会话事件表上做定向查询，避免应用层遍历全部
-        会话历史；开始事件不重复，匹配多条时取最早一条。
+        业务模块决定字段含义与投影；通用会话存储不识别派活、评审等领域实体。
         """
+        if not fields:
+            raise ValueError("fields 不能为空")
+        where = " AND ".join(f"json_extract(payload, '$.{key}') = ?" for key in fields)
+        params = [kind, *fields.values()]
         with self._lock, self._conn() as conn:
             row = conn.execute(
-                """SELECT session_id FROM session_items
-                   WHERE kind = ?
-                     AND json_extract(payload, '$.origin_scope') = ?
-                     AND json_extract(payload, '$.request_id') = ?
+                f"""SELECT session_id FROM session_items
+                   WHERE kind = ? AND {where}
                    ORDER BY seq ASC LIMIT 1""",
-                (start_kind, origin_scope, request_id),
+                params,
             ).fetchone()
         return row["session_id"] if row is not None else None
+
+    def latest_event_payload(self, session_id: str, kind: str) -> Optional[dict]:
+        """某类事实最新一条的 JSON payload；不存在/坏 JSON 返回 None。"""
+        items = self.get_events(session_id, kind)
+        if not items:
+            return None
+        try:
+            value = json.loads(items[-1].payload)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        return value if isinstance(value, dict) else None
 
     def sessions_with_open_event(self, start_kind: str, end_kind: str) -> list[str]:
         """有 ``start_kind`` 条目但**没有** ``end_kind`` 条目的会话 id 列表。
@@ -987,14 +998,11 @@ class SessionsStore(_StorePart):
             ).fetchall()
         return [r["session_id"] for r in rows]
 
-    def assignment_status_for(self, session_ids: list[str], start_kind: str,
-                              end_kind: str) -> dict[str, dict]:
-        """一批会话的流程结局（数字员工派活列表标记用）：一次聚合查询。
+    def open_event_payloads_for(self, session_ids: list[str], start_kind: str,
+                                end_kind: str) -> dict[str, dict]:
+        """一批会话的流程事实：``{session_id: {start, end}}``，仅含有开始事件者。
 
-        Returns:
-            {session_id: {"outcome": str|None, "score": int|None, "iterations": int}}
-            —— 只含有 ``start_kind`` 条目的会话；有结束条目时 outcome 取其
-            payload，否则 outcome=None（进行中 / 已中断未补记）。
+        ``end`` 为最新结束事件的原始 payload 或 None；领域字段由调用方解释。
         """
         ids = [s for s in dict.fromkeys(session_ids) if s]
         if not ids:
@@ -1010,17 +1018,18 @@ class SessionsStore(_StorePart):
             ).fetchall()
         for r in rows:
             sid = r["session_id"]
-            st = out.setdefault(sid, {"outcome": None, "score": None, "iterations": 0})
-            if r["kind"] == end_kind:
-                try:
-                    p = json.loads(r["payload"])
-                except (json.JSONDecodeError, TypeError):
-                    continue
-                if isinstance(p, dict):
-                    st["outcome"] = p.get("outcome")
-                    st["score"] = p.get("score")
-                    st["iterations"] = p.get("iterations", st["iterations"])
-        return out
+            st = out.setdefault(sid, {"start": None, "end": None})
+            if r["kind"] == start_kind:
+                st["start"] = True
+                continue
+            try:
+                payload = json.loads(r["payload"])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if isinstance(payload, dict):
+                st["end"] = payload
+        return {sid: value for sid, value in out.items() if value["start"]}
+
     def create(self, s: SessionSummary) -> None:
         with self._lock, self._conn() as conn:
             conn.execute(

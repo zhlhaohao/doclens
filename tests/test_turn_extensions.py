@@ -1,0 +1,66 @@
+"""通用会话回合扩展的边界与行为。"""
+import asyncio
+import json
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+from doclens.web_v2.sessions_store import SessionsStore, SessionSummary, SessionType
+from doclens.web_v2.turn_extensions import TurnContext
+
+
+def _store(tmp_path):
+    store = SessionsStore(tmp_path / "s.db")
+    store.create(SessionSummary(
+        id="s1", type=SessionType.CHAT, title="t", preview="",
+        created_at=datetime.now(timezone.utc), updated_at=datetime.now(timezone.utc),
+    ))
+    return store
+
+
+def test_plain_session_has_no_employee_tools_or_stop_hook(tmp_path):
+    ctx = TurnContext(session_id="s1", message="hello", slash_skill=None, history=[], store=_store(tmp_path))
+    state = EmployeeChatExtension().prepare(ctx)
+    assert not state.active and not state.tools and state.stop_hook is None
+
+
+def test_persistent_skill_context_restores_employee_tools(tmp_path):
+    store = _store(tmp_path)
+    store.append_event("s1", "skill_context", {
+        "name": "employee-orchestrator", "content": '<loaded-skill name="employee-orchestrator">body',
+    })
+    ctx = TurnContext(session_id="s1", message="继续", slash_skill=None, history=[], store=store)
+    state = EmployeeChatExtension().prepare(ctx)
+    assert state.active and len(state.tools) == 5 and state.stop_hook is not None
+    assert state.history_prefix[0]["content"].endswith("body")
+
+
+def test_neutral_event_queries_do_not_expose_domain_projection(tmp_path):
+    store = _store(tmp_path)
+    store.append_event("s1", "start", {"owner": "main", "key": "one", "score": 999})
+    sid = store.find_event_by_payload("start", {"owner": "main", "key": "one"})
+    assert sid == "s1"
+    assert store.find_event_by_payload("start", {"owner": "other", "key": "one"}) is None
+    store.append_event("s1", "end", {"result": "ok", "score": 90})
+    assert store.latest_event_payload("s1", "end") == {"result": "ok", "score": 90}
+    facts = store.open_event_payloads_for(["s1"], "start", "end")
+    assert facts == {"s1": {"start": True, "end": {"result": "ok", "score": 90}}}
+
+
+def test_session_enrichment_returns_extra_fields_without_mutating_model(tmp_path):
+    from doclens.web_v2 import employee_service as svc
+    store = _store(tmp_path)
+    summary = store.get("s1")
+    summary.mode = "employee"
+    store.append_event("s1", "assignment_start", {"employee_id": "e"})
+    store.append_event("s1", "assignment_end", {"outcome": "passed", "score": 95, "iterations": 2})
+    extra = svc.enrich_session_list([summary], store)
+    assert extra == {"s1": {"assignment": {"outcome": "passed", "score": 95, "iterations": 2}}}
+    assert not hasattr(summary, "assignment")
+
+
+def test_inactive_extension_finish_is_noop(tmp_path):
+    extension = EmployeeChatExtension()
+    ctx = TurnContext(session_id="s1", message="x", slash_skill=None, history=[], store=_store(tmp_path))
+    state = extension.prepare(ctx)
+    assert asyncio.run(extension.finish(ctx, state)) == []

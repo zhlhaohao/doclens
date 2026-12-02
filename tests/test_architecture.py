@@ -174,6 +174,20 @@ def test_framework_does_not_name_the_host():
     )
 
 
+def test_framework_does_not_know_host_business_tools():
+    """框架不得按宿主业务工具名/实体名分支；执行语义由宿主注入。"""
+    violations: list[str] = []
+    terms = ("get_assignment", "wait_assignment", "dispatch_employee",
+             "submit_review", "submit_deliverables", "search_kb", "kb_grep")
+    for py in _py_sources("planify"):
+        src = py.read_text(encoding="utf-8", errors="replace")
+        for term in terms:
+            if term in src:
+                rel = py.relative_to(REPO).as_posix()
+                violations.append(f"{rel}: 宿主业务工具名 {term!r}")
+    assert not violations, "Planify 业务耦合（应使用通用配置/元数据）：\n" + "\n".join(violations)
+
+
 def test_framework_does_not_read_host_namespace():
     """红线 3：框架层不得读宿主配置命名空间（CORTEX_*）。
 

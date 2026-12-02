@@ -59,6 +59,13 @@ KB_TOOL_ROUND_LIMIT_REMINDER = (
     "若知识库中确实没有相关内容，明确告知用户「未找到」，不要编造，也不要再尝试新的检索。"
 )
 
+# 宿主只读工具的执行语义（Planify 不识别具体工具名）。有副作用的派活、停止、
+# 写入、交互工具绝不列入；等待与查询可并行，员工执行引擎自行保证线程安全。
+PARALLEL_SAFE_TOOLS = frozenset({
+    "search_kb", "kb_grep", "read_document", "file_info", "manage_kb",
+    "get_assignment", "wait_assignment",
+})
+
 
 def tool_round_limit_kwargs(config) -> dict:
     """从 doclens Config 派生 StreamingConfig 的工具轮次兜底参数。
@@ -73,4 +80,5 @@ def tool_round_limit_kwargs(config) -> dict:
         "max_tool_rounds": soft or None,
         "force_answer_rounds": hard or None,
         "tool_round_limit_reminder": KB_TOOL_ROUND_LIMIT_REMINDER,
+        "parallel_safe_tools": PARALLEL_SAFE_TOOLS,
     }
