@@ -10,6 +10,7 @@
 
 import logging
 import uuid
+import asyncio
 
 from fastapi import APIRouter, Response
 from fastapi.responses import JSONResponse
@@ -176,3 +177,27 @@ async def stop_employee(emp_id: str):
         return EmployeeStopResponse(stopped=False)
     employee_runner.stop(run.session_id)
     return EmployeeStopResponse(stopped=True, session_id=run.session_id)
+
+
+@router.get("/assignments/{assignment_id}")
+async def get_assignment(assignment_id: str):
+    """按派活 ID 查询状态（ADR-0068 派活卡轮询）。
+
+    与主会话 get_assignment 工具同一服务语义：结局、评审摘要、交付申报、
+    token 消耗；404 表示派活会话不存在（前端据此停止轮询）。
+    """
+    from doclens.web_v2 import employee_runner, employee_service
+    try:
+        return await asyncio.to_thread(employee_service.get_assignment, assignment_id)
+    except employee_runner.DispatchError as e:
+        raise CortexAPIError(e.status, e.code, str(e))
+
+
+@router.post("/assignments/{assignment_id}/stop")
+async def stop_assignment(assignment_id: str):
+    """按派活 ID 停止（ADR-0068 派活卡「停止」钮）。已结束幂等 stopped=false。"""
+    from doclens.web_v2 import employee_runner, employee_service
+    try:
+        return await asyncio.to_thread(employee_service.stop_assignment, assignment_id)
+    except employee_runner.DispatchError as e:
+        raise CortexAPIError(e.status, e.code, str(e))

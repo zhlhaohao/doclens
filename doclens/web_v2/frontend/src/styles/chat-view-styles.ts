@@ -85,6 +85,28 @@ export const chatViewStyles = [dialogCardStyles, css`
   /* 桌面有预览：focus-main 是 row 布局，员工条独占一行需换行 */
   .focus-main.has-preview { flex-wrap: wrap; }
   .employee-bar doclens-icon { font-size: 14px; color: var(--cortex-primary); }
+  /* 来源面包屑（ADR-0068）：可点跳回主会话；来源已删除禁用灰化 */
+  .employee-bar .origin-link {
+    display: inline-flex; align-items: center; gap: 4px;
+    border: none; background: transparent; padding: 0;
+    font-size: var(--cortex-fs-xs); font-family: var(--cortex-font);
+    color: var(--cortex-primary); cursor: pointer;
+    max-width: 45%;
+  }
+  .employee-bar .origin-link:hover { text-decoration: underline; }
+  .employee-bar .origin-link:disabled {
+    color: var(--cortex-text-subtle); cursor: default; text-decoration: none;
+  }
+  .employee-bar .origin-title {
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    max-width: 220px;
+  }
+  .employee-bar .origin-rid {
+    color: var(--cortex-text-subtle);
+    font-family: var(--cortex-font-mono, ui-monospace, monospace);
+    flex-shrink: 0;
+  }
+  .employee-bar .origin-sep { color: var(--cortex-text-subtle); }
   /* 悬置卡（ask-card）可收缩内滚后，多问堆叠时会把消息区压到 0——
      留最小保底，答题期间仍可见最后一两条消息上下文。row 布局
      （桌面有预览）下列高本就 stretch，此规则无实际影响。 */

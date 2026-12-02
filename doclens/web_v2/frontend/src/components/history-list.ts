@@ -1,8 +1,9 @@
 import { LitElement, html, css } from "lit";
-import { customElement, property } from "lit/decorators.js";
+import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
 import type { Session } from "../state/types";
 import { emptyStateStyles } from "../styles/empty-state-styles";
+import "./icon";
 
 @customElement("history-list")
 export class HistoryList extends LitElement {
@@ -129,6 +130,36 @@ export class HistoryList extends LitElement {
       min-width: 48px;
       text-align: center;
     }
+    /* 派活子行（ADR-0068）：主会话条目下可展开的归属折叠组 */
+    .assign-toggle {
+      display: flex; align-items: center; gap: 4px;
+      width: 100%; border: none; background: transparent;
+      padding: 2px 4px 4px 18px; cursor: pointer;
+      font-size: var(--cortex-fs-xs); font-family: var(--cortex-font);
+      color: var(--cortex-text-subtle); text-align: left;
+    }
+    .assign-toggle:hover { color: var(--cortex-primary); }
+    .assign-toggle doclens-icon { font-size: 12px; }
+    .assign-children { display: flex; flex-direction: column; }
+    .assign-child {
+      display: flex; align-items: center; gap: 6px;
+      padding: 5px 4px 5px 30px;
+      border: none; border-bottom: 1px solid var(--cortex-border-muted);
+      background: transparent; cursor: pointer; text-align: left;
+      font-size: var(--cortex-fs-xs); font-family: var(--cortex-font);
+      color: var(--cortex-text-muted);
+    }
+    .assign-child:hover { background: var(--cortex-surface-muted); }
+    .assign-child doclens-icon { font-size: 13px; color: var(--cortex-primary); flex-shrink: 0; }
+    .assign-child .t {
+      flex: 1 1 auto; min-width: 0;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .assign-child .st { flex-shrink: 0; font-family: var(--cortex-font-mono); }
+    .assign-child .st.passed { color: var(--cortex-success-ink); }
+    .assign-child .st.warn { color: var(--cortex-warning); }
+    .assign-child .st.failed { color: var(--cortex-danger); }
+    .assign-child .st.running { color: var(--cortex-primary); }
   `];;
 
   @property() title = "历史会话";
@@ -147,6 +178,8 @@ export class HistoryList extends LitElement {
   @property({ type: Boolean }) hasMore = false;
   /** 星标置顶开关（父组件持有真实状态并负责排序与持久化） */
   @property({ type: Boolean }) starPin = true;
+  /** 展开的派活子行组（主会话 id 集合；默认折叠） */
+  @state() private _expandedAssign = new Set<string>();
 
   private _onClear() {
     if (this.clearing) return;
@@ -170,6 +203,65 @@ export class HistoryList extends LitElement {
   private _onToggleStarPin() {
     this.dispatchEvent(new CustomEvent("star-pin-change", {
       detail: { value: !this.starPin }, bubbles: true, composed: true,
+    }));
+  }
+
+  private _toggleAssign(sessionId: string): void {
+    const next = new Set(this._expandedAssign);
+    if (next.has(sessionId)) next.delete(sessionId);
+    else next.add(sessionId);
+    this._expandedAssign = next;
+  }
+
+  /** 子行结局徽标（与 history-item 的 emp-tag 同文案）。 */
+  private _childStatus(a: { outcome: string | null; score: number | null }): { text: string; cls: string } {
+    const o = a.outcome;
+    if (!o) return { text: "进行中", cls: "running" };
+    if (o === "passed") return { text: `✓ ${a.score ?? ""}`.trim(), cls: "passed" };
+    if (o === "exhausted") return { text: `未达标 ${a.score ?? ""}`.trim(), cls: "warn" };
+    if (o === "review_failed") return { text: "评审失败", cls: "failed" };
+    if (o === "budget_exhausted") return { text: "预算耗尽", cls: "warn" };
+    if (o === "stopped") return { text: "已停止", cls: "warn" };
+    return { text: "已中断", cls: "warn" };
+  }
+
+  /** 主会话条目 + 其派活子行组（ADR-0068）。 */
+  private _renderSession(s: Session) {
+    const children = s.assignments ?? [];
+    const expanded = this._expandedAssign.has(s.id);
+    return html`
+      <history-item .session=${s} ?active=${s.id === this.activeId}></history-item>
+      ${children.length
+        ? html`<button class="assign-toggle" type="button" aria-expanded=${expanded}
+                @click=${() => this._toggleAssign(s.id)}>
+            <doclens-icon name=${expanded ? "chevron-down" : "chevron-right"}></doclens-icon>
+            ${expanded ? "收起" : ""}${children.length} 个派活
+          </button>`
+        : null}
+      ${children.length && expanded
+        ? html`<div class="assign-children">
+            ${children.map((c) => {
+              const st = this._childStatus(c);
+              return html`<button class="assign-child" type="button" title=${c.title}
+                @click=${() => this._onSelectChild(c.id)}>
+                <doclens-icon name="user-round"></doclens-icon>
+                <span class="t">${c.title}</span>
+                <span class="st ${st.cls}">${st.text}</span>
+              </button>`;
+            })}
+          </div>`
+        : null}
+    `;
+  }
+
+  /** 子行选中：以最小 Session 对象冒泡 select（chat-view 走 _loadSession 拉详情）。 */
+  private _onSelectChild(id: string): void {
+    const session: Session = {
+      id, type: "chat", title: "", preview: "", updated_at: "",
+      message_count: 0, mode: "employee",
+    };
+    this.dispatchEvent(new CustomEvent("select", {
+      detail: { session }, bubbles: true, composed: true,
     }));
   }
 
@@ -208,7 +300,7 @@ export class HistoryList extends LitElement {
         : repeat(
             this.sessions,
             (s) => s.id,
-            (s) => html`<history-item .session=${s} ?active=${s.id === this.activeId}></history-item>`
+            (s) => this._renderSession(s)
           )}
       ${this.hasMore
         ? html`<div class="pager">

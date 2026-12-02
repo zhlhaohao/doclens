@@ -2,6 +2,7 @@ import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { TemplateResult } from "lit";
 import type { ToolStep } from "../state/types";
+import { isAssignmentTool } from "../utils/assignment-cards";
 import { copyText, createCopiedFlash } from "../utils/clipboard";
 import "./spinner";
 
@@ -141,13 +142,14 @@ export function lineDiff(oldText: string, newText: string): DiffRow[] {
   return rows;
 }
 
-/** 进入「思考过程」折叠块的步骤：剔除 ask_user_question（渲染为问答卡片）
- *  与 check_background（后台轮询无信息量）。chat-message 据此决定是否渲染块，
- *  chat-stream 据此统计会话内 trace 存在性（三钮组中间钮的可用性 + 全展开判定）。
+/** 进入「思考过程」折叠块的步骤：剔除 ask_user_question（渲染为问答卡片）、
+ *  check_background（后台轮询无信息量）与编排工具（ADR-0068 渲染为派活卡）。
+ *  chat-message 据此决定是否渲染块，chat-stream 据此统计会话内 trace 存在性
+ *  （三钮组中间钮的可用性 + 全展开判定）。
  *  user_interject（插话合成条目，ADR-0048）不剔除——插话卡就在时间线内。 */
 export function traceStepsOf(steps: ToolStep[] | undefined): ToolStep[] {
   return (steps ?? []).filter(
-    (s) => s.name !== "ask_user_question" && s.name !== "check_background",
+    (s) => s.name !== "ask_user_question" && s.name !== "check_background" && !isAssignmentTool(s.name),
   );
 }
 

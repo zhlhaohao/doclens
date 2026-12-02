@@ -57,7 +57,22 @@ class AssignmentStatus(BaseModel):
     iterations: int = 0
 
 
-class SessionListItem(BaseModel):
+class AssignmentLink(AssignmentStatus):
+    """主会话下的派活子行（ADR-0068）：历史列表折叠展示的摘要。"""
+    id: str
+    title: str
+
+
+class OriginFields(BaseModel):
+    """派活会话的归属投影（ADR-0068）。origin_scope 持久事件为真相源；
+    非主会话来源（http/mcp）三个字段均缺省。"""
+    origin_session_id: Optional[str] = None
+    origin_request_id: Optional[str] = None
+    # 来源会话标题；来源已删除 → None（前端显示「来源已删除」，禁用跳转）
+    origin_title: Optional[str] = None
+
+
+class SessionListItem(OriginFields):
     id: str
     type: SessionType
     title: str
@@ -69,6 +84,8 @@ class SessionListItem(BaseModel):
     starred: bool = False
     # 派活会话（mode=employee）附带的结局摘要；非派活会话无此字段
     assignment: Optional[AssignmentStatus] = None
+    # 主会话（本页内有派活）附带的子行摘要；无派活的主会话无此字段
+    assignments: Optional[list[AssignmentLink]] = None
 
 
 class SessionListResponse(BaseModel):
@@ -76,7 +93,7 @@ class SessionListResponse(BaseModel):
     returned: int
 
 
-class SessionDetailResponse(BaseModel):
+class SessionDetailResponse(OriginFields):
     id: str
     type: SessionType
     title: str

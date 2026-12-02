@@ -151,3 +151,39 @@ export async function dispatchEmployee(id: string, task: string): Promise<Dispat
     json: { task },
   });
 }
+
+/** 派活状态投影（ADR-0068 派活卡轮询用）：get_assignment 服务语义。 */
+export interface AssignmentState {
+  assignment_id: string;
+  session_id: string;
+  employee_id: string | null;
+  employee_name: string;
+  status: "running" | "completed" | "stopped" | "failed";
+  outcome: AssignmentOutcome | null;
+  qualified: boolean;
+  score: number | null;
+  iteration: number;
+  request_id: string | null;
+  origin_scope: string | null;
+  artifact_dir: string;
+  delivery_summary: string;
+  deliverables: { path: string; purpose?: string }[];
+  modified_files: string[];
+  delivery_verified: boolean;
+  delivery_declared: boolean;
+  tokens_spent: number;
+  token_budget: number;
+  unqualified_delivery: boolean;
+}
+
+/** 查询派活状态（主会话派活卡轮询）。404 抛出（派活会话已删除），调用方停止轮询。 */
+export async function getAssignment(assignmentId: string): Promise<AssignmentState> {
+  return request<AssignmentState>(`/api/assignments/${encodeURIComponent(assignmentId)}`);
+}
+
+/** 停止派活（主会话派活卡 / 级联停止同一入口）。已结束幂等返回 stopped=false。 */
+export async function stopAssignment(assignmentId: string): Promise<{ stopped: boolean }> {
+  return request<{ stopped: boolean }>(`/api/assignments/${encodeURIComponent(assignmentId)}/stop`, {
+    method: "POST",
+  });
+}

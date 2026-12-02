@@ -15,6 +15,7 @@ from typing import Any, Optional
 
 from doclens.web_v2 import employee_runner as runner
 from doclens.web_v2 import employees_store
+from doclens.web_v2.sessions_store import SessionType
 
 logger = logging.getLogger(__name__)
 
@@ -242,24 +243,103 @@ def finish_origin(origin_scope: str) -> list[str]:
     return stop_for_origin(origin_scope)
 
 
+def _origin_ref(start: dict) -> Optional[tuple[str, str]]:
+    """派活来源会话引用：origin_scope="session:<id>" → (id, request_id)。
+
+    非主会话来源（http:<emp_id> / mcp:<client_scope>）无来源会话可跳，返回 None。
+    归属关系以持久 start 事件为真相源，不引入 parent_id 列（ADR-0068）。
+    """
+    scope = str(start.get("origin_scope") or "")
+    if not scope.startswith("session:"):
+        return None
+    sid = scope[len("session:"):]
+    if not sid:
+        return None
+    return sid, str(start.get("request_id") or "")
+
+
+def _assignment_fact(fact: dict) -> dict:
+    """open_event_payloads_for 的 {start,end} → 列表/详情共用的投影字段。"""
+    start = fact.get("start") or {}
+    end = fact.get("end") or {}
+    out: dict[str, Any] = {"assignment": (
+        {"outcome": end.get("outcome"), "score": end.get("score"),
+         "iterations": end.get("iterations", 0)}
+        if end else {"outcome": None, "score": None, "iterations": 0}
+    )}
+    origin = _origin_ref(start)
+    if origin:
+        sid, request_id = origin
+        out["origin_session_id"] = sid
+        out["origin_request_id"] = request_id
+    return out
+
+
 def enrich_session_list(items: list, store) -> dict[str, dict]:
-    """会话列表的员工投影；返回 ``session_id → 附加字段``，不改通用模型。"""
+    """会话列表的员工投影（ADR-0067/0068）；返回 ``session_id → 附加字段``。
+
+    两个方向：
+    - 派活会话 → assignment 结局 + origin_session_id/origin_request_id（面包屑跳回）；
+    - 主会话 → assignments[] 摘要 + origin_title（派活侧来源标题），历史列表
+      据此把派活折叠为主会话下的子行；加星派活会话仍平铺（逃生门）。
+
+    只按本页实际返回的 items 取事件（open_event_payloads_for 批量单查询），
+    不做跨页补挂——父会话不在本页时派活会话保持平铺，不丢记录。
+    """
     facts = store.open_event_payloads_for(
         [s.id for s in items if s.mode == runner.SESSION_MODE],
         runner.KIND_START, runner.KIND_END,
     )
-    enriched = {}
+    enriched: dict[str, dict] = {}
+    children: dict[str, list[dict]] = {}
+    titles: dict[str, str] = {}
     for summary in items:
+        if summary.type == SessionType.CHAT:
+            titles[summary.id] = summary.title
         fact = facts.get(summary.id)
         if not fact:
             continue
-        end = fact.get("end")
-        enriched[summary.id] = {"assignment": (
-            {"outcome": end.get("outcome"), "score": end.get("score"),
-             "iterations": end.get("iterations", 0)}
-            if end else {"outcome": None, "score": None, "iterations": 0}
-        )}
+        fields = _assignment_fact(fact)
+        enriched[summary.id] = fields
+        # 加星派活会话不平铺收起（用户显式标记 = 独立入口），但归属字段照给
+        origin_id = fields.get("origin_session_id")
+        if origin_id and not getattr(summary, "starred", False):
+            children.setdefault(origin_id, []).append({
+                "id": summary.id, "title": summary.title, **fields["assignment"],
+            })
+    for origin_id, rows in children.items():
+        # 主会话须在本页；否则子行无处挂载，派活会话维持平铺
+        if origin_id not in titles:
+            continue
+        enriched.setdefault(origin_id, {})["assignments"] = rows
+    # 来源标题批量补：只在派活会话条目的 origin 命中本页时可见；跨页/已删除
+    # 由前端 detail 接口补（origin_title=None → 「来源已删除」）
+    for sid, fields in enriched.items():
+        origin_id = fields.get("origin_session_id")
+        if origin_id and origin_id in titles:
+            fields["origin_title"] = titles[origin_id]
     return enriched
+
+
+def enrich_session_detail(summary, store) -> dict:
+    """会话详情的员工投影：派活会话补归属与来源标题（含跨页/已删除判定）。
+
+    与列表投影共用 _assignment_fact，但标题单独 store.get 一次——详情接口
+    每会话一次，不存在 N+1；来源不存在时 origin_title=None，前端显示
+    「来源已删除」并禁用跳转（删除主会话不级联删派活会话，ADR-0068）。
+    """
+    fact = store.open_event_payloads_for(
+        [summary.id] if summary.mode == runner.SESSION_MODE else [],
+        runner.KIND_START, runner.KIND_END,
+    ).get(summary.id)
+    if not fact:
+        return {}
+    fields = _assignment_fact(fact)
+    origin_id = fields.get("origin_session_id")
+    if origin_id:
+        origin = store.get(origin_id)
+        fields["origin_title"] = origin.title if origin is not None else None
+    return fields
 
 
 def orchestration_active(history: list[dict], slash_skill: str = "") -> bool:

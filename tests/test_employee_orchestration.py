@@ -217,3 +217,81 @@ def test_delivery_validation_checks_paths(tmp_path):
 def test_employee_tools_are_forbidden_to_employees():
     for tool in employee_tools.tool_definitions():
         assert tool["name"] in er.FORBIDDEN_TOOLS
+
+
+# ---- ADR-0068：派活归属投影（列表子行 / 详情面包屑）----
+
+def _main(store, sid="main", title="主会话"):
+    now = datetime.now(timezone.utc)
+    store.create(SessionSummary(id=sid, type=SessionType.CHAT, title=title, preview="",
+                                mode=None, created_at=now, updated_at=now))
+
+
+def test_origin_projection_attaches_children_to_main_session(tmp_path):
+    store = SessionsStore(tmp_path / "sessions.db")
+    _main(store)
+    _assignment(store, "a1", key="research-1")
+    _assignment(store, "a2", outcome=None, key="impl-1")
+    items = [store.get("main"), store.get("a1"), store.get("a2")]
+    extra = svc.enrich_session_list(items, store)
+    # 主会话反向投影：两条子行，结局摘要齐全
+    children = extra["main"]["assignments"]
+    assert [c["id"] for c in children] == ["a1", "a2"]
+    assert children[0]["outcome"] == er.OUTCOME_PASSED and children[0]["score"] == 95
+    assert children[1]["outcome"] is None  # 进行中
+    # 派活会话：归属 + 来源标题（面包屑）
+    assert extra["a1"]["origin_session_id"] == "main"
+    assert extra["a1"]["origin_request_id"] == "research-1"
+    assert extra["a1"]["origin_title"] == "主会话"
+    assert extra["a1"]["assignment"]["outcome"] == er.OUTCOME_PASSED
+
+
+def test_origin_projection_starred_assignment_stays_flat_but_keeps_origin(tmp_path):
+    store = SessionsStore(tmp_path / "sessions.db")
+    _main(store)
+    _assignment(store, "a1")
+    store.set_starred("a1", True)  # 加星 = 独立入口，不收进子行
+    items = [store.get("main"), store.get("a1")]
+    extra = svc.enrich_session_list(items, store)
+    assert "assignments" not in extra.get("main", {})
+    assert extra["a1"]["origin_session_id"] == "main"  # 归属字段照给
+
+
+def test_origin_projection_orphan_without_parent_on_page_stays_flat(tmp_path):
+    store = SessionsStore(tmp_path / "sessions.db")
+    _main(store)
+    _assignment(store, "a1")
+    items = [store.get("a1")]  # 父会话不在本页（翻页场景）
+    extra = svc.enrich_session_list(items, store)
+    assert extra["a1"]["origin_session_id"] == "main"
+    assert "origin_title" not in extra["a1"]  # 标题由 detail 接口补
+    assert all("assignments" not in v for v in extra.values())
+
+
+def test_origin_projection_non_session_scope_has_no_origin(tmp_path):
+    store = SessionsStore(tmp_path / "sessions.db")
+    _assignment(store, "a1", scope="http:e1")  # HTTP 直派无来源会话
+    _assignment(store, "a2", scope="mcp:client-1")
+    items = [store.get("a1"), store.get("a2")]
+    extra = svc.enrich_session_list(items, store)
+    assert "origin_session_id" not in extra["a1"]
+    assert "origin_session_id" not in extra["a2"]
+    assert extra["a1"]["assignment"]["outcome"] == er.OUTCOME_PASSED
+
+
+def test_detail_projection_reports_deleted_origin(tmp_path):
+    store = SessionsStore(tmp_path / "sessions.db")
+    _main(store)
+    _assignment(store, "a1")
+    fields = svc.enrich_session_detail(store.get("a1"), store)
+    assert fields["origin_title"] == "主会话"
+    store.delete("main")  # 删除主会话不级联删派活会话
+    fields = svc.enrich_session_detail(store.get("a1"), store)
+    assert fields["origin_session_id"] == "main"
+    assert fields["origin_title"] is None  # 前端显示「来源已删除」
+
+
+def test_detail_projection_plain_chat_has_no_fields(tmp_path):
+    store = SessionsStore(tmp_path / "sessions.db")
+    _main(store)
+    assert svc.enrich_session_detail(store.get("main"), store) == {}

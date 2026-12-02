@@ -25,6 +25,8 @@ import type { ChatStreamEvent } from "../api/chat";
 import { validateAskQuestions } from "../api/ask";
 import "../components/ask-card";
 import { createSession, fetchSessionDetail, fetchChatTrace } from "../api/sessions";
+import { getAssignment, stopAssignment } from "../api/employees";
+import { assignmentCardsOf } from "../utils/assignment-cards";
 import { getStatus } from "../api/status";
 import { router } from "../router/router";
 import { PreviewController } from "../utils/preview-controller";
@@ -497,6 +499,13 @@ export class ChatView extends LitElement {
   @state() private _rewindDividers: RewindDivider[] = [];
   /** 评审卡（数字员工）：review 条目，按 seq 插入时间线 */
   @state() private _reviews: ReviewNode[] = [];
+  /** 派活卡进行中轮询（ADR-0068）：主会话存在未结束的派活时 5s 一查，
+   *  把最新状态写回对应消息的 tool_steps（派活卡随 store 重渲染）。
+   *  会话切换 / 组件卸载 / 无进行中派活时停止。 */
+  private _assignmentPollTimer: number | undefined;
+  @state() private _assignmentStopping: ReadonlySet<string> = new Set();
+  /** 当前派活会话的归属（_loadSession 从 detail 取；员工条面包屑用）。 */
+  @state() private _origin: { sessionId: string; title: string | null; requestId: string } | null = null;
   /** 回退确认框载荷（null = 关闭）：seq 锚点 / content 回填内容 / deadCount 折叠数。 */
   private _unsubscribe?: () => void;
   /** 当前流式请求的中断控制器；_stop() 会 abort 它并通知后端停。 */
@@ -543,6 +552,7 @@ export class ChatView extends LitElement {
     this._unsubscribe = store.subscribe(() => {
       this.requestUpdate();
       this._consumePendingSkillChat();
+      this._syncAssignmentPoll();
     });
     this._loadPreviewPaneWidth();
     // 消费跨视图会话加载请求（来自 history-view）
@@ -773,6 +783,7 @@ export class ChatView extends LitElement {
     this._unsubscribe?.();
     this._stopGeneratingPoll();
     this._stopRecoveryRetry();
+    this._stopAssignmentPoll();
     this._mqMobileViewport?.removeEventListener("change", this._onMobileViewportChange);
     this._mqMobileViewport = undefined;
     window.removeEventListener("cortex:sessions-restored", this._onSessionsRestored);
@@ -977,6 +988,120 @@ export class ChatView extends LitElement {
     }
   }
 
+  // ---- 派活卡（ADR-0068）：主会话 ↔ 派活会话双向锚点 ----
+
+  /** 当前消息流里全部派活卡（聚合自各 AI 消息的编排工具步骤）。 */
+  private _assignmentInfos() {
+    return store.getState().chat.messages.flatMap((m) => assignmentCardsOf(m.tool_steps));
+  }
+
+  /** 该步骤属于哪个派活（编排工具的 output 里解析 assignment_id）。 */
+  private static _stepAssignmentId(s: ToolStep): string | null {
+    const info = assignmentCardsOf([s])[0];
+    return info ? info.assignment_id : null;
+  }
+
+  /** 消息变化后调用：进行中派活的 id 集合变化才启停轮询（store 订阅里
+   *  每次 setState 都会走到这里，签名比对避免每 token 重复启停/计算）。 */
+  private _assignmentRunningSig = "";
+  private _syncAssignmentPoll(): void {
+    const ids = this._assignmentInfos().filter((i) => !i.outcome).map((i) => i.assignment_id);
+    const sig = ids.join(",");
+    if (sig === this._assignmentRunningSig) return;
+    this._assignmentRunningSig = sig;
+    if (ids.length) this._startAssignmentPoll();
+    else this._stopAssignmentPoll();
+  }
+
+  private _startAssignmentPoll(): void {
+    if (this._assignmentPollTimer !== undefined) return;
+    this._assignmentPollTimer = window.setInterval(() => {
+      void this._pollAssignments();
+    }, 5000);
+  }
+
+  private _stopAssignmentPoll(): void {
+    if (this._assignmentPollTimer !== undefined) {
+      window.clearInterval(this._assignmentPollTimer);
+      this._assignmentPollTimer = undefined;
+    }
+  }
+
+  /** 拉取进行中派活的最新状态，写回持有该派活工具步骤的消息。 */
+  private async _pollAssignments(): Promise<void> {
+    const running = this._assignmentInfos().filter((i) => !i.outcome);
+    if (!running.length) {
+      this._stopAssignmentPoll();
+      return;
+    }
+    for (const info of running) {
+      try {
+        const latest = await getAssignment(info.assignment_id);
+        this._patchAssignmentStep(info.assignment_id, latest as unknown as Record<string, unknown>);
+      } catch {
+        // 404（派活会话被删）或网络抖动：保持现状，下周期重试；
+        // 主会话仍能看原始 tool_result 的最后已知状态
+      }
+    }
+  }
+
+  /** 把最新派活状态合并进对应编排步骤的 output（保留原字段）。 */
+  private _patchAssignmentStep(assignmentId: string, latest: Record<string, unknown>): void {
+    let touched = false;
+    const messages = store.getState().chat.messages.map((m) => {
+      if (!m.tool_steps) return m;
+      let changed = false;
+      const steps = m.tool_steps.map((s) => {
+        if (s.name !== "dispatch_employee") return s;
+        if (ChatView._stepAssignmentId(s) !== assignmentId) return s;
+        let prev: Record<string, unknown> = {};
+        try {
+          prev = JSON.parse(s.output ?? "{}") as Record<string, unknown>;
+        } catch { /* 保留空对象 */ }
+        changed = true;
+        return { ...s, output: JSON.stringify({ ...prev, ...latest }) };
+      });
+      if (!changed) return m;
+      touched = true;
+      return { ...m, tool_steps: steps };
+    });
+    if (touched) actions.setChatState({ messages });
+  }
+
+  /** 派活卡点击：跳转派活会话。 */
+  private _onAssignmentOpen = async (e: CustomEvent<{ assignmentId: string }>): Promise<void> => {
+    const id = e.detail.assignmentId;
+    try {
+      const body = await fetchSessionDetail(id, { metaOnly: true });
+      await this._loadSession({
+        id: body.id, type: "chat", title: body.title, preview: body.preview,
+        updated_at: body.updated_at, message_count: body.message_count,
+        mode: body.mode as Session["mode"], starred: body.starred,
+      });
+    } catch {
+      this._pushToast("派活会话不存在或已删除", "error", 4000);
+    }
+  };
+
+  /** 派活卡「停止」：走后端 stop_assignment（与主会话级联停止同一入口）。 */
+  private _onAssignmentStop = async (e: CustomEvent<{ assignmentId: string }>): Promise<void> => {
+    const id = e.detail.assignmentId;
+    if (this._assignmentStopping.has(id)) return;
+    this._assignmentStopping = new Set(this._assignmentStopping).add(id);
+    try {
+      await stopAssignment(id);
+      this._pushToast("已请求停止派活", "info", 2500);
+      const latest = await getAssignment(id).catch(() => null);
+      if (latest) this._patchAssignmentStep(id, latest as unknown as Record<string, unknown>);
+    } catch (err) {
+      this._pushToast(`停止失败：${(err as Error)?.message || err}`, "error", 4000);
+    } finally {
+      const next = new Set(this._assignmentStopping);
+      next.delete(id);
+      this._assignmentStopping = next;
+    }
+  };
+
   /** 本标签页当前挂着的会话 id（sessionStorage：按标签页隔离，刷新保留、
    *  新标签页为空）——自动恢复据此判断「是不是本页刷新」，防新开页被
    *  别的标签页的在途生成劫持（localStorage 的 session 记忆是全页共享的）。 */
@@ -1148,6 +1273,8 @@ export class ChatView extends LitElement {
     this._sessionUsage = null; // 新会话：清空上一会话的上下文占用
     this._rewindDividers = []; // 新会话：无回退边界
     this._reviews = [];
+    this._origin = null;
+    this._stopAssignmentPoll();
     this._ops.cancelRewind();
     this._ops.cancelDeleteTurn();
     actions.setChatState({
@@ -1489,6 +1616,8 @@ export class ChatView extends LitElement {
     this._markTabSession(null); // 回到欢迎页：本页不再挂着任何会话
     this._rewindDividers = [];
     this._lastSwitch = null; // 新会话不继承旧会话的切换记录
+    this._origin = null;
+    this._stopAssignmentPoll();
     this._ops.cancelRewind();
     this._ops.cancelDeleteTurn();
     this._stopGeneratingPoll();
@@ -1518,6 +1647,20 @@ export class ChatView extends LitElement {
     });
     try {
       const body = await fetchSessionDetail(s.id);
+      // 详情权威回填标题/元数据（子行/派活卡跳转只带 id 的最小对象）
+      const cur = store.getState().chat.currentSession;
+      if (cur?.id === s.id) {
+        actions.setChatState({
+          currentSession: {
+            ...cur, title: body.title, preview: body.preview,
+            updated_at: body.updated_at, message_count: body.message_count,
+            starred: body.starred ?? cur.starred,
+            origin_session_id: body.origin_session_id ?? null,
+            origin_request_id: body.origin_request_id ?? null,
+            origin_title: body.origin_title ?? null,
+          },
+        });
+      }
       const { messages, dividers, reviews } = buildChatTimeline(body.items ?? []);
       // 断开续跑恢复态（ADR-0028）：会话仍在后台生成 → 末尾占位「思考中」
       // + streaming 态（禁输入，停止钮可用）+ 轮询（跑完自动刷新展示）
@@ -1564,6 +1707,14 @@ export class ChatView extends LitElement {
       }
       this._rewindDividers = dividers;
       this._reviews = reviews;
+      this._origin = body.origin_session_id
+        ? {
+            sessionId: body.origin_session_id,
+            title: body.origin_title ?? null,
+            requestId: body.origin_request_id ?? "",
+          }
+        : null;
+      this._syncAssignmentPoll();
       // 切换会话/刷新：视口强制回底（贴底粘滞的强制出口）——不同会话间
       // 保留的 _pinned 状态无意义，新时间线以底部为默认视位；
       // 展开指令同律清空（旧会话的「收起全部」不得带进新会话）
@@ -1768,7 +1919,9 @@ export class ChatView extends LitElement {
     pushLocalToast(this, message, level, duration);
   }
 
-  /** 派活会话顶部员工条（数字员工，ADR-0062）：员工图标 + 结局状态；进行中提示禁发。 */
+  /** 派活会话顶部员工条（数字员工，ADR-0062）：员工图标 + 结局状态；进行中提示禁发。
+   *  左侧来源面包屑（ADR-0068）：「来自：主会话标题 › request_id」，点击跳回主会话；
+   *  来源已删除 → 灰字不可点。非主会话来源（HTTP/MCP 直派）不显示面包屑。 */
   private _renderEmployeeBar(session: Session): unknown {
     const a = session.assignment;
     const outcome = a?.outcome ?? null;
@@ -1779,10 +1932,37 @@ export class ChatView extends LitElement {
             : outcome === "review_failed" ? "评审失败，已终止"
               : outcome === "stopped" ? "已停止"
                 : "已中断（进程重启时仍在进行）";
+    const origin = this._origin;
     return html`<div class="employee-bar" role="status">
+      ${origin
+        ? html`<button class="origin-link" type="button"
+                ?disabled=${origin.title === null}
+                title=${origin.title === null ? "来源主会话已删除" : `返回主会话：${origin.title}`}
+                @click=${() => void this._openOriginSession()}>
+            <doclens-icon name="corner-up-left"></doclens-icon>
+            <span class="origin-title">${origin.title ?? "来源已删除"}</span>
+            ${origin.requestId ? html`<span class="origin-rid">› ${origin.requestId}</span>` : null}
+          </button><span class="origin-sep">·</span>`
+        : null}
       <doclens-icon name="user-round"></doclens-icon>
       <span>${label}</span>
     </div>`;
+  }
+
+  /** 面包屑跳回主会话（来源已删除时按钮禁用，不会走到这里）。 */
+  private async _openOriginSession(): Promise<void> {
+    const origin = this._origin;
+    if (!origin || origin.title === null) return;
+    try {
+      const body = await fetchSessionDetail(origin.sessionId, { metaOnly: true });
+      await this._loadSession({
+        id: body.id, type: "chat", title: body.title, preview: body.preview,
+        updated_at: body.updated_at, message_count: body.message_count,
+        mode: body.mode as Session["mode"], starred: body.starred,
+      });
+    } catch {
+      this._pushToast("来源主会话不存在或已删除", "error", 4000);
+    }
   }
 
   private _renderNotIndexedHint(): unknown {
@@ -1926,6 +2106,7 @@ export class ChatView extends LitElement {
             .lastError=${s.lastError}
             .lastErrorDetail=${s.lastErrorDetail}
             ?interjectPending=${this._interjectPending}
+            .assignmentStopping=${this._assignmentStopping}
             @reference-click=${this._onReferenceClick}
             @reask=${this._onReask}
             @rewind=${(e: CustomEvent<{ seq: number; content: string; images?: { data: string; media_type: string }[] }>) => this._ops.openRewind(e)}
@@ -1933,6 +2114,8 @@ export class ChatView extends LitElement {
             @delete-turn=${(e: CustomEvent<{ seq: number }>) => this._ops.openDeleteTurn(e)}
             @interject-request=${this._onInterjectRequest}
             @chat-nav-state=${this._onChatNavState}
+            @assignment-open=${this._onAssignmentOpen}
+            @assignment-stop=${this._onAssignmentStop}
             @copy-failed=${() => this._pushToast("复制失败，请手动选择文本", "error", 5000)}>
           </chat-stream>
           ${this._activeAsk

@@ -214,9 +214,14 @@ async def get_session(session_id: str, meta_only: bool = False):
     # 生成中标志（断开续跑恢复态，ADR-0028）
     from doclens.web_v2 import chat_runner
     generating = chat_runner.is_running(session_id)
+    # 派活归属投影（ADR-0068）：来源会话 id / request_id / 标题，前端员工条
+    # 面包屑据此跳回主会话；非派活会话三个字段均缺省。
+    from doclens.web_v2 import employee_service
+    origin_fields = employee_service.enrich_session_detail(summary, store)
     return SessionDetailResponse(
         generating=generating,
         **summary.model_dump(mode="json"),
+        **origin_fields,
         # created_at 供前端压缩信息聚合取「最近压缩时间」（ADR-0026）；
         # 条目级时间戳此前未透传，新增字段对旧前端无感
         items=[
@@ -544,6 +549,13 @@ async def delete_session(session_id: str):
     # 丢失（debug_20261023.log 三会话实证）。与 /chat/stop 同一层信号 +
     # cancel，落库在 task finally 自理（半截保留，ADR-0028 语义不变）。
     await _stop_orphan_agent(session_id)
+    # 级联停止该主会话进行中的派活（ADR-0068）：主会话删除后员工仍在烧
+    # token 且无编排者等待结果——停止而非保留跑完；派活会话本身保留，
+    # 其员工条面包屑显示「来源已删除」。已结束的派活不受影响。
+    from doclens.web_v2 import employee_service
+    stopped = employee_service.stop_for_origin(session_id)
+    if stopped:
+        logger.info("删除主会话 %s，级联停止进行中派活: %s", session_id, stopped)
     store.delete(session_id)
     # 顺带清理该会话的 AI 临时工作区（.cortex/tmp/<session_id>/）
     cleanup_session_tmp(_get_workdir(), session_id)
@@ -590,6 +602,13 @@ async def clear_sessions(
 
     for sid in chat_runner.running_sessions():
         await _stop_orphan_agent(sid)
+    # 清空前级联停止所有主会话的进行中派活（同单删语义；幂等——已结束的不在内）
+    from doclens.web_v2 import employee_service
+    from doclens.web_v2 import employee_runner as _employee_runner
+    for sid in store.sessions_with_open_event(_employee_runner.KIND_START, _employee_runner.KIND_END):
+        # stop_for_origin 按来源作用域定向；此处逐个派活会话反查来源成本更高，
+        # 直接用 runner.stop（只停进行中的，已结束的自然不在 open 集合内）
+        _employee_runner.stop(sid)
     deleted, skipped_starred, deleted_ids = store.delete_by_type(type)
     # 涉及聊天会话时清空 AI 临时工作区（仅 chat 会话会产生 tmp 文件）
     if type is None or type == SessionType.CHAT:

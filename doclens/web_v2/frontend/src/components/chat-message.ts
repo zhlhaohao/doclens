@@ -8,7 +8,9 @@ import type { ChatMessage, ToolStep } from "../state/types";
 import { isCoarsePointer } from "../utils/device";
 import { copyText, createCopiedFlash, COPY_FEEDBACK_MS } from "../utils/clipboard";
 import { traceStepsOf } from "./chat-tool-trace";
+import { assignmentCardsOf } from "../utils/assignment-cards";
 import "./ask-card";
+import "./assignment-card";
 
 /** 消息时间格式化：今天 HH:MM:SS，非今天 MM-DD HH:MM:SS（精确到秒）。
  *  非法/缺失输入返回 ""（操作行不渲染时间位）。导出供测试。 */
@@ -395,7 +397,9 @@ export class ChatMessageEl extends LitElement {
   /** 「展开/收起全部思考过程」全局指令（chat-stream 三钮组下发）：
    *  null = 自动（各 trace 自行管理），true/false = 强制本消息 trace 的展开态。 */
   @property({ attribute: false }) traceExpandOverride: boolean | null = null;
-  /** 插话在途（ADR-0048）：透传给 chat-tool-trace 的按钮提示态。 */
+  /** 派活卡（ADR-0068）：停止请求在途的 assignment_id 集合（chat-view 持有，
+   *  经 chat-stream 透传；卡内按钮禁用防重复点击）。 */
+  @property({ attribute: false }) assignmentStopping: ReadonlySet<string> = new Set();
   @property({ type: Boolean }) interjectPending = false;
   /** 回合生成中（ADR-0048 插话入口锚点）：来自会话 streaming 态，整回合
    *  稳定为 true——插话按钮绑它而非「有 running 工具步骤」（后者在每轮
@@ -699,6 +703,8 @@ export class ChatMessageEl extends LitElement {
     // 一并剔除不计数（过滤口径集中在 traceStepsOf，chat-stream 统计同源）
     const askStep = steps?.find((s) => s.name === "ask_user_question");
     const traceSteps = traceStepsOf(steps);
+    // 派活卡（ADR-0068）：编排工具步骤聚合为归属锚点，不进通用 trace
+    const assignmentCards = this.role === "assistant" ? assignmentCardsOf(steps) : [];
     const showTrace = this.role === "assistant" && traceSteps.length > 0;
     // user 气泡走紧凑模板：render() 模板的换行+缩进会被 white-space: pre-wrap
     // 原样渲染成多余空行（textContent 混入 "\n    "，一行消息被撑成 4 行）。
@@ -731,6 +737,7 @@ export class ChatMessageEl extends LitElement {
                                  .generating=${this.generating}></chat-tool-trace><div class="trace-sep"></div>`
           : null}
         ${askStep ? this._renderAskSummary(askStep) : null}
+        ${assignmentCards.map((info) => html`<assignment-card .info=${info} ?stopping=${this.assignmentStopping.has(info.assignment_id)}></assignment-card>`)}
         ${this.renderBubble(this.message.content)}
       </div>
       ${canCopy || tsAi

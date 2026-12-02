@@ -105,6 +105,12 @@ export interface Session {
   starred?: boolean;
   /** 数字员工派活的结局摘要（仅派活会话；ADR-0062）。outcome 为空 = 进行中 */
   assignment?: { outcome: AssignmentOutcome | null; score: number | null; iterations: number };
+  /** 派活归属（ADR-0068）：来自哪个主会话 / 哪个逻辑步骤 */
+  origin_session_id?: string | null;
+  origin_request_id?: string | null;
+  origin_title?: string | null;
+  /** 主会话的派活子行（ADR-0068 历史列表折叠）；仅本页内有派活的主会话携带 */
+  assignments?: { id: string; title: string; outcome: AssignmentOutcome | null; score: number | null; iterations: number }[];
 }
 
 export type AssignmentOutcome = "passed" | "exhausted" | "review_failed" | "stopped" | "interrupted" | "budget_exhausted";

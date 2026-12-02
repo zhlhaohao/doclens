@@ -212,6 +212,8 @@ export class ChatStream extends LitElement {
   @property({ attribute: false }) lastErrorDetail: string | null = null;
   /** 恢复态（ADR-0028）：末条占位换后台续跑文案（宿主绑轮询激活态）。 */
   @property({ type: Boolean }) recovering = false;
+  /** 派活卡停止在途集合（ADR-0068）：透传给消息内的 assignment-card。 */
+  @property({ attribute: false }) assignmentStopping: ReadonlySet<string> = new Set();
   @state() private _expanded = new Set<number>();
   /** 贴底粘滞（stick-to-bottom，2026-10-05）：仅当用户视口在底部附近时，
    *  流式增量（token / thinking_delta / tool step）才自动跟随滚底。
@@ -491,7 +493,7 @@ export class ChatStream extends LitElement {
       // generating 只给末条（流式占位 / 恢复态占位）——历史消息的 trace
       // 不亮插话按钮（它们不是当前回合）
       const isLast = this.nodes[this.nodes.length - 1] === node;
-      return html`<chat-message role=${node.message.role} .message=${node.message} .modelName=${this.modelName} .rewindDisabled=${this.rewindDisabled} .traceExpandOverride=${this._expandOverride} .interjectPending=${this.interjectPending} .generating=${this.generating && isLast} .recovering=${this.recovering && isLast}></chat-message>`;
+      return html`<chat-message role=${node.message.role} .message=${node.message} .modelName=${this.modelName} .rewindDisabled=${this.rewindDisabled} .traceExpandOverride=${this._expandOverride} .interjectPending=${this.interjectPending} .generating=${this.generating && isLast} .recovering=${this.recovering && isLast} .assignmentStopping=${this.assignmentStopping}></chat-message>`;
     }
     if (node.type === "review") {
       // 评审卡（数字员工）：返工/预检/修复指令折叠在卡内，不作为独立气泡

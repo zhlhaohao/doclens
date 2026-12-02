@@ -26,8 +26,10 @@ export interface ChatHistoryOptions {
 }
 
 export class ChatHistoryController implements ReactiveController {
-  /** 历史列表条目。 */
+  /** 历史列表条目（已折叠处理：有归属且未加星的派活会话并入主会话子行）。 */
   sessions: Session[] = [];
+  /** 本页被折叠收走的派活会话 id（子行在主会话下展示，不再平铺）。 */
+  private _collapsedIds = new Set<string>();
   /** 当前分页（1-based）。 */
   page = 1;
   /** 星标置顶开关（false = 加星条目按时间混排）。 */
@@ -77,10 +79,22 @@ export class ChatHistoryController implements ReactiveController {
       // 防御异常响应体（代理错误页 / 字段缺失 → sessions 为 undefined）：
       // 原实现直接赋值会让列表长度读取崩溃（整个对话页白屏）——统一兜底为空列表
       const sessions = Array.isArray(res?.sessions) ? res.sessions : [];
+      // 派活归属折叠（ADR-0068）：有 origin_session_id 且未加星的派活会话
+      // 不再平铺，由主会话条目的 assignments[] 子行承载。父会话不在本页
+      // （翻页）或 origin 缺失（HTTP/MCP 直派）时维持平铺，不丢记录。
+      const parentIds = new Set(
+        sessions.filter((s) => (s.assignments?.length ?? 0) > 0).map((s) => s.id),
+      );
+      this._collapsedIds = new Set(
+        sessions
+          .filter((s) => s.origin_session_id && parentIds.has(s.origin_session_id) && !s.starred)
+          .map((s) => s.id),
+      );
+      const visible = sessions.filter((s) => !this._collapsedIds.has(s.id));
       // 混排模式下按时间整理回时间线
       this.sessions = this.starPin
-        ? sessions
-        : [...sessions].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+        ? visible
+        : [...visible].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
       this.page = page;
     } catch (e) {
       console.warn("load history failed", e);

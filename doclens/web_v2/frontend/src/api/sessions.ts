@@ -39,10 +39,17 @@ export interface SessionDetail {
   preview: string;
   updated_at: string;
   message_count: number;
+  mode?: string | null;
+  starred?: boolean;
   /** 断开续跑恢复态（ADR-0028）：后端仍在生成 */
   generating: boolean;
   /** 实时上下文窗口（与压缩决策同源）；0 = 未装配，前端回落 usage 快照 */
   context_window?: number;
+  /** 派活归属（ADR-0068）：员工条面包屑「来自：主会话标题 › request_id」。
+   *  非派活会话三字段均缺省；来源已删除 → origin_title = null。 */
+  origin_session_id?: string | null;
+  origin_request_id?: string | null;
+  origin_title?: string | null;
   items: SessionItemDTO[];
 }
 
