@@ -134,6 +134,44 @@ def test_orchestrator_activation_uses_persistent_history():
     assert not svc.orchestration_active([{"content": "普通消息"}], "")
 
 
+def _turn_ctx(**overrides):
+    from doclens.web_v2.turn_extensions import TurnContext
+    base = dict(session_id="main", message="m", slash_skill=None, history=[], store=None)
+    base.update(overrides)
+    return TurnContext(**base)
+
+
+def test_extension_activates_from_in_process_loaded_skills_without_persisted_context():
+    """自主 load_skill 后的下一轮：history / store 都还没有 skill_context（落库在本轮
+    回合末），仅凭进程内已加载状态就必须注入编排工具——否则要晚两轮才生效。"""
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    contribution = EmployeeChatExtension().prepare(
+        _turn_ctx(loaded_skills=lambda: {"employee-orchestrator", "other"}))
+    assert contribution.active is True
+    assert {t["name"] for t in contribution.tools} >= {"dispatch_employee", "wait_assignment"}
+    # 进程内状态不负责回放技能体——技能体由 run_stream 开头注入
+    assert contribution.history_prefix == []
+
+
+def test_extension_stays_inactive_when_skill_not_loaded():
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    contribution = EmployeeChatExtension().prepare(
+        _turn_ctx(history=[{"role": "user", "content": "普通消息"}],
+                  loaded_skills=lambda: {"some-other-skill"}))
+    assert contribution.active is False
+    assert contribution.tools == []
+
+
+def test_extension_default_loaded_skills_callback_is_safe():
+    """未注入回调（旧调用方 / 派活路径）时默认空集，不抛错且不激活。"""
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    contribution = EmployeeChatExtension().prepare(_turn_ctx())
+    assert contribution.active is False
+
+
 def test_bound_tool_returns_json_and_structured_errors(monkeypatch):
     handlers = {}
     employee_tools.bind_handlers(handlers, "main")

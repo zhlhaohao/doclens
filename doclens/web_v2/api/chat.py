@@ -239,9 +239,16 @@ async def _stream_agent_response(
     # 业务扩展须在停止 hook 登记前准备，且必须早于任何可能提前 return/断流的点。
     from doclens.web_v2.turn_extensions import TurnContext, build_turn_extensions
     turn_extensions = build_turn_extensions()
+
+    def _loaded_skills() -> set:
+        """本会话进程内已加载技能名（与 runner 技能体注入同源）。"""
+        state = getattr(runtime, "skill_access_state", None)
+        return state.loaded_names(session_key) if state is not None and session_key else set()
+
     turn_ctx = TurnContext(session_id=session_key, message=message,
                            slash_skill=slash_skill, history=history,
-                           store=store if session_key else None)
+                           store=store if session_key else None,
+                           loaded_skills=_loaded_skills)
     contribution = turn_extensions.prepare(turn_ctx)
     if contribution.history_prefix:
         history.extend(contribution.history_prefix)

@@ -23,6 +23,10 @@ class TurnContext:
     history: list[dict]
     store: Any = None
     extension_states: list[ExtensionState] = field(default_factory=list)
+    # 本会话进程内已加载技能名（回调，避免把 runtime 对象传进扩展）。
+    # 自主 load_skill 后立即可见，早于 skill_context 落库（落库在下一轮回合末）——
+    # 扩展激活不能只看持久上下文，否则自主加载路径要晚两轮才生效。
+    loaded_skills: Callable[[], set[str]] = lambda: set()
 
 
 @dataclass

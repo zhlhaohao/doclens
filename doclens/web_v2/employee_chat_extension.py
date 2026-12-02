@@ -18,8 +18,16 @@ class EmployeeChatExtension(SessionTurnExtension):
     def prepare(self, ctx: TurnContext) -> TurnContribution:
         if not ctx.session_id:
             return TurnContribution()
-        # 斜杠调用优先，不依赖上一轮历史；自主加载后的技能从持久上下文恢复。
-        active = employee_service.orchestration_active(ctx.history, ctx.slash_skill or "")
+        # 激活信号三选一（任一命中）：
+        # 1. 本轮斜杠调用（不依赖历史）；
+        # 2. 进程内已加载状态——自主 load_skill 后下一轮开头即可见，
+        #    早于 skill_context 落库（技能体在下一轮 run_stream 开头才注入，
+        #    回合末才持久化），否则自主加载路径要晚两轮才生效；
+        # 3. 持久化 skill_context（覆盖进程重启后的恢复：进程内状态已清空）。
+        active = (
+            employee_service.orchestration_active(ctx.history, ctx.slash_skill or "")
+            or employee_service.ORCHESTRATOR_SKILL in (ctx.loaded_skills() or set())
+        )
         prefix = []
         if not active and ctx.store is not None:
             for item in ctx.store.get_events(ctx.session_id, "skill_context"):
