@@ -289,6 +289,18 @@ def test_build_brief_rework_review_order():
     assert "工具调用上限" not in vo                       # 0 = 不明示
     vo2 = er.build_review_order("rev-a", Path("/k/a"), "写周报", "三节齐全", 90, tool_rounds=15)
     assert "最多 15 次工具调用" in vo2 and "抽查不是审计" in vo2
+    # review_scope 对所有员工都存在，不得据此把普通产物评审写成 review_first。
+    wf = er.build_review_order(
+        "rev-a", Path("/k/a"), "写报告", "来源齐全", 90,
+        review_scope="/k", work_mode=er.MODE_WORK_FIRST,
+    )
+    assert "评审本次产物" in wf and "产物目录：/k/a" in wf
+    assert "复审修复后的既有对象" not in wf and "核实改动面" not in wf
+    rf = er.build_review_order(
+        "rev-a", Path("/k/wb"), "修代码", "无缺陷", 90,
+        review_scope="/k", work_mode=er.MODE_REVIEW_FIRST,
+    )
+    assert "复审修复后的既有对象" in rf and "核实改动面" in rf
     assert er.build_budget_warning(850_000, 1_000_000).startswith("⚠️ 预算已用 85%")
 
 
@@ -389,6 +401,9 @@ def test_loop_passes_on_second_iteration(tmp_path, monkeypatch):
     # 消息流：brief、评审指令、返工指令（评审指令以 user 消息落库）
     users = [json.loads(i.payload)["content"] for i in w.store.get_detail("sess-test") if i.kind == "message_user"]
     assert users[0].startswith("<assignment>") and users[1].startswith("<review-order") and users[2].startswith("<rework-order")
+    # work_first 即使固定携带 workdir 作为 review_scope，也只能评审本次产物。
+    assert "评审本次产物" in users[1] and f"产物目录：{w.artifact_dir.as_posix()}" in users[1]
+    assert "复审修复后的既有对象" not in users[1] and "核实改动面" not in users[1]
     assert er.is_assignment("sess-test") is False
 
 
@@ -501,7 +516,7 @@ def test_build_pre_review_and_re_review_order():
     assert "通过阈值" not in pre                      # 预检不带阈值判定语
     assert "threshold=" not in pre
     re = er.build_review_order("rev-a", Path("/k/wb/x"), "审代码", "无空指针", 90,
-                               review_scope="src/api")
+                               review_scope="src/api", work_mode=er.MODE_REVIEW_FIRST)
     assert re.startswith('<review-order skill="rev-a" threshold="90">')
     assert "核实改动面" in re and "复审" in re and "通过阈值：90" in re
 

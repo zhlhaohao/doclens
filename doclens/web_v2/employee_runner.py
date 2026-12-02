@@ -370,7 +370,8 @@ REVIEW_TOOL_SCHEMA = {
 
 def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
                        threshold: int, tool_rounds: int = 0,
-                       phase: str = PHASE_REVIEW, review_scope: str = "") -> str:
+                       phase: str = PHASE_REVIEW, review_scope: str = "",
+                       work_mode: str = MODE_WORK_FIRST) -> str:
     """评审/预检指令（ADR-0065/0066）：以用户消息形态落库（带标签），驱动评审回合。
 
     ``tool_rounds`` > 0 时在指令里明示本回合的工具调用上限——让模型据此规划
@@ -380,6 +381,8 @@ def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
 
     ``phase=pre_review``（先评后做的预检）：标签换为 pre-review-order，**不带阈值判定语**
     （分数仅供参考），且给**审查范围 + 工作台双路径**；复审同形但带阈值与达标判定。
+    复审文案只由员工配置的 ``work_mode`` 决定；``review_scope`` 是所有员工都有的
+    审查范围，不能用来推断工作模式。
     """
     cap = (
         f"工具调用上限：本评审回合最多 {tool_rounds} 次工具调用（达到即强制结束，"
@@ -402,8 +405,9 @@ def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
             f"{cap}"
             f"</{PRE_REVIEW_TAG}>"
         )
-    if review_scope:
-        # 先评后做的复审：双路径，核实修复 + 改动面
+    if work_mode == MODE_REVIEW_FIRST:
+        # 先评后做的复审：双路径，核实修复 + 改动面。不能改成 if review_scope：
+        # work_first 也有固定 review_scope，误用会把普通产物评审写成既有对象复审。
         return (
             f"<{REVIEW_ORDER_TAG} skill=\"{skill}\" threshold=\"{threshold}\">\n"
             "请使用评审技能复审修复后的既有对象：\n"
@@ -909,7 +913,8 @@ class _TurnRunner:
                  tools: list, handlers: dict, skills_loader, system_extra: str,
                  interrupt, tracer, max_rounds: int, review_rounds: int,
                  review_provider, review_model, review_skill: str, task: str, criteria: str,
-                 threshold: int, artifact_dir: Path, review_scope: str = ""):
+                 threshold: int, artifact_dir: Path, review_scope: str = "",
+                 work_mode: str = MODE_WORK_FIRST):
         self.store = store
         self.session_id = session_id
         self.runtime, self.workdir = runtime, workdir
@@ -924,6 +929,7 @@ class _TurnRunner:
         self.threshold = threshold
         self.artifact_dir = artifact_dir
         self.review_scope = review_scope
+        self.work_mode = work_mode
         self.spent = 0
 
     async def work(self, message: str, ensure: bool = True):
@@ -959,6 +965,7 @@ class _TurnRunner:
         order = build_review_order(
             self.review_skill, self.artifact_dir, self.task, self.criteria, self.threshold,
             self.review_rounds, phase=phase, review_scope=self.review_scope,
+            work_mode=self.work_mode,
         )
         if ensure:
             self.store.ensure_message_user(self.session_id, order)
@@ -1066,7 +1073,7 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         interrupt=interrupt, tracer=tracer, max_rounds=max_rounds, review_rounds=review_rounds,
         review_provider=review_provider, review_model=review_model, review_skill=review_skill,
         task=task, criteria=criteria, threshold=threshold, artifact_dir=artifact_dir,
-        review_scope=review_scope,
+        review_scope=review_scope, work_mode=mode,
     )
 
     store.append_event(session_id, KIND_START, {
