@@ -1,7 +1,6 @@
 import { LitElement, html, css } from "lit";
-import { customElement, property, state } from "lit/decorators.js";
+import { customElement, property } from "lit/decorators.js";
 import type { Session } from "../state/types";
-import { copyText, createCopiedFlash } from "../utils/clipboard";
 import "./icon";
 
 @customElement("history-item")
@@ -118,9 +117,10 @@ export class HistoryItem extends LitElement {
     .star-btn.starred {
       color: var(--cortex-primary);
     }
-    /* 复制标题按钮（2026-10-05）：与 star-btn 同款常显图标钮，位于其左侧；
-       复制成功 copy→check 变主题色 1.5s 反馈（同 chat-message 复制钮）。 */
-    .copy-btn {
+    /* 删除按钮（2026-12-02）：与 star-btn 同款常显图标钮，位于其左侧
+       （顶替已移除的复制标题钮）。加星会话受后端删除保护（409）——
+       前端直接禁用 + title 说明，不发请求。 */
+    .delete-btn {
       background: transparent;
       border: none;
       padding: 2px;
@@ -133,12 +133,13 @@ export class HistoryItem extends LitElement {
       line-height: 0;
       transition: color 0.15s, transform 0.15s;
     }
-    .copy-btn:hover {
-      color: var(--cortex-primary);
+    .delete-btn:hover:not(:disabled) {
+      color: var(--cortex-danger);
       transform: scale(1.15);
     }
-    .copy-btn.copied {
-      color: var(--cortex-primary);
+    .delete-btn:disabled {
+      cursor: not-allowed;
+      opacity: 0.35;
     }
     /* 孪生复制按钮（2026-10-10）：复制整个会话为孪生会话继续干活，原会话
        保留；仅 chat 会话显示（search 历史只是关键词记录，无复制意义）。 */
@@ -165,10 +166,6 @@ export class HistoryItem extends LitElement {
   /** 上次会话高亮（重启恢复态；非当前打开的会话） */
   @property({ type: Boolean, reflect: true }) active = false;
 
-  /** 复制成功后的瞬时反馈：图标由 copy 变 check，1.5s 后恢复 */
-  @state() private _copied = false;
-  private _copiedFlash = createCopiedFlash(() => { this._copied = false; });
-
   private _select() {
     if (!this.session) return;
     this.dispatchEvent(new CustomEvent("select", {
@@ -187,22 +184,16 @@ export class HistoryItem extends LitElement {
     }));
   }
 
-  /** 点击「复制」：标题纯文本写入剪贴板，图标短暂变 check 反馈；失败冒泡 toast。 */
-  private _onCopy = async (e: Event): Promise<void> => {
-    // 复制点击不触发行选中
+  /** 点击「删除」：冒泡给宿主（chat-view / search-view）弹确认框。
+   *  stopPropagation：行级 _select 也在监听 click，不拦会先跳进该会话。 */
+  private _onDelete(e: Event) {
     e.stopPropagation();
-    const text = this.session?.title ?? "";
-    if (!text) return;
-    const ok = await copyText(text);
-    if (ok) {
-      this._copied = true;
-      this._copiedFlash.flash();
-    } else {
-      this.dispatchEvent(
-        new CustomEvent("copy-failed", { bubbles: true, composed: true }),
-      );
-    }
-  };
+    if (!this.session || this.session.starred) return;
+    this.dispatchEvent(new CustomEvent("delete", {
+      detail: { session: this.session },
+      bubbles: true, composed: true,
+    }));
+  }
 
   /** 点击「孪生复制」：冒泡给宿主（chat-view）调 API 复制会话并进入孪生。
    *  stopPropagation：行级 _select 也在监听 click，不拦会先跳进源会话
@@ -240,11 +231,12 @@ export class HistoryItem extends LitElement {
           <doclens-icon name="copy-plus"></doclens-icon>
         </button>` : null}
       <button
-        class="copy-btn ${this._copied ? "copied" : ""}"
-        title=${this._copied ? "已复制" : "复制标题"}
-        aria-label=${this._copied ? "已复制" : "复制标题"}
-        @click=${this._onCopy}>
-        <doclens-icon name=${this._copied ? "check" : "copy"}></doclens-icon>
+        class="delete-btn"
+        title=${starred ? "加星会话受保护，先取消加星" : "删除会话"}
+        aria-label="删除会话"
+        ?disabled=${starred}
+        @click=${this._onDelete}>
+        <doclens-icon name="trash-2"></doclens-icon>
       </button>
       <button
         class="star-btn ${starred ? "starred" : ""}"
@@ -269,7 +261,6 @@ export class HistoryItem extends LitElement {
     this.removeEventListener("click", this._select);
     this._ro?.disconnect();
     this._ro = undefined;
-    this._copiedFlash.dispose();
     super.disconnectedCallback();
   }
 

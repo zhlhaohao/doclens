@@ -8,6 +8,7 @@
  */
 import { html, nothing } from "lit";
 import "../components/c-dialog";
+import "../components/session-delete-dialog";
 
 import type { Session } from "../state/types";
 import type { SkillInfo } from "../api/skills";
@@ -45,6 +46,15 @@ export interface DeleteTurnDialogState {
   seq: number;
   content: string;
   turnMessageCount: number;
+  submitting: boolean;
+  errorMessage: string;
+}
+
+/** 删除会话确认框载荷。 */
+export interface DeleteSessionDialogState {
+  id: string;
+  title: string;
+  messageCount: number;
   submitting: boolean;
   errorMessage: string;
 }
@@ -233,6 +243,30 @@ export function renderDeleteTurnDialog(props: {
         @turn-delete-confirm=${props.onConfirm}
         @cancel=${props.onCancel}>
       </turn-delete-dialog>
+    </c-dialog>`;
+}
+
+/** 删除会话确认框宿主（2026-12-02）。 */
+export function renderDeleteSessionDialog(props: {
+  state: DeleteSessionDialogState | null;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const d = props.state;
+  if (!d) return nothing;
+  return html`
+    <c-dialog ?open=${true} @cancel=${(e: Event) => {
+      if (d.submitting) e.preventDefault();
+      else props.onCancel();
+    }}>
+      <session-delete-dialog
+        .sessionTitle=${d.title}
+        .messageCount=${d.messageCount}
+        .submitting=${d.submitting}
+        .errorMessage=${d.errorMessage}
+        @session-delete-confirm=${props.onConfirm}
+        @cancel=${props.onCancel}>
+      </session-delete-dialog>
     </c-dialog>`;
 }
 

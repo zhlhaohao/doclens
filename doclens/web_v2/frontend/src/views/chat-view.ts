@@ -2,6 +2,7 @@ import { LitElement, html, nothing } from "lit";
 import { chatViewStyles } from "../styles/chat-view-styles";
 import {
   renderCompactDialog,
+  renderDeleteSessionDialog,
   renderDeleteTurnDialog,
   renderFallbackReminderDialog,
   renderForkDialog,
@@ -427,6 +428,11 @@ export class ChatView extends LitElement {
       state: this._ops.deleteTurnDialog,
       onConfirm: (e) => this._ops.confirmDeleteTurn(e),
       onCancel: () => this._ops.cancelDeleteTurn(),
+    }),
+    deleteSession: () => renderDeleteSessionDialog({
+      state: this._ops.deleteSessionDialog,
+      onConfirm: () => void this._ops.confirmDeleteSession(),
+      onCancel: () => this._ops.cancelDeleteSession(),
     }),
     compact: () => renderCompactDialog({
       state: this._ops.compactDialog,
@@ -1754,6 +1760,7 @@ export class ChatView extends LitElement {
             @select=${(e: CustomEvent<{ session: Session }>) => this._loadSession(e.detail.session)}
             @toggle-star=${(e: CustomEvent<{ session: Session; starred: boolean }>) => void this._history.toggleStar(e.detail.session.id, e.detail.starred)}
             @fork=${(e: CustomEvent<{ session: Session }>) => this._ops.openFork(e.detail.session)}
+            @delete=${(e: CustomEvent<{ session: Session }>) => this._ops.openDeleteSession(e.detail.session)}
             @page-change=${(e: CustomEvent<{ page: number }>) => void this._history.goToPage(e.detail.page)}
             @star-pin-change=${(e: CustomEvent<{ value: boolean }>) => void this._history.setStarPin(e.detail.value)}
             @clear=${() => void this._history.clear()}
@@ -1786,6 +1793,7 @@ export class ChatView extends LitElement {
         ${this._dialogs.visionGate()}
         ${this._dialogs.fallbackReminder()}
         ${this._dialogs.fork()}
+        ${this._dialogs.deleteSession()}
         ${this._dialogs.import()}
       `;
     }
