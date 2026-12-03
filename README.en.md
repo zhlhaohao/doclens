@@ -5,7 +5,7 @@
 Structure-aware document retrieval — FTS5/BM25 keyword search over document trees, a PWA Web UI as the default interface, and a built-in harness agent for knowledge-base Q&A and vibe coding.
 
 [![PyPI version](https://badge.fury.io/py/doclens.svg)](https://badge.fury.io/py/doclens)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](pyproject.toml)
+[![Python](https://img.shields.io/badge/Python-3.11%20--%203.14-blue.svg)](pyproject.toml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
 
 **doclens** parses documents into tree structures (headings, classes, functions…) and searches them with FTS5/BM25 keyword matching — no embeddings, no chunking, no vector DB required. Works entirely offline.
@@ -114,7 +114,7 @@ Launch it with `pwsh` afterwards — it coexists with the system `powershell` 5.
 
 ### 2. Install Python 3.13
 
-Python ≥ 3.10 is required; **3.13** is recommended (newer features and better performance).
+Python ≥ 3.11 and < 3.15 is required; **3.13** is recommended (newer features and better performance).
 
 **Windows** (via winget, built into Win10/11):
 

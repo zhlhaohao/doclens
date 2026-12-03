@@ -8,7 +8,11 @@ version = "1.2.125"
 description = "Structure-aware document retrieval. FTS5/BM25 keyword matching over document trees."
 readme = "README.md"
 license = {text = "Apache-2.0"}
-requires-python = ">=3.10"
+requires-python = ">=3.11,<3.15"
+# 2026-12-03 收紧（原 >=3.10）：3.10 已 EOL 且 babeldoc 0.8 已 drop，保留 3.10 会把
+# onnxruntime 锁在 <1.24 的 legacy 线；上限 <3.15 是因为 onnxruntime 无 cp315 wheel
+# 且从不发 sdist（上游阻塞，见 docs/adr/0039 的依赖节）。放开 3.15 需同步：
+# onnxruntime cp315 + babeldoc <3.16，再跑 .doclens/tmp 探针验证。
 authors = [
     {name = "Lianghao", email = "zhlhao@163.com"},
 ]
@@ -19,10 +23,10 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Text Processing :: Indexing",
 ]
@@ -64,7 +68,14 @@ dependencies = [
     # PDF 翻译引擎（ADR-0039，vendor_pdf2zh 核心 9 文件闭包）：
     # 必装核心 7 包 + 布局模型 3 包；翻译 SDK（openai 等）按预设所用服务
     # 按需安装；ultrafast 模式另需 pdf-inspector（可选 extra translate-ultrafast）。
-    "pymupdf<1.25.3",
+    # PyMuPDF 分档（2026-12-03，Python 3.14 支持）：
+    #   <3.14 沿 pdf2zh v1.9.12 上游钉版（ADR-0039）；
+    #   >=3.14 babeldoc 只有 0.8+（0.3.50–0.7.1 requires-python <3.14），而 0.6.4+ 自带
+    #   pymupdf>=1.26.7,<2 硬约束，与 <1.25.3 冲突（pip ResolutionImpossible 实锤），
+    #   故 3.14 必须同步放开 pymupdf。vendor 闭包只用 Document/Font/xref_*/subset_fonts/
+    #   insert_font 等稳定核心 API，1.28 下导入+调用已验证。
+    "pymupdf<1.25.3; python_version<'3.14'",
+    "pymupdf>=1.26.7,<2; python_version>='3.14'",
     # pdfminer-six 必须落在 pdfplumber 的精确钉版集合内
     # （0.11.7→==20250506；20250416 不在任何 pdfplumber 版本的允许集，会导致
     # 依赖树无解+pip 回溯风暴，2026-10-08 由 uv pubgrub 报告实锤）；
@@ -78,9 +89,11 @@ dependencies = [
     "onnx>=1.14",
     "onnxruntime>=1.16",
     "opencv-python-headless>=4.7",
-    # babeldoc 0.1–0.2 requires-python <3.13（3.13 环境无解），0.3+ 支持 3.13；
-    # vendor 闭包只用 babeldoc.assets.assets 的 get_doclayout_onnx_model_path / get_font_and_metadata
-    "babeldoc>=0.1.22,<0.7.0",
+    # babeldoc 分档：<3.14 保持 <0.7.0（落 0.6.2，3.11–3.13 实测可解）；3.14 仅 0.8+
+    # 可用（>=3.11,<3.15）。vendor 闭包只用 babeldoc.assets.assets 的
+    # get_doclayout_onnx_model_path / get_font_and_metadata，0.8.1 下签名一致已验证。
+    "babeldoc>=0.1.22,<0.7.0; python_version<'3.14'",
+    "babeldoc>=0.8.1,<0.9; python_version>='3.14'",
 ]
 
 [project.optional-dependencies]

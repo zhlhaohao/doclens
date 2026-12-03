@@ -5,7 +5,7 @@
 结构感知的文档检索工具——基于文档树做 FTS5/BM25 关键词搜索，默认入口是 PWA Web UI，并内置可用于知识库问答与 vibe coding 的 harness agent。
 
 [![PyPI version](https://badge.fury.io/py/doclens.svg)](https://badge.fury.io/py/doclens)
-[![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](pyproject.toml)
+[![Python](https://img.shields.io/badge/Python-3.11%20--%203.14-blue.svg)](pyproject.toml)
 [![License](https://img.shields.io/badge/License-Apache%202.0-green.svg)](LICENSE)
 
 **doclens** 把文档解析成树结构（标题、类、函数……），再用 FTS5/BM25 做关键词匹配检索——无需嵌入、无需分块、无需向量数据库，完全离线运行。
@@ -114,7 +114,7 @@ winget install -e --id Microsoft.PowerShell
 
 ### 2. 安装 Python 3.13
 
-要求 Python ≥ 3.10，推荐 **3.13**（新特性与性能更好）。
+要求 Python ≥ 3.11 且 < 3.15，推荐 **3.13**（新特性与性能更好）。
 
 **Windows**（用 winget，Win10/11 自带）：
 
