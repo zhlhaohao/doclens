@@ -91,11 +91,9 @@ A full file manager in the browser — no need to switch back to the terminal. A
 
 **Git Bash** — the agent's `bash` tool runs on Git Bash (Unix syntax, not WSL). With it, code edits, builds, and git work feel natural:
 
-```powershell
-winget install -e --id Git.Git
-```
+Download the installer: [Git-2.56.1.2-64-bit.exe](https://doclens.art/doclens_download/files/Git-2.56.1.2-64-bit.exe) (64-bit Windows). The default options are fine all the way through.
 
-After installing, open **Git Bash** from the Start menu or run `bash` in a terminal. See [git-scm.com/install/windows](https://git-scm.com/install/windows).
+After installing, open **Git Bash** from the Start menu or run `bash` in a terminal.
 
 **PowerShell 7** — Microsoft's modern cross-platform terminal, built on .NET, installed side by side with the built-in Windows PowerShell 5.1:
 
@@ -104,11 +102,7 @@ After installing, open **Git Bash** from the Start menu or run `bash` in a termi
 - **Modern engine**: a better object pipeline and stronger error handling, with native support for Unix-style syntax like `&&` / `||` chaining and `?>` redirection
 - **Extensible**: deep VS Code integration, official documentation, terminal reuse, and tabs out of the box
 
-```powershell
-winget install -e --id Microsoft.PowerShell
-```
-
-Launch it with `pwsh` afterwards — it coexists with the system `powershell` 5.1 without conflicting. See [Microsoft's official install guide](https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-windows).
+Download the installer: [PowerShell-7.6.10-win-x64.msi](https://doclens.art/doclens_download/files/PowerShell-7.6.10-win-x64.msi) (64-bit Windows). During setup, **tick "Add 'Open Here' context menus to Explorer"**; the other defaults are fine — this lets you right-click any folder and open PowerShell 7 right there.
 
 ---
 
@@ -116,13 +110,9 @@ Launch it with `pwsh` afterwards — it coexists with the system `powershell` 5.
 
 Python ≥ 3.11 and < 3.15 is required; **3.13** is recommended (newer features and better performance).
 
-**Windows** (via winget, built into Win10/11):
+**Windows**:
 
-```powershell
-winget install -e --id Python.Python.3.13
-```
-
-Or download the installer from [python.org](https://www.python.org/downloads/) — **tick "Add python.exe to PATH"**.
+Download the installer: [python-3.13.16-amd64.exe](https://doclens.art/doclens_download/files/python-3.13.16-amd64.exe) (64-bit Windows) — **tick "Add python.exe to PATH"** during setup; the other defaults are fine.
 
 **Linux (Ubuntu/Debian)**:
 

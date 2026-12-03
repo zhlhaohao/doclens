@@ -91,11 +91,9 @@
 
 **Git Bash** —— agent 的 `bash` 工具跑在 Git Bash 上（Unix 语法，不是 WSL），装上后代码编辑、构建、git 操作都顺手：
 
-```powershell
-winget install -e --id Git.Git
-```
+下载安装包：[Git-2.56.1.2-64-bit.exe](https://doclens.art/doclens_download/files/Git-2.56.1.2-64-bit.exe)（64 位 Windows）。安装时一路默认即可。
 
-装完从开始菜单打开 **Git Bash**，或在终端里执行 `bash` 进入。详见 [git-scm.com/install/windows](https://git-scm.com/install/windows)。
+装完从开始菜单打开 **Git Bash**，或在终端里执行 `bash` 进入。
 
 **PowerShell 7** —— 微软新一代跨平台终端，基于 .NET 构建，与 Windows 自带的 PowerShell 5.1 并存互不影响：
 
@@ -104,11 +102,7 @@ winget install -e --id Git.Git
 - **现代引擎**：更好的对象管道、更强的错误处理，`&&` / `||` 链式命令、`?>` 重定向等 Unix 风格语法原生支持
 - **可扩展**：与 VS Code 深度集成，官方文档、终端复用、多标签页开箱即用
 
-```powershell
-winget install -e --id Microsoft.PowerShell
-```
-
-装完用 `pwsh` 启动（与系统自带的 `powershell` 5.1 共存，互不冲突）。详见 [微软官方安装文档](https://learn.microsoft.com/powershell/scripting/install/install-powershell-on-windows)。
+下载安装包：[PowerShell-7.6.10-win-x64.msi](https://doclens.art/doclens_download/files/PowerShell-7.6.10-win-x64.msi)（64 位 Windows）。安装时**勾选 "Add 'Open Here' context menus to Explorer"**，其余一路默认即可——这样在任意文件夹右键就能直接打开 PowerShell 7。
 
 ---
 
@@ -116,13 +110,9 @@ winget install -e --id Microsoft.PowerShell
 
 要求 Python ≥ 3.11 且 < 3.15，推荐 **3.13**（新特性与性能更好）。
 
-**Windows**（用 winget，Win10/11 自带）：
+**Windows**：
 
-```powershell
-winget install -e --id Python.Python.3.13
-```
-
-或从 [python.org](https://www.python.org/downloads/) 下载安装包——**勾选 "Add python.exe to PATH"**。
+下载安装包：[python-3.13.16-amd64.exe](https://doclens.art/doclens_download/files/python-3.13.16-amd64.exe)（64 位 Windows）——安装时**勾选 "Add python.exe to PATH"**，其余一路默认即可。
 
 **Linux（Ubuntu/Debian）**：
 
