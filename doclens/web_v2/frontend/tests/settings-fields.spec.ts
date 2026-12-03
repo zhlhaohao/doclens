@@ -6,8 +6,8 @@ import {
 } from "../src/views/settings-fields";
 
 describe("SETTINGS_FIELDS", () => {
-  it("has exactly 24 fields (network + MCP + 百度天气 AK + 即梦文生图×4 + 图像自动旋转 + 提问方式 + 外部访问门禁 + 思考深度 + 兜底预检阈值×2 + 工作目录覆盖 + shell 超时/轮数/trace/记忆；模型/搜索参数/兜底清单由预设区块接管)", () => {
-    expect(SETTINGS_FIELDS).toHaveLength(24);
+  it("has exactly 21 fields (network + 百度天气 AK + 即梦文生图×4 + 图像自动旋转 + 提问方式 + 外部访问门禁 + 思考深度 + 兜底预检阈值×2 + 工作目录覆盖 + shell 超时/轮数/trace/记忆；模型/搜索参数/兜底清单由预设区块接管)", () => {
+    expect(SETTINGS_FIELDS).toHaveLength(21);
   });
 
   it("every field has a unique envVar", () => {

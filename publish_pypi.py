@@ -256,7 +256,10 @@ def verify_static_assets(index_rel: str) -> None:
     html = index.read_text(encoding="utf-8")
     refs = {m.split("?")[0] for m in re.findall(r'(?:src|href)="(/[^"]+)"', html)}
     local_refs = sorted(r for r in refs if not r.startswith(("http:", "https:", "//")))
-    missing = [r for r in local_refs if not (index.parent / r.lstrip("/")).is_file()]
+    # 后端动态路由不是静态文件：/favicon.ico 由 app.py 按数据目录 favicon.svg 服务
+    # （310367bf，无则 302 回退 app_icon.svg），不在盘上是对的，不算缺失。
+    DYNAMIC_ROUTES = {"/favicon.ico"}
+    missing = [r for r in local_refs if r not in DYNAMIC_ROUTES and not (index.parent / r.lstrip("/")).is_file()]
     if missing:
         sys.exit(
             "[ERROR] index.html 引用的资源在盘上不存在，发包中止（空白页事故防线）：\n"
