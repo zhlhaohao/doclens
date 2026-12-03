@@ -65,13 +65,17 @@ BUILTIN_ID_PREFIX = "builtin-"
 
 # jimeng 同步生成语义的条目超时（秒；工具内一次生成+下载典型 5-30s）
 JIMENG_TIMEOUT = 120.0
+# mailer 同步投递的条目超时（秒；SMTP 连接+认证+投递含大附件典型 <30s，
+# 取 SMTP_TIMEOUT 的 2 倍余量；上限 120s 防 GUI 长时间挂起）
+MAILER_TIMEOUT = 120.0
 
 
 def builtin_server_configs() -> List[dict]:
     """内置 server 配置清单（隐藏注册，不进 mcp_servers.json / 设置页）。
 
     2026-10-28 决议：jimeng（即梦文生图）——配置了 JIMENG_API_KEY 才挂载；
-    spawn 命令用 ``sys.executable -m doclens.jimeng``（发行版/开发版各自的
+    2026-12-03 决议（ADR-0066）：mailer（SMTP 发信）——配置了 SMTP_HOST 才挂载。
+    spawn 命令用 ``sys.executable -m doclens.<模块>``（发行版/开发版各自的
     解释器，自动落对配置目录）。cwd = 当前工作目录（GUI 的知识库根），
     使子进程 CortexConfig.load() 的 search_path 默认与宿主一致。
 
@@ -91,18 +95,31 @@ def builtin_server_configs() -> List[dict]:
     configs: List[dict] = []
     try:
         cfg = CortexConfig.load()
+        # doclens/__init__.py 的 parent = 包目录；其 parent = 仓库根/site-packages
+        repo_root = str(Path(doclens.__file__).resolve().parent.parent)
+        base_env = {**get_default_environment(), "PYTHONPATH": repo_root}
         if getattr(cfg, "jimeng_api_key", None):
-            # doclens/__init__.py 的 parent = 包目录；其 parent = 仓库根/site-packages
-            repo_root = str(Path(doclens.__file__).resolve().parent.parent)
             configs.append({
                 "id": BUILTIN_ID_PREFIX + "jimeng",
                 "name": "jimeng",
                 "transport": "stdio",
                 "command": sys.executable,
                 "args": ["-m", "doclens.jimeng"],
-                "env": {**get_default_environment(), "PYTHONPATH": repo_root},
+                "env": base_env,
                 "cwd": None,  # 继承宿主 cwd（= 知识库工作目录）
                 "timeout": JIMENG_TIMEOUT,
+                "enabled": True,
+            })
+        if getattr(cfg, "smtp_host", None):
+            configs.append({
+                "id": BUILTIN_ID_PREFIX + "mailer",
+                "name": "mailer",
+                "transport": "stdio",
+                "command": sys.executable,
+                "args": ["-m", "doclens.mailer"],
+                "env": base_env,
+                "cwd": None,
+                "timeout": MAILER_TIMEOUT,
                 "enabled": True,
             })
     except Exception as e:  # noqa: BLE001
