@@ -116,12 +116,6 @@ async def lifespan(app: FastAPI):
         deps.start_vision_worker()
         deps.start_diary_worker()
         deps.start_git_sync()
-        try:
-            import asyncio as _aio
-            _aio.run(deps.start_mcp_server())
-        except Exception as e:  # noqa: BLE001
-            from doclens.web_v2.app import logger
-            logger.warning("start_mcp_server failed: %s", e)
         deps.start_mcp_client()
 
     threading.Thread(target=_start_components, daemon=True).start()
@@ -129,7 +123,6 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         deps.stop_mcp_client()
-        deps.stop_mcp_server()
         deps.stop_git_sync()
         deps.stop_diary_worker()
         deps.stop_vision_worker()
@@ -457,13 +450,6 @@ def launch_app(port: int = 7860, host: str = "127.0.0.1", share: bool = False) -
     else:
         # 开发版：尝试清理占用端口的进程（start-app 算出的 worktree 专属口）
         _kill_port_process(port)
-
-    # 启动前：确保 Claude Code kb-ask skill 已安装到 ~/.claude/skills
-    try:
-        from doclens.claude_code_skill import ensure_claude_code_skill
-        ensure_claude_code_skill()
-    except Exception as e:  # noqa: BLE001
-        print(f"[Claude Code skill 同步跳过: {e}]")
 
     app = create_app()
     url = f"http://localhost:{port}" if host in ("127.0.0.1", "0.0.0.0") else f"http://{host}:{port}"

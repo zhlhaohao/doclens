@@ -206,9 +206,6 @@ Model parameters (base URL, model ID, API key, context window, output limit) are
 |---|---|---|
 | `CORTEX_WEB_HOST` | `127.0.0.1` | Web UI bind address; `0.0.0.0` exposes it on the LAN (no auth — use with care) |
 | `CORTEX_WEB_PORT` | `7860` | Web UI port (1–65535) |
-| `CORTEX_MCP_ENABLED` | `false` | Whether to start the built-in MCP HTTP server |
-| `CORTEX_MCP_HOST` | `127.0.0.1` | MCP server bind address; a non-loopback address requires `CORTEX_MCP_TOKEN` in `.env` |
-| `CORTEX_MCP_PORT` | `7880` | MCP server port (1–65535) |
 | `CORTEX_SYNC_ENABLED` | `false` | Periodically auto-commit → pull → push when the working directory is a git root |
 | `CORTEX_WORKDIR` | — | Working directory (used when no `-C` is passed); the index, `.env`, logs, and AI tools all follow it |
 

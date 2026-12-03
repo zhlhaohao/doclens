@@ -309,26 +309,6 @@ class CortexConfig(BaseSettings):
         description="Web UI 访问密码哈希（请勿手工编辑；由密码设置接口维护）",
     )
 
-    # MCP server（进程内 Streamable HTTP，TUI/GUI 自动启动）
-    mcp_enabled: bool = Field(
-        default=False, description="是否在 TUI/GUI 启动时自动拉起 MCP HTTP server（默认关闭，可在设置页开启）"
-    )
-    mcp_port: int = Field(
-        default=7880,
-        ge=1,
-        le=65535,
-        alias="CORTEX_MCP_PORT",
-        description="MCP server 端口",
-    )
-    mcp_host: str = Field(
-        default="127.0.0.1",
-        alias="CORTEX_MCP_HOST",
-        description="MCP server 绑定地址；非环回地址必须配 mcp_token",
-    )
-    mcp_token: Optional[str] = Field(
-        default=None, description="MCP bearer token；host 非环回时必填"
-    )
-
     # 失败文件自动跳过阈值
     max_index_fail_count: int = Field(default=3)
 

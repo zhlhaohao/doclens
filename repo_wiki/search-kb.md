@@ -15,7 +15,7 @@
 | 宿主索引层 | `doclens/index_manager.py`、`doclens/ripgrep.py`、`treesearch/treesearch.py`、`treesearch/tree.py`、`treesearch/tokenizer.py`、`treesearch/config.py`、`treesearch/parsers/registry.py` |
 | 引擎内部 | `treesearch/fts.py`、`treesearch/indexer.py`、`treesearch/search.py`、`treesearch/tree_searcher.py` |
 
-**不含**：各格式 parser 内部（pdf/docx/excel…，仅消费其 registry 分派结果）、Web 端引文策展（refs_curator / references.py）与前端工具轨迹、MCP 服务器暴露面（mcp_server.py）、Web API 搜索端点。
+**不含**：各格式 parser 内部（pdf/docx/excel…，仅消费其 registry 分派结果）、Web 端引文策展（refs_curator / references.py）与前端工具轨迹、Web API 搜索端点。
 
 **发现依据**（feature 轨）：全仓 grep `search_kb` 命中 30 个文件，去重文档/测试/前端后圈定工具核心层；沿 kb_tools → IndexManager → TreeSearch → FTS5 的 import 链向下扩展出宿主索引层与引擎内部两组（经用户确认「A组 + treesearch相关部分」）。
 

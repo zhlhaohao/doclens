@@ -1,8 +1,7 @@
 """MCP client 管理器（ADR-0014）。
 
 doclens 作为 MCP **client**，消费外部 MCP 服务器（stdio / Streamable HTTP /
-旧 SSE 三传输）暴露的工具，注入 AI 对话工具表——与内置 MCP server
-（``mcp_server.py``，方向相反：暴露 KB 工具给外部）互为镜像。
+旧 SSE 三传输）暴露的工具，注入 AI 对话工具表。
 
 架构要点：
 - **仅 GUI**：由 web_v2 deps 在 CortexAgent 装配后拉起（TUI / CLI 不接）。

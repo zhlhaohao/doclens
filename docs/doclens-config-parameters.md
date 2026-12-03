@@ -37,10 +37,6 @@ GUI（FastAPI + uvicorn）与 MCP server 的网络监听。**改 host/port 需�
 | `CORTEX_WEB_HOST` | `127.0.0.1` | Web UI 绑定地址。`0.0.0.0` 暴露局域网；**非环回地址将启用密码登录闸门**（需先在设置页设密码） | `web_v2/app.py`、`web_v2/deps.py` |
 | `CORTEX_WEB_PORT` | `7860` | Web UI 端口（1-65535）。CLI 优先级：`--port` 参数 > 本 env > `.env` | `web_v2/app.py`、`start-app.ps1`（按 worktree 目录名尾缀 +N 分配多实例端口） |
 | `CORTEX_WEB_PASSWORD_HASH` | 空 | Web UI 访问密码哈希（格式 `iterations$salt_hex$hash_hex`）。**勿手工编辑**——由设置页 `/api/auth/password` 或 `cortex auth reset` 维护；空 = 未设密码 | `web_v2/api/auth.py` |
-| `CORTEX_MCP_ENABLED` | `false` | TUI/GUI 启动时自动拉起进程内 MCP HTTP server（Streamable HTTP），可在设置页开启 | `mcp_server.py`、`web_v2/deps.py` |
-| `CORTEX_MCP_HOST` | `127.0.0.1` | MCP server 绑定地址；非环回地址时**必须**配 `CORTEX_MCP_TOKEN` | `mcp_server.py` |
-| `CORTEX_MCP_PORT` | `7880` | MCP server 端口 | `mcp_server.py` |
-| `CORTEX_MCP_TOKEN` | 空 | MCP bearer token；host 非环回时必填 | `mcp_server.py` |
 
 ## 2. 日志
 

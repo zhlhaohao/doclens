@@ -37,7 +37,7 @@ python -m playwright install chromium --only-shell   # webfetch 二级降级需�
 ## 项目结构
 
 ```
-doclens/                    # 业务宿主：config / index_manager / kb_tools / scoring(+pipeline) / ripgrep / grep_tools / agent_integration(+agent_prompt) / file_watcher / event_bus / memory / diary(+worker) / git_sync / mcp_client / mcp_server / skills_{config,deploy,installer} / claude_code_skill / tui/
+doclens/                    # 业务宿主：config / index_manager / kb_tools / scoring(+pipeline) / ripgrep / grep_tools / agent_integration(+agent_prompt) / file_watcher / event_bus / memory / diary(+worker) / git_sync / mcp_client / mcp_server / skills_{config,deploy,installer} / tui/
 ├── web_v2/                 # Web UI：app.py + deps.py + api/（search/preview/grep/chat SSE/sessions/status/config/presets/auth/diary/git/mcp/skills/vision/translate/workdir…）+ sessions_store + session_backup + rewind_tracker + chat_runner + references/refs_* + auth_*（闸门/限流/凭据）+ config_store + presets_store + mcp_servers_store + workdir_store + watch_broker + runtime_vitals + frontend/（Lit+Vite）+ static/（构建产物）
 treesearch/                 # 索引引擎：fts.py（FTS5）/ indexer / search / tokenizer / tree / tree_searcher / heuristics / ghost / ripgrep + parsers/（pdf/docx/excel/html/mhtml/markitdown/anydoc/pst/email/ast/treesitter/image_* + registry）
 planify/                    # AI 框架：bootstrap / streaming/（runner 主循环）/ core/（config/runtime/runtime_manager/llm Provider 抽象 + timeouts/trace）/ tools/（registry+内置工具）/ managers/（task/background/teammate/todo）/ skills/ / subagent/ / messaging/ / context/（compact 压缩）/ agent/（旧 REPL）——详见 planify/docs/ARCHITECTURE.md

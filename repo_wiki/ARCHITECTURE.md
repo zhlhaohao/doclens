@@ -129,13 +129,12 @@ graph TD
 | | `skill_gate.py` | KB 工具「先 load_skill 再用」弹回门禁；**当前强制关闭**（`GATE_ENABLED=False`，2026-08-17 决议，代码路径保留） |
 | 技能管理 | `skills_config.py` | 机器级 sidecar `skills_config.json`：启用/停用/删除三分状态、稀疏覆盖 |
 | | `skills_deploy.py` / `skills_installer.py` | 内置技能启动强制覆盖部署；GitHub zip 安装外部技能 |
-| | `claude_code_skill.py` | 把 kb-ask 技能同步到 `~/.claude/skills/`（供 Claude Code 使用） |
 | 视觉 | `vision_client.py` | 视觉模型统一入口；全局串行锁（转写/判向/caption 互斥防限流） |
 | | `vision_worker.py` | 串行消费 vision 队列，解读完成后原位替换占位节点 |
 | | `image_orienter.py` | 上传图判向（0/90/180/270 严格解析）+ 像素级旋转重编码 |
 | 日记 | `diary.py` / `diary_worker.py` | 年度 Markdown 两态读写；每日 00:05 定点合成（详见 3.1.5） |
 | Git 同步 | `git_sync.py` | 仅 GUI 进程：固定间隔（默认 5 分钟）auto-commit → fetch → merge -X ours → push |
-| MCP | `mcp_client.py` / `mcp_server.py` | 外部 MCP 工具源管理（三传输 + reconcile）；内置 MCP server 把 KB 工具暴露给外部 |
+| MCP | `mcp_client.py` | 外部 MCP 工具源管理（三传输 + reconcile）；内置 MCP server（原 `mcp_server.py`，暴露 KB 工具给外部）已于 2026-12 移除 |
 
 #### KB 工具面（AI 消费）
 
@@ -169,7 +168,7 @@ flowchart LR
 - ⚠ ~~与 CONTEXT.md 所述不符~~（已于 2026-10-03 修正）：日记成品态条原称「由 AI 以第一人称叙事体归纳重写」；实际 `diary_worker.py` 的合成是**确定性拼接**——按时间线把当天片段原样排布（备注优先、AI 图片描述仅补充），无对话模型参与、信息零丢失。术语条已按代码现状改写。
 - ⚠ ~~与 CONTEXT.md 所述不符~~（已于 2026-10-03 修正）：片段条原称「可删除、不可编辑」；源码 `diary.py:280` 提供 `update_fragment`（片段态下可修改文字与照片备注，保留片段标识）。术语条已按代码现状改写。
 - ⚠ ~~与 README.md 所述不符~~（已于 2026-10-03 修正）：CLI 表原列出未注册的 `doclens web`、漏列已注册的 `search_kb`；Quick Start 原以裸命令打开 TUI，实际裸命令默认进 GUI（`cortex_cli.py:1282`，2026-09-21 起），TUI 需显式 `doclens tui`。README 已刷新。
-- ⚠ `mcp_server.py` 头部注释两处过期：工具签名写有词区间参数（实际只有 path/section），docstring 漏列 `file_info` 工具。
+- （内置 `mcp_server.py` 已移除，其头注过期问题随之消失）
 
 ### 2.2 web_v2 后端域
 
@@ -680,7 +679,7 @@ graph TD
 
 | 命名空间 | 归属 | 代表键 |
 |---|---|---|
-| `CORTEX_*` | doclens 宿主专属 | `CORTEX_WORKDIR`、`CORTEX_CHAT_DISCONNECT_CONTINUE`、`CORTEX_MCP_TOKEN` |
+| `CORTEX_*` | doclens 宿主专属 | `CORTEX_WORKDIR`、`CORTEX_CHAT_DISCONNECT_CONTINUE` |
 | `PLANIFY_*` | planify 框架 | `PLANIFY_OUTSIDE_WORKDIR`（三态门禁）、`PLANIFY_ASK_MODE`（提问形态）、`PLANIFY_LLM_TRACE`、`PLANIFY_ENABLED_TOOLS` |
 | `TREESEARCH_*` | treesearch 引擎 | `TREESEARCH_INDEX_CHUNK_SIZE`（500 默认，0=不分块） |
 | `VISION_*` | 视觉链路 | `VISION_AUTO_ROTATE`（**默认关**） |
@@ -735,8 +734,7 @@ graph TD
 | 10 | ADR-0021 | 门禁确认 300s；代码 120s | ✅ 2026-10-03 后记修正 |
 | 11 | planify compact.py docstring | 微压缩保留「最近 3 个」；实际常量 10 | 未修（源码注释债） |
 | 12 | CONTEXT.md 2026-09-17 条 | 摘要 max_tokens 4000；现行下限 10,000 | 未修（决议时间线原文，后续条目已更正） |
-| 13 | mcp_server.py 头注 | 工具签名含词区间参数（无）、docstring 漏 file_info | 未修（源码注释债） |
-| 14 | treesearch/__init__.py | "No chunk splitting" 宣传与超限节点切分实现矛盾 | 未修（源码注释债） |
+| 13 | treesearch/__init__.py | "No chunk splitting" 宣传与超限节点切分实现矛盾 | 未修（源码注释债） |
 | 15 | image_metadata.py docstring | 称 PNG/WebP 读回未实现；实际已实现 | 未修（源码注释债） |
 | 16 | presets.py docstring | kind 漏 search | 未修（源码注释债） |
 | 17 | docs/qa.md | 仍描述前端写库旧通道；主链路已后端统一落库 | 未修 |

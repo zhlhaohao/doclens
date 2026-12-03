@@ -206,9 +206,6 @@ cp doclens/.env.example .env
 |------|--------|------|
 | `CORTEX_WEB_HOST` | `127.0.0.1` | Web UI 绑定地址；`0.0.0.0` 暴露局域网（无鉴权，慎用） |
 | `CORTEX_WEB_PORT` | `7860` | Web UI 端口（1–65535） |
-| `CORTEX_MCP_ENABLED` | `false` | 是否启动内置 MCP HTTP server |
-| `CORTEX_MCP_HOST` | `127.0.0.1` | MCP server 绑定地址；非环回须在 `.env` 配 `CORTEX_MCP_TOKEN` |
-| `CORTEX_MCP_PORT` | `7880` | MCP server 端口（1–65535） |
 | `CORTEX_SYNC_ENABLED` | `false` | 工作目录为 git 根时定期 auto-commit → pull → push |
 | `CORTEX_WORKDIR` | — | 工作目录（未显式传 `-C` 时生效）；索引 / `.env` / 日志 / AI 工具都切到该目录 |
 
