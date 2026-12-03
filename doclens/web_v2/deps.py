@@ -559,6 +559,14 @@ def swap_workdir(target: str) -> dict:
 
             from doclens.web_v2.workdir_store import record_workdir
             record_workdir(target)
+            # 实例注册同步更新工作目录（ADR-0069）：stdio 桥按工作目录匹配
+            # 实例，不更新就会把派活发到旧知识库的 GUI。
+            try:
+                from doclens import runtime_info
+
+                runtime_info.update_workdir(target)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("runtime instance workdir update failed: %s", e)
             logger.info("workdir swap done: %s (%d docs)", target, doc_count)
             # SSE 广播切换完成（ADR-0043 切换即重载）：前端收到后整页 reload。
             # 复用 watch status 通道（swap 状态已并入 /api/status，此处广播

@@ -217,6 +217,20 @@ MCP 行为由以下环境变量控制（与 doclens 其余配置共用 `.env`）
 | `CORTEX_MCP_HOST` | `127.0.0.1` | 绑定地址；非环回**必须**配 `CORTEX_MCP_TOKEN` |
 | `CORTEX_MCP_TOKEN` | — | host 非环回时强制使用的 bearer token |
 
+### 数字员工：只走 stdio，不经网络
+
+数字员工（自驱产出并评审产物的工作单元）对外部 MCP 客户端的暴露面是**独立的 stdio 服务器**——不经上面的 HTTP MCP 端口：
+
+```bash
+claude mcp add --transport stdio doclens-employees -- python -m doclens.employees
+```
+
+暴露五个工具：`list_employees`、`dispatch_employee`、`get_assignment`、`wait_assignment`、`stop_assignment`。
+
+- **不监听网络端口**：stdio 服务器不 bind 任何端口，由 MCP 客户端本地拉起。
+- **派活仍在 GUI 内执行**：stdio 进程是薄桥，经**仅环回可达**的内部通道转发到运行中的 GUI，进行中状态、停止、派活留档都与 GUI 一致。
+- **GUI 须在运行**：无运行实例时工具返回明确的 `NO_GUI_INSTANCE` 错误，而不是另起一套割裂的派活。
+
 ---
 
 ## 配置

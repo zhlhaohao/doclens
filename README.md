@@ -217,6 +217,20 @@ MCP behavior is controlled by these env vars (same `.env` as the rest of doclens
 | `CORTEX_MCP_HOST` | `127.0.0.1` | Bind address. Non-loopback **requires** `CORTEX_MCP_TOKEN`. |
 | `CORTEX_MCP_TOKEN` | — | Bearer token enforced when host is non-loopback. |
 
+### Digital employees: stdio only, never over the network
+
+Digital employees (self-driving workers that produce and review artifacts) are exposed to external MCP clients through a **separate stdio server** — never through the HTTP MCP port above:
+
+```bash
+claude mcp add --transport stdio doclens-employees -- python -m doclens.employees
+```
+
+It exposes five tools: `list_employees`, `dispatch_employee`, `get_assignment`, `wait_assignment`, `stop_assignment`.
+
+- **No network port.** The stdio server binds nothing; it is spawned locally by the MCP client.
+- **Assignments still run inside the GUI.** The stdio process is a thin bridge that forwards to the running GUI over a loopback-only channel, so live status, stopping, and assignment records stay consistent with the GUI.
+- **The GUI must be running.** Without a running instance, the tools return a clear `NO_GUI_INSTANCE` error instead of starting a second, disconnected worker.
+
 ---
 
 ## Configuration

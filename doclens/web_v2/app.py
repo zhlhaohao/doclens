@@ -115,6 +115,22 @@ async def lifespan(app: FastAPI):
         cleanup_expired_traces_for_workdir(workdir=search_path)
         # 记录启动落点（ADR-0043 最近工作目录）
         record_workdir(search_path)
+        # 实例注册（ADR-0069）：stdio 桥据此定位本 GUI。端口由 launch_app
+        # 写进 app.state（发行版端口冲突会递增，故以实际值为准，不取 config 默认）。
+        runtime_port = getattr(app.state, "runtime_port", None)
+        if runtime_port:
+            try:
+                from doclens import runtime_info
+
+                runtime_info.register_instance(
+                    int(runtime_port),
+                    getattr(app.state, "runtime_host", "127.0.0.1"),
+                    str(search_path),
+                )
+                logger.info("runtime instance registered: port=%s workdir=%s",
+                            runtime_port, search_path)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("runtime instance registration failed: %s", e)
         deps.start_watcher()
         deps.start_vision_worker()
         deps.start_diary_worker()
@@ -123,7 +139,9 @@ async def lifespan(app: FastAPI):
             import asyncio as _aio
             _aio.run(deps.start_mcp_server())
         except Exception as e:  # noqa: BLE001
-            from doclens.web_v2.app import logger
+            # 注意：不要在此处 `from doclens.web_v2.app import logger`——那会让
+            # logger 变成 _start_components 的局部变量，前面用它打日志即
+            # UnboundLocalError（模块级 logger 本就在作用域内）。
             logger.warning("start_mcp_server failed: %s", e)
         deps.start_mcp_client()
         # 数字员工（ADR-0062）：把上次进程退出时仍在进行中的派活补记为「已中断」
@@ -140,6 +158,15 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        # 实例注销（ADR-0069）：正常退出清登记条目，避免 stdio 桥选中死实例。
+        try:
+            runtime_port = getattr(app.state, "runtime_port", None)
+            if runtime_port:
+                from doclens import runtime_info
+
+                runtime_info.unregister_instance(int(runtime_port))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("runtime instance unregister failed: %s", e)
         deps.stop_mcp_client()
         deps.stop_mcp_server()
         deps.stop_git_sync()
@@ -153,6 +180,10 @@ def create_app() -> FastAPI:
 
     登录闸门按**请求来源 IP** 判定（见 ``auth_gate``），与绑定地址无关；
     监听地址由 ``launch_app`` 的 ``uvicorn.run(host=...)`` 负责。
+
+    实例注册（ADR-0069）：端口/绑定地址由 ``launch_app`` 写进
+    ``app.state``，lifespan 启动时据此登记到机器级实例注册表——stdio 桥
+    需要它定位 GUI。测试用 ``create_app()`` 直接构造时无端口，不登记。
     """
     app = FastAPI(title="Cortex", version=CORTEX_VERSION, lifespan=lifespan)
 
@@ -243,6 +274,10 @@ def create_app() -> FastAPI:
     app.include_router(translate.router, prefix="/api")
     from doclens.web_v2.api import employees
     app.include_router(employees.router, prefix="/api")
+    # 内部通道（ADR-0069）：数字员工 stdio 桥 → GUI 的转发落点。
+    # 只允许环回来源，不走登录闸门（桥是本机子进程，不是浏览器会话）。
+    from doclens.web_v2.api import internal_employees
+    app.include_router(internal_employees.router, prefix="/api")
 
     @app.get("/api/health")
     async def health():
@@ -450,6 +485,10 @@ def launch_app(port: int = 7860, host: str = "127.0.0.1", share: bool = False) -
         print(f"[Claude Code skill 同步跳过: {e}]")
 
     app = create_app()
+    # 实例注册（ADR-0069）：stdio 桥据此定位本 GUI。登记**实际**端口
+    # （发行版端口冲突时会递增，config 默认值不是监听值）。
+    app.state.runtime_port = int(port)
+    app.state.runtime_host = host
     url = f"http://localhost:{port}" if host in ("127.0.0.1", "0.0.0.0") else f"http://{host}:{port}"
 
     # CORTEX_NO_BROWSER=1 时不弹浏览器（供 Stop hook 自动重启使用，避免反复弹窗）
