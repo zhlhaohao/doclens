@@ -1,6 +1,6 @@
 ---
 name: release
-description: 发版发布流程（PyPI 三包：treesearch / planify / doclens）。用户说「发版」「发布」「release」时使用。核心纪律：发版前全量 pytest 必须后台跑（background_run + 裸 check_background 轮询），逐包盘点改动，publish-pypi.ps1 逐包发包，人工 commit + push 收尾。
+description: 发版发布流程（PyPI 三包：treesearch / planify / doclens）。用户说「发版」「发布」「release」「发 dev 版」「发预发布版」时使用。核心纪律：发版前全量 pytest 必须后台跑（background_run + 裸 check_background 轮询），逐包盘点改动，publish-pypi.ps1 逐包发包，人工 commit + push 收尾。双通道：release 分支发稳定版，develop 等分支用 --dev 发 1.2.x.devN 预发布版。
 icon: package
 ---
 
@@ -58,6 +58,26 @@ git diff pypi/doclens-<ver>..HEAD --stat -- doclens/ | tail -1
 
 tag 名用 `git tag --sort=-creatordate | grep <pkg> | head -1` 取最新。**无源码改动的包跳过**（脚本也会自动跳过）；仅版本号差异不算改动。
 
+## 第 2.5 步：双通道——稳定版 vs 预发布版（dev）
+
+2026-12-03 决策：同一 PyPI 项目名靠 **PEP 440 预发布版本号**分通道，不另起项目名 / 不用 TestPyPI。
+
+| | 稳定通道 | 预发布通道 |
+|---|---|---|
+| 分支 | `release`（脚本守卫，其他分支拒绝） | develop 等非 release 分支（`--dev` 在 release 上拒绝） |
+| 命令 | `./publish-pypi.ps1 <pkg>` | `./publish-pypi.ps1 <pkg> --dev` |
+| 版本号 | 最新稳定 tag patch+1：`1.2.126` | **最新稳定 tag** patch+1 + `.devN`：`1.2.126.dev0`、`.dev1`… |
+| 改动检测 | 无改动 SKIP | 不检测，想发就发 |
+| 谁装得到 | `pip install --upgrade doclens`（**默认排除预发布版**） | `pip install --pre --upgrade doclens planify treesearchlib` |
+
+- 排序 `1.2.125 < 1.2.126.dev5 < 1.2.126`：稳定版一出自然压过 dev，普通用户无感知，无需任何切换。
+- dev 发完 planify/treesearch 后根 pyproject 依赖会写成 `planify>=1.2.47.dev0`——specifier 自身含预发布版时 pip 对该依赖隐式放行，**不需要 --pre** 就能解析；下次稳定发版脚本会重写回稳定号，无残留。
+- **每次稳定发版后必须把 release 合回 develop**（标准 git flow）。否则 develop 上跑 `--dev` 会被 `dev_is_behind` 守卫拦下：`当前分支未包含最新稳定 tag pypi/…-1.2.126——先把它合进来再发 dev`。不拦的话 dev 基线落后，`--pre --upgrade` 会被同号稳定版压住装不到。
+- dev 流程**不要求全量 pytest**（给自己测试用，本来就未经严格验证）；但 `doclens --dev` 仍过前端产物完整性校验（favicon 等缺失会中止——那是空白页事故防线，不是测试）。
+- dev 发完同样要 commit 版本号 + 依赖下限改动并 push（分支 + `pypi/<pkg>-<ver>.devN` tag）。push 到 github 的开发分支，**不要推到 release**。
+- `--dev` 与 `--mark-only` / `--bump` 互斥（基线固定为稳定版 patch+1）。
+- 稳定通道的变化检测与 bump 一律以**最新稳定 tag** 为基准（跳过 dev tag）：dev 发过再合回 release 时，不会把 dev 号误当稳定号，也不会与已占的 dev 号冲突。
+
 ## 第 3 步：逐包发包
 
 每个有改动的包，先预演再实发：
@@ -102,3 +122,4 @@ curl -s https://pypi.org/pypi/<pkg>/json | <python> -c "import json,sys;print(js
 - **push 失败 `Could not resolve host: github.com`** ≠ 代码问题：本地 DNS（路由器 192.168.50.1）解析不出但公共 DNS 能（`nslookup github.com 223.5.5.5`）时，取 IP 写 hosts 救急（`Add-Content $env:SystemRoot\System32\drivers\etc\hosts "20.205.243.166 github.com"`，pwsh 管理员），网络恢复后删掉。
 - **发行版依赖 PyPI 版本**：改了 `planify/**`/`treesearch/**` 不发版，发行版用户永远停旧版——用户说「发版」默认覆盖所有有改动的包，不只 doclens。
 - 脚本绝不自动 commit/push——bump 改动必须人工核对 diff（版本号 + 依赖下限两处）再提交。
+- **git 操作以调用者 cwd 所在仓库/worktree 为准**（`git()` 辅助函数），不是脚本所在目录：worktree 惯例 `../cortex/.venv/python.exe ../cortex/publish_pypi.py` 下，ROOT 指主仓库但分支守卫 / diff / merge-base 看的是 cwd 那个 worktree 的 HEAD。
