@@ -1,4 +1,4 @@
-"""数字员工 API（ADR-0062/0063）。
+"""数字员工 API（ADR-0070/0063）。
 
 - CRUD：``/api/employees``（前端 UI 不暴露增删改，仅供脚本 / 其他客户端）
 - 开关：``POST /api/employees/{id}/enabled``（前端唯一写入口；停用 = 不可派活，不杀进行中）

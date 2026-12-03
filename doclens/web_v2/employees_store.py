@@ -1,4 +1,4 @@
-"""数字员工存储层（ADR-0062/0063）。
+"""数字员工存储层（ADR-0070/0063）。
 
 机器级单层 JSON ``~/.doclens/digital_employees.json``（开发 ``~/.cortex/``），
 与模型预设、MCP 配置同位；**不含密钥**（模型只存预设引用），不参与知识库
@@ -110,7 +110,7 @@ def _decorate(emp: dict) -> dict:
     out = {k: emp.get(k) for k in ("id", "name", "created_at", "updated_at", *_FIELDS)}
     if out.get("enabled") is None:
         out["enabled"] = True
-    # 工作模式缺省兜底（ADR-0066）：旧员工无此字段 = 先做后评，零迁移
+    # 工作模式缺省兜底（ADR-0071）：旧员工无此字段 = 先做后评，零迁移
     if not out.get("work_mode"):
         out["work_mode"] = "work_first"
     if out.get("review_scope") is None:

@@ -7,8 +7,8 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
 from doclens import __version__ as CORTEX_VERSION
 from doclens.web_v2.api.errors import register_error_handlers
@@ -135,16 +135,8 @@ async def lifespan(app: FastAPI):
         deps.start_vision_worker()
         deps.start_diary_worker()
         deps.start_git_sync()
-        try:
-            import asyncio as _aio
-            _aio.run(deps.start_mcp_server())
-        except Exception as e:  # noqa: BLE001
-            # 注意：不要在此处 `from doclens.web_v2.app import logger`——那会让
-            # logger 变成 _start_components 的局部变量，前面用它打日志即
-            # UnboundLocalError（模块级 logger 本就在作用域内）。
-            logger.warning("start_mcp_server failed: %s", e)
         deps.start_mcp_client()
-        # 数字员工（ADR-0062）：把上次进程退出时仍在进行中的派活补记为「已中断」
+        # 数字员工（ADR-0070）：把上次进程退出时仍在进行中的派活补记为「已中断」
         try:
             from doclens.web_v2 import employee_runner
 
@@ -168,7 +160,6 @@ async def lifespan(app: FastAPI):
         except Exception as e:  # noqa: BLE001
             logger.warning("runtime instance unregister failed: %s", e)
         deps.stop_mcp_client()
-        deps.stop_mcp_server()
         deps.stop_git_sync()
         deps.stop_diary_worker()
         deps.stop_vision_worker()
@@ -303,6 +294,36 @@ def create_app() -> FastAPI:
         if m.exists():
             return FileResponse(m, media_type="application/manifest+json")
         return JSONResponse(status_code=404, content={"code": "MANIFEST_MISSING"})
+
+    @app.get("/favicon.ico")
+    async def _favicon(request: Request):
+        """项目图标（Project Icon）：数据目录下约定文件 ``favicon.svg``。
+
+        存在即原字节直出（不转 ico / 不缩放）；不存在回退产品内置图标。
+        不在 /api/ 下——auth/swap 中间件天然放行，登录页也有图标。
+        每次请求实时解析当前工作目录：热切换后下一请求自动跟随新目录。
+        缓存 no-cache + ETag：换文件后刷新即生效（命中协商返 304）。
+        """
+        try:
+            from doclens.config import data_dirname
+            from doclens.web_v2.deps import get_config
+
+            svg = Path(get_config().search_path) / data_dirname() / "favicon.svg"
+        except Exception:
+            svg = None
+        if svg is not None and svg.is_file():
+            # 传 stat_result 让 ETag 在构造时就绪（否则要到 __call__ 才生成，
+            # 下面的协商判定拿不到）。FileResponse 自身不做 304 判定（那是
+            # StaticFiles 的职责）——协商缓存在此补齐：命中即空体 304。
+            resp = FileResponse(
+                svg, media_type="image/svg+xml", stat_result=svg.stat(),
+                headers={"Cache-Control": "no-cache"},
+            )
+            inm = request.headers.get("if-none-match")
+            if inm and inm == resp.headers.get("etag"):
+                return Response(status_code=304, headers={"Cache-Control": "no-cache", "ETag": inm})
+            return resp
+        return RedirectResponse("/assets/app_icon.svg", status_code=302)
 
     @app.get("/sw.js")
     async def _sw():
@@ -476,13 +497,6 @@ def launch_app(port: int = 7860, host: str = "127.0.0.1", share: bool = False) -
     else:
         # 开发版：尝试清理占用端口的进程（start-app 算出的 worktree 专属口）
         _kill_port_process(port)
-
-    # 启动前：确保 Claude Code kb-ask skill 已安装到 ~/.claude/skills
-    try:
-        from doclens.claude_code_skill import ensure_claude_code_skill
-        ensure_claude_code_skill()
-    except Exception as e:  # noqa: BLE001
-        print(f"[Claude Code skill 同步跳过: {e}]")
 
     app = create_app()
     # 实例注册（ADR-0069）：stdio 桥据此定位本 GUI。登记**实际**端口

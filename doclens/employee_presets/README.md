@@ -76,7 +76,7 @@ copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各�
 | 字段 | 模板值 | 说明 |
 |---|---|---|
 | `work_mode` | `review_first` | 预检 → 修复 → 复审 |
-| `review_scope` | `null` | **本期忽略**——审查范围固定 = 知识库工作目录（ADR-0066 修订）；派活时从任务文本提取目录的三层解析留待以后 |
+| `review_scope` | `null` | **本期忽略**——审查范围固定 = 知识库工作目录（ADR-0071 修订）；派活时从任务文本提取目录的三层解析留待以后 |
 | `artifact_root` | `员工产物/code-fixer` | **工作台**（预检报告/笔记/tmp），不是交付物——交付物是对既有代码的修改 |
 | `skills_allow` | `["code-fix"]` | 修复技能（工作回合用） |
 | `review_skill` | `code-review` | 预检/复审共用同一技能 |

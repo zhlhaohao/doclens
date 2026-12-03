@@ -13,6 +13,7 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 
 import {
   compactSession,
+  deleteSession,
   deleteTurn,
   duplicateSession,
   exportSession,
@@ -30,6 +31,7 @@ import { actions } from "../state/store";
 
 import type {
   CompactDialogState,
+  DeleteSessionDialogState,
   DeleteTurnDialogState,
   ImportDialogState,
   RewindDialogState,
@@ -75,6 +77,8 @@ export class ChatSessionOpsController implements ReactiveController {
   compactDialog: CompactDialogState | null = null;
   rewindDialog: RewindDialogState | null = null;
   deleteTurnDialog: DeleteTurnDialogState | null = null;
+  /** 删除会话确认框（历史列表行内删除；null = 关闭）。 */
+  deleteSessionDialog: DeleteSessionDialogState | null = null;
   importDialog: ImportDialogState | null = null;
   /** 手动压缩进行中（防重复触发；LLM 摘要调用可达数十秒）。 */
   private _compacting = false;
@@ -516,6 +520,50 @@ export class ChatSessionOpsController implements ReactiveController {
 
   cancelDeleteTurn(): void {
     this.deleteTurnDialog = null;
+    this._touch();
+  }
+
+  // ---------------------------------------------------------------- 删除会话
+
+  /** 历史列表行内「删除」：弹确认框（不可撤销，不直接执行）。 */
+  openDeleteSession(session: {
+    id: string; title: string; message_count: number; starred?: boolean;
+  }): void {
+    if (session.starred) return; // 加星受保护：按钮已禁用，双保险
+    this.deleteSessionDialog = {
+      id: session.id,
+      title: session.title,
+      messageCount: session.message_count,
+      submitting: false,
+      errorMessage: "",
+    };
+    this._touch();
+  }
+
+  /** 确认删除：DELETE → 重拉当前页历史。当前查看中的会话被删时主区
+   *  不动（2026-12-02 用户决议：后续操作报错可接受）。 */
+  async confirmDeleteSession(): Promise<void> {
+    const d = this.deleteSessionDialog;
+    if (!d || d.submitting) return;
+    this.deleteSessionDialog = { ...d, submitting: true, errorMessage: "" };
+    this._touch();
+    try {
+      await deleteSession(d.id);
+      this.deleteSessionDialog = null;
+      this.opts.toast("已删除会话", "success", 2500);
+      await this.opts.reloadHistory();
+    } catch (err) {
+      this.deleteSessionDialog = {
+        ...d, submitting: false,
+        errorMessage: (err as Error)?.message || String(err),
+      };
+    }
+    this._touch();
+  }
+
+  cancelDeleteSession(): void {
+    if (this.deleteSessionDialog?.submitting) return;
+    this.deleteSessionDialog = null;
     this._touch();
   }
 }

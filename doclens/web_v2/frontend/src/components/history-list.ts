@@ -93,6 +93,38 @@ export class HistoryList extends LitElement {
     .pin-btn.on {
       color: var(--cortex-primary, var(--cortex-text));
     }
+    /* 搜索图标钮 / 退出搜索（ADR-0062）：与 pin-btn 同形态，图标 1em */
+    .icon-btn {
+      background: transparent;
+      border: none;
+      padding: 2px 6px;
+      font-size: var(--cortex-fs-sm);
+      color: var(--cortex-text-subtle);
+      cursor: pointer;
+      border-radius: var(--cortex-radius-sm);
+      transition: color 0.15s, background 0.15s;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .icon-btn:hover {
+      color: var(--cortex-text);
+      background: var(--cortex-surface-muted);
+    }
+    .icon-btn.on {
+      color: var(--cortex-primary, var(--cortex-text));
+    }
+    .search-title {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--cortex-space-2);
+    }
+    .search-title .kw {
+      color: var(--cortex-text);
+      font-weight: 500;
+      text-transform: none;
+      letter-spacing: 0;
+    }
     .actions {
       display: flex;
       align-items: center;
@@ -180,10 +212,27 @@ export class HistoryList extends LitElement {
   @property({ type: Boolean }) starPin = true;
   /** 展开的派活子行组（主会话 id 集合；默认折叠） */
   @state() private _expandedAssign = new Set<string>();
+  /** 搜索态关键字；null = 完整列表（ADR-0062）。搜索态由父组件持有，本组件
+   *  只负责显式化呈现与退出入口。 */
+  @property({ attribute: false }) searchQ: string | null = null;
+  /** 搜索命中的会话总数（搜索态标题用）。 */
+  @property({ type: Number }) searchMatched = 0;
 
   private _onClear() {
     if (this.clearing) return;
     this.dispatchEvent(new CustomEvent("clear", {
+      bubbles: true, composed: true,
+    }));
+  }
+
+  private _onSearch() {
+    this.dispatchEvent(new CustomEvent("search", {
+      bubbles: true, composed: true,
+    }));
+  }
+
+  private _onExitSearch() {
+    this.dispatchEvent(new CustomEvent("exit-search", {
       bubbles: true, composed: true,
     }));
   }
@@ -267,10 +316,28 @@ export class HistoryList extends LitElement {
 
   render() {
     const showBtn = this.sessions.length > 0;
+    const searching = this.searchQ !== null;
     return html`
       <div class="header">
-        <div class="title">${this.title}</div>
+        ${searching
+          ? html`<div class="title search-title" title=${`搜索 "${this.searchQ}"`}>
+              <span>搜索</span><span class="kw">"${this.searchQ}"</span><span>· ${this.searchMatched} 个会话</span>
+            </div>`
+          : html`<div class="title">${this.title}</div>`}
         <div class="actions">
+          <button
+            class="icon-btn ${searching ? "on" : ""}"
+            title=${searching ? "修改搜索条件" : "搜索历史会话"}
+            @click=${this._onSearch}>
+            <doclens-icon name="search"></doclens-icon>
+          </button>
+          ${searching ? html`
+            <button
+              class="icon-btn"
+              title="退出搜索，回到完整列表"
+              @click=${this._onExitSearch}>
+              <doclens-icon name="x"></doclens-icon>
+            </button>` : null}
           <button
             class="pin-btn ${this.starPin ? "on" : ""}"
             title=${this.starPin
@@ -290,13 +357,14 @@ export class HistoryList extends LitElement {
             <button
               class="clear-btn"
               ?disabled=${this.clearing}
+              title=${searching ? "删除当前搜索结果中的非加星会话" : ""}
               @click=${this._onClear}>
               ${this.clearing ? "清空中..." : "清空"}
             </button>` : null}
         </div>
       </div>
       ${this.sessions.length === 0
-        ? html`<div class="empty">暂无历史${this.type === "search" ? "搜索" : "会话"}</div>`
+        ? html`<div class="empty">${searching ? "无匹配会话" : `暂无历史${this.type === "search" ? "搜索" : "会话"}`}</div>`
         : repeat(
             this.sessions,
             (s) => s.id,

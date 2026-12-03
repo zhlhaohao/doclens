@@ -126,3 +126,76 @@ describe("ChatHistoryController（AP-1 会话历史域外迁）", () => {
     expect(c.sessions).toEqual([]);
   });
 });
+
+describe("ChatHistoryController 搜索态（ADR-0062）", () => {
+  beforeEach(() => {
+    resetStore(store);
+    vi.clearAllMocks();
+    localStorage.clear();
+    listSessionsMock.mockResolvedValue({ sessions: [], matched: 3 });
+    clearSessionsMock.mockResolvedValue({ ok: true, deleted_count: 0, skipped_starred: 0 });
+  });
+
+  it("默认范围 = text，且从 localStorage 恢复偏好", () => {
+    expect(makeController().c.searchScope).toBe("text");
+    localStorage.setItem("cortex.history.searchScope", "all");
+    expect(makeController().c.searchScope).toBe("all");
+  });
+
+  it("startSearch：trim 后为空 → 不进入搜索态、不请求", async () => {
+    const { c } = makeController();
+    await c.startSearch("   ", "all");
+    expect(c.search).toBeNull();
+    expect(listSessionsMock).not.toHaveBeenCalled();
+  });
+
+  it("startSearch：带 q/scope 请求第 1 页，持久化范围，记录 matched", async () => {
+    const { c } = makeController();
+    await c.startSearch("  pytest ", "all");
+    expect(listSessionsMock).toHaveBeenCalledWith({
+      type: "chat", limit: 200, offset: 0, q: "pytest", scope: "all",
+    });
+    expect(c.search).toEqual({ q: "pytest", scope: "all" });
+    expect(c.matched).toBe(3);
+    expect(c.page).toBe(1);
+    expect(localStorage.getItem("cortex.history.searchScope")).toBe("all");
+  });
+
+  it("搜索态下 load（翻页/返回刷新）自动带 q；matched 缺失时回落本页长度", async () => {
+    const { c } = makeController();
+    await c.startSearch("kw", "text");
+    listSessionsMock.mockResolvedValueOnce({ sessions: [{ id: "x" }, { id: "y" }] });
+    await c.load(2);
+    expect(listSessionsMock).toHaveBeenLastCalledWith({
+      type: "chat", limit: 200, offset: 200, q: "kw", scope: "text",
+    });
+    expect(c.matched).toBe(2);
+  });
+
+  it("exitSearch：清空搜索态并回第 1 页完整列表（不带 q）", async () => {
+    const { c } = makeController();
+    await c.startSearch("kw", "text");
+    await c.exitSearch();
+    expect(c.search).toBeNull();
+    expect(c.matched).toBeNull();
+    expect(listSessionsMock).toHaveBeenLastCalledWith({ type: "chat", limit: 200, offset: 0 });
+  });
+
+  it("搜索态 clear：DELETE 带 q/scope，且清空后保留搜索态重新查询", async () => {
+    const { c } = makeController();
+    await c.startSearch("kw", "all");
+    listSessionsMock.mockClear();
+    await c.clear();
+    expect(clearSessionsMock).toHaveBeenCalledWith("chat", { q: "kw", scope: "all" });
+    expect(c.search).toEqual({ q: "kw", scope: "all" });
+    expect(listSessionsMock).toHaveBeenCalledWith({
+      type: "chat", limit: 200, offset: 0, q: "kw", scope: "all",
+    });
+  });
+
+  it("非搜索态 clear：DELETE 不带搜索参数（原行为）", async () => {
+    const { c } = makeController();
+    await c.clear();
+    expect(clearSessionsMock).toHaveBeenCalledWith("chat", undefined);
+  });
+});

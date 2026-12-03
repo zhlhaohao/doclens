@@ -42,6 +42,57 @@ class SessionType(str, Enum):
     CHAT = "chat"
 
 
+class SessionSearchScope(str, Enum):
+    """会话搜索范围（ADR-0062）。
+
+    TEXT = 对话正文：用户提问 + AI 每轮最终回答正文（``message_*.content``），
+           工具往返不属于正文。ALL = 正文 + 过程产物（``message_ai.tool_calls``
+           / ``raw_messages`` / ``tool_trace``）；排除 ``compacted``（被摘要取代
+           的旧对话）、``skill_context``（注入的技能全文，谁都没说过）与
+           ``usage``/``rewound``/``microcompact`` 元数据。不判 rewind/compact
+           边界——死段照常命中（搜索是找回用途，宁宽勿漏）。
+    """
+
+    TEXT = "text"
+    ALL = "all"
+
+
+# 「全部」范围纳入的过程产物 kind（正文两类另算）。
+_SEARCH_ALL_EXTRA_KINDS = ("raw_messages", "tool_trace")
+
+
+def _iter_text_values(node: object, skip_keys: frozenset[str] = frozenset()) -> Iterator[str]:
+    """递归收集 JSON 里所有**字符串叶子值**（不含键名）。
+
+    直接对 payload 做 LIKE 会让「role」「content」「name」这类键名命中全部
+    会话——搜索形同虚设（ADR-0062）。``skip_keys`` 跳过的键整棵子树不进
+    （对话图片 ``images`` 的 base64 一张几 MB，既慢又污染匹配）。
+    """
+    if isinstance(node, str):
+        yield node
+    elif isinstance(node, dict):
+        for k, v in node.items():
+            if k in skip_keys:
+                continue
+            yield from _iter_text_values(v, skip_keys)
+    elif isinstance(node, (list, tuple)):
+        for v in node:
+            yield from _iter_text_values(v, skip_keys)
+
+
+def _payload_matches_text(payload: str, needle: str) -> bool:
+    """过程产物 payload 判定（needle 已小写）：解析 JSON → 字符串叶子（跳
+    images）→ 子串。``%``/``_`` 走字面子串匹配，天然不是通配符。"""
+    try:
+        node = json.loads(payload)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    for s in _iter_text_values(node, skip_keys=frozenset({"images"})):
+        if needle in s:
+            return True
+    return False
+
+
 def _sanitize_tool_pairing(history: list[dict]) -> list[dict]:
     """剥除孤儿 tool_result 并维持角色交替（存量污染数据修复）。
 
@@ -984,7 +1035,7 @@ class SessionsStore(_StorePart):
         """有 ``start_kind`` 条目但**没有** ``end_kind`` 条目的会话 id 列表。
 
         供「流程性留档」的开局恢复使用（如数字员工派活：进程重启后把
-        「有开始无结束」的派活补记中断结局，ADR-0062）。
+        「有开始无结束」的派活补记中断结局，ADR-0070）。
         """
         with self._lock, self._conn() as conn:
             rows = conn.execute(
@@ -1664,7 +1715,10 @@ class SessionsStore(_StorePart):
             return cur.rowcount > 0
 
     def delete_by_type(
-        self, type_: Optional[SessionType]
+        self,
+        type_: Optional[SessionType],
+        q: Optional[str] = None,
+        scope: SessionSearchScope = SessionSearchScope.TEXT,
     ) -> tuple[int, int, list]:
         """批量删除某 type 的全部未加星会话。type_=None 时清空所有类型。
 
@@ -1673,38 +1727,123 @@ class SessionsStore(_StorePart):
         ``(deleted_count, skipped_starred, 被删会话 id 列表)``——id 列表供
         调用方做删除后级联清理（回退备份目录等），取代「删前快照全量 id
         再逐个复查」的预测式（有竞态窗口且要靠魔法 limit 绕过分页）。
+
+        ``q`` 给定时**只删搜索命中的**未加星会话（ADR-0062 搜索态清空：
+        用户搜出来的这些不要了——不是全部非星标）；skipped_starred 同样
+        限定在命中集合内。
         """
         with self._lock, self._conn() as conn:
-            if type_ is None:
-                skipped = conn.execute(
-                    "SELECT COUNT(*) FROM sessions WHERE starred = 1",
-                ).fetchone()[0]
-                ids = [
-                    r[0] for r in conn.execute(
-                        "SELECT id FROM sessions WHERE starred = 0"
-                    ).fetchall()
-                ]
-                cur = conn.execute("DELETE FROM sessions WHERE starred = 0")
-            else:
-                skipped = conn.execute(
-                    "SELECT COUNT(*) FROM sessions WHERE type = ? AND starred = 1",
-                    (type_.value,),
-                ).fetchone()[0]
-                ids = [
-                    r[0] for r in conn.execute(
-                        "SELECT id FROM sessions WHERE type = ? AND starred = 0",
-                        (type_.value,),
-                    ).fetchall()
-                ]
-                cur = conn.execute(
-                    "DELETE FROM sessions WHERE type = ? AND starred = 0",
-                    (type_.value,),
-                )
+            hit_ids: Optional[set[str]] = None
+            if q:
+                hit_ids = self._match_session_ids(conn, q, scope)
+                if not hit_ids:
+                    return 0, 0, []
+            # 搜索命中子句：IN 列表远低于 SQLite 变量上限（个人会话量级）；
+            # 空集已在上面短路
+            hit_clause = ""
+            hit_params: tuple = ()
+            if hit_ids is not None:
+                ids = sorted(hit_ids)
+                hit_clause = f" AND id IN ({','.join('?' * len(ids))})"
+                hit_params = tuple(ids)
+            type_clause = "" if type_ is None else "type = ? AND "
+            type_params: tuple = () if type_ is None else (type_.value,)
+            skipped = conn.execute(
+                f"SELECT COUNT(*) FROM sessions WHERE {type_clause}starred = 1{hit_clause}",
+                (*type_params, *hit_params),
+            ).fetchone()[0]
+            ids = [
+                r[0] for r in conn.execute(
+                    f"SELECT id FROM sessions WHERE {type_clause}starred = 0{hit_clause}",
+                    (*type_params, *hit_params),
+                ).fetchall()
+            ]
+            cur = conn.execute(
+                f"DELETE FROM sessions WHERE {type_clause}starred = 0{hit_clause}",
+                (*type_params, *hit_params),
+            )
             return cur.rowcount, skipped, ids
 
     # ---- 读取 ----
 
-    def list(self, type_: SessionType, limit: int = 50, offset: int = 0) -> list[SessionSummary]:
+    def _match_session_ids(
+        self, conn: sqlite3.Connection, q: str, scope: SessionSearchScope
+    ) -> set[str]:
+        """返回含关键字的会话 id 集合（ADR-0062）。
+
+        范围 TEXT：只看 ``message_user``/``message_ai`` 的 ``content``。范围
+        ALL：再纳入 ``message_ai.tool_calls`` 展示副本与 ``raw_messages``/
+        ``tool_trace`` 过程产物——**只匹配字符串叶子值**（跳过 images base64），
+        不匹配 JSON 键名。两范围均**不判** rewind/compact 边界：死段与被压缩
+        前的旧条目照常命中。匹配 = 整串子串、不区分大小写。
+        """
+        needle = q.strip().lower()
+        if not needle:
+            return set()
+        hits: set[str] = set()
+        for sid, payload in conn.execute(
+            "SELECT session_id, payload FROM session_items WHERE kind IN ('message_user', 'message_ai')"
+        ).fetchall():
+            try:
+                obj = json.loads(payload)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if not isinstance(obj, dict):
+                continue
+            content = obj.get("content")
+            if isinstance(content, str) and needle in content.lower():
+                hits.add(sid)
+            elif scope == SessionSearchScope.ALL:
+                tc = obj.get("tool_calls")
+                if tc and any(needle in s.lower() for s in _iter_text_values(tc)):
+                    hits.add(sid)
+        if scope == SessionSearchScope.ALL:
+            marks = ",".join("?" * len(_SEARCH_ALL_EXTRA_KINDS))
+            for sid, payload in conn.execute(
+                f"SELECT session_id, payload FROM session_items WHERE kind IN ({marks})",
+                _SEARCH_ALL_EXTRA_KINDS,
+            ).fetchall():
+                if sid not in hits and _payload_matches_text(payload, needle):
+                    hits.add(sid)
+        return hits
+
+    def search(
+        self,
+        type_: SessionType,
+        q: str,
+        scope: SessionSearchScope = SessionSearchScope.TEXT,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[SessionSummary], int]:
+        """搜索历史会话（会话级过滤，ADR-0062）：返回 ``(本页, 命中总数)``。
+
+        排序与普通列表一致（starred DESC, updated_at DESC）；命中集合为空
+        时直接返回空页，不拼 IN ()。
+        """
+        with self._lock, self._conn() as conn:
+            hit_ids = self._match_session_ids(conn, q, scope)
+            if not hit_ids:
+                return [], 0
+            ids = sorted(hit_ids)
+            marks = ",".join("?" * len(ids))
+            rows = conn.execute(
+                f"""SELECT id, type, title, preview, mode, created_at, updated_at,
+                           message_count, starred
+                    FROM sessions
+                    WHERE type = ? AND id IN ({marks})
+                    ORDER BY starred DESC, datetime(updated_at) DESC
+                    LIMIT ? OFFSET ?""",
+                (type_.value, *ids, limit, offset),
+            ).fetchall()
+        return [self._row_to_summary(r) for r in rows], len(ids)
+
+    def list(
+        self,
+        type_: SessionType,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[SessionSummary]:
+        """会话列表（无过滤；搜索走 :meth:`search`）。"""
         with self._lock, self._conn() as conn:
             rows = conn.execute(
                 """SELECT id, type, title, preview, mode, created_at, updated_at,

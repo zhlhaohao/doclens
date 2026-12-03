@@ -1,4 +1,4 @@
-/** 数字员工（ADR-0062）前端纯函数与控制器：
+/** 数字员工（ADR-0070）前端纯函数与控制器：
  * - chat-timeline：review 条目 → 评审卡节点；返工指令并入卡内不单独成气泡，
  *   评审指令按原位渲染；与回退折叠条同 seq 时的排序；
  * - chat-employees-controller：派活校验（空任务 / 预设缺失）、
@@ -94,7 +94,8 @@ describe("chat-timeline · 数字员工评审卡", () => {
     const nodes = mergeTimeline(
       [{ pointSeq: 0, boundarySeq: 2, dead: [] }],
       [{ role: "user", content: "a", seq: 0 }],
-      [{ seq: 2, review: { iteration: 1, kind: "review", score: 1, threshold: 90, passed: false, issues: [] }, rework: null }],
+      [{ seq: 2, review: { iteration: 1, kind: "review", score: 1, threshold: 90, passed: false, issues: [],
+        suggestions: [], summary: "", checks: [], error: "" }, rework: null }],
     );
     expect(nodes.map((n) => n.type)).toEqual(["message", "rewind-divider", "review"]);
   });
@@ -108,10 +109,12 @@ describe("chat-timeline · 数字员工评审卡", () => {
 
 function emp(over: Partial<Employee> = {}): Employee {
   return {
-    id: "e1", name: "tom", description: "", prompt: "", tools_allow: [], tools_deny: [], skills_allow: [],
-    model_preset_id: "p", review_model_preset_id: null, thinking_depth: "auto", artifact_root: "a",
+    id: "e1", name: "tom", description: "", work_mode: "work_first", review_scope: null, enabled: true,
+    prompt: "", tools_allow: [], tools_deny: [], skills_allow: [], review_skill: "",
+    model_preset_id: "p", review_model_presets: [], thinking_depth: "auto", artifact_root: "a",
     template_path: null, review_criteria: "c", score_threshold: 90, max_iterations: 5,
-    created_at: "", updated_at: "", model_missing: false, review_model_missing: false, ...over,
+    token_budget: 2_000_000, max_tool_rounds: 40, review_tool_rounds: 40,
+    created_at: "", updated_at: "", model_missing: false, review_model_missing: false, skills_missing: [], ...over,
   };
 }
 

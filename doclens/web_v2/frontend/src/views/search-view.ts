@@ -5,9 +5,11 @@ import { store, actions } from "../state/store";
 import type { SearchMode, FileGroup, SearchHit, Session } from "../state/types";
 import { searchApi } from "../api/search";
 import { grepApi } from "../api/grep";
-import { listSessions, clearSessions, findOrCreateSession, starSession } from "../api/sessions";
+import { listSessions, clearSessions, deleteSession, findOrCreateSession, starSession } from "../api/sessions";
 import { isPstFilePath, isPstEmailPath } from "../api/pst";
 import "../components/pst-email-list";
+import "../components/c-dialog";
+import "../components/session-delete-dialog";
 import "../components/preview-pane";
 import type { PreviewPane } from "../components/preview-pane";
 import "../components/pagination-bar";
@@ -171,6 +173,10 @@ export class SearchView extends LitElement {
   /** 星标置顶开关（localStorage 持久化，与 chat 历史共享一个偏好） */
   @state() private _starPin = localStorage.getItem(SearchView.STAR_PIN_KEY) !== "0";
   @state() private _clearing = false;
+  /** 删除单条搜索历史确认框（null = 关闭；2026-12-02） */
+  @state() private _deleteDialog: {
+    id: string; title: string; submitting: boolean; errorMessage: string;
+  } | null = null;
   /** 点击命中行带来的字面高亮词（spans 还原；优先于 queryWords——
    *  grep 正则词项不可字面搜，findController/md-viewer 会零命中）。 */
   @state() private previewHl = "";
@@ -329,6 +335,39 @@ export class SearchView extends LitElement {
       }
     });
   }
+
+  /** 历史列表行内「删除」：弹确认框（不可撤销，不直接执行）。 */
+  private _onDeleteHistory = (e: CustomEvent<{ session: Session }>) => {
+    const { session } = e.detail;
+    if (session.starred) return; // 加星受保护：按钮已禁用，双保险
+    this._deleteDialog = {
+      id: session.id, title: session.title,
+      submitting: false, errorMessage: "",
+    };
+  };
+
+  /** 确认删除：DELETE → 重拉当前页历史；失败在弹窗内回填。 */
+  private _onConfirmDeleteHistory = async () => {
+    const d = this._deleteDialog;
+    if (!d || d.submitting) return;
+    this._deleteDialog = { ...d, submitting: true, errorMessage: "" };
+    try {
+      await deleteSession(d.id);
+      this._deleteDialog = null;
+      this._pushToast("已删除该条搜索历史", "success", 2500);
+      await this._loadHistory(this._historyPage);
+    } catch (err) {
+      this._deleteDialog = {
+        ...d, submitting: false,
+        errorMessage: (err as Error)?.message || String(err),
+      };
+    }
+  };
+
+  private _onCancelDeleteHistory = () => {
+    if (this._deleteDialog?.submitting) return;
+    this._deleteDialog = null;
+  };
 
   /** 历史列表星标切换：乐观翻转 starred，但保持列表顺序不变（重排在下次
    *  加载历史时自然发生），失败回滚。 */
@@ -645,7 +684,7 @@ private _onPreviewDirty = (e: CustomEvent<{ dirty: boolean }>) => {
             @page-change=${this._onHistoryPage}
             @star-pin-change=${this._onStarPinChange}
             @clear=${this._onClearHistory}
-            @copy-failed=${() => this._pushToast("复制失败，请手动选择文本", "error", 5000)}>
+            @delete=${this._onDeleteHistory}>
           </history-list>
           <div class="input-row">
             <input-box
@@ -663,6 +702,20 @@ private _onPreviewDirty = (e: CustomEvent<{ dirty: boolean }>) => {
             </input-box>
           </div>
         </div>
+        ${this._deleteDialog ? html`
+          <c-dialog ?open=${true} @cancel=${(e: Event) => {
+            if (this._deleteDialog?.submitting) e.preventDefault();
+            else this._onCancelDeleteHistory();
+          }}>
+            <session-delete-dialog
+              .sessionTitle=${this._deleteDialog.title}
+              .sessionType=${"search"}
+              .submitting=${this._deleteDialog.submitting}
+              .errorMessage=${this._deleteDialog.errorMessage}
+              @session-delete-confirm=${() => void this._onConfirmDeleteHistory()}
+              @cancel=${this._onCancelDeleteHistory}>
+            </session-delete-dialog>
+          </c-dialog>` : null}
       `;
     }
     // focus 状态

@@ -309,26 +309,6 @@ class CortexConfig(BaseSettings):
         description="Web UI 访问密码哈希（请勿手工编辑；由密码设置接口维护）",
     )
 
-    # MCP server（进程内 Streamable HTTP，TUI/GUI 自动启动）
-    mcp_enabled: bool = Field(
-        default=False, description="是否在 TUI/GUI 启动时自动拉起 MCP HTTP server（默认关闭，可在设置页开启）"
-    )
-    mcp_port: int = Field(
-        default=7880,
-        ge=1,
-        le=65535,
-        alias="CORTEX_MCP_PORT",
-        description="MCP server 端口",
-    )
-    mcp_host: str = Field(
-        default="127.0.0.1",
-        alias="CORTEX_MCP_HOST",
-        description="MCP server 绑定地址；非环回地址必须配 mcp_token",
-    )
-    mcp_token: Optional[str] = Field(
-        default=None, description="MCP bearer token；host 非环回时必填"
-    )
-
     # 失败文件自动跳过阈值
     max_index_fail_count: int = Field(default=3)
 
@@ -550,6 +530,51 @@ class CortexConfig(BaseSettings):
         default=None,
         alias="JIMENG_SECRET_KEY",
         description="火山引擎 Secret Key（与 JIMENG_ACCESS_KEY 配对）",
+    )
+
+    # SMTP 发信（2026-12-03 决议：MCP server 内置注册，配了 SMTP_HOST 即有工具
+    # mcp__mailer__send；不进设置页字段白名单——内置能力对齐 jimeng 先例）。
+    # 单账户；密码与 .env 同等保护。通讯录 contacts.json / 签名 signature.*
+    # 为数据目录约定文件，不走 env 键。
+    smtp_host: Optional[str] = Field(
+        default=None,
+        alias="SMTP_HOST",
+        description="SMTP 服务器地址；为空时 mailer MCP 工具缺席（agent 感知不到）",
+    )
+    smtp_port: int = Field(
+        default=465,
+        alias="SMTP_PORT",
+        description="SMTP 端口（默认 465 = SSL；STARTTLS 常用 587，明文常用 25）",
+    )
+    smtp_security: str = Field(
+        default="ssl",
+        alias="SMTP_SECURITY",
+        description="加密方式：ssl（SMTPS，连接即加密）| starttls（明文连接后升级）| none",
+    )
+    smtp_user: Optional[str] = Field(
+        default=None,
+        alias="SMTP_USER",
+        description="SMTP 登录用户名（多数服务商 = 邮箱地址；为空则不认证）",
+    )
+    smtp_password: Optional[str] = Field(
+        default=None,
+        alias="SMTP_PASSWORD",
+        description="SMTP 登录密码 / 授权码（服务商多为授权码而非登录密码）",
+    )
+    smtp_from: Optional[str] = Field(
+        default=None,
+        alias="SMTP_FROM",
+        description="发件人地址（From 头）；为空时回退 SMTP_USER",
+    )
+    smtp_from_name: Optional[str] = Field(
+        default=None,
+        alias="SMTP_FROM_NAME",
+        description="发件人显示名（From 头的友好名，可选）",
+    )
+    smtp_timeout: float = Field(
+        default=30.0,
+        alias="SMTP_TIMEOUT",
+        description="单次 SMTP 连接/读写超时秒数（MCP 条目超时 = 2×此值 + 余量）",
     )
 
     @classmethod

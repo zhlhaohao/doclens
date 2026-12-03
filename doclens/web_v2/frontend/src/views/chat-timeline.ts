@@ -28,7 +28,7 @@ export type TimelineNode =
   | ({ type: "rewind-divider" } & RewindDivider)
   | ({ type: "review" } & ReviewNode);
 
-/** 评审卡（数字员工，ADR-0062）：一次评审的人读呈现。
+/** 评审卡（数字员工，ADR-0070）：一次评审的人读呈现。
  *  review = 后端 ``review`` 条目 payload；rework = 其后的返工指令原文
  *  （``<rework-order>`` 用户消息，折叠在卡内，不单独渲染为气泡）。
  *  评审指令（``<review-order>``）不摘出：它是工作回合与评审回合之间的
@@ -64,7 +64,7 @@ export function isReworkOrder(content: string): boolean {
 export function isReviewOrder(content: string): boolean {
   return content.startsWith(`<${REVIEW_ORDER_TAG}`);
 }
-/** 用户消息是否为预检指令（先评后做，ADR-0066；折叠进预检卡，不渲染气泡）。 */
+/** 用户消息是否为预检指令（先评后做，ADR-0071；折叠进预检卡，不渲染气泡）。 */
 export function isPreReviewOrder(content: string): boolean {
   return content.startsWith(`<${PRE_REVIEW_ORDER_TAG}`);
 }
@@ -165,7 +165,7 @@ export function buildChatTimeline(items: RawItem[]): {
   // 评审卡（数字员工）：review 条目 → ReviewNode；其后首条返工指令
   // （<rework-order> user 消息）并入该卡的 rework 字段，不再作为独立气泡
   const reviews: ReviewNode[] = [];
-  // 先评后做（ADR-0066）：预检指令在预检卡之前落库（brief → 预检指令 → 预检回合
+  // 先评后做（ADR-0071）：预检指令在预检卡之前落库（brief → 预检指令 → 预检回合
   // → 预检 review 事件），故先暂存，等预检卡出现时挂上；修复指令在预检卡之后，直接挂。
   let pendingPreOrder: ChatMessage | null = null;
   for (const it of items) {

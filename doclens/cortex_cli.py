@@ -897,6 +897,10 @@ def _build_parser():
     from doclens.jimeng.cli import register_parser as _register_jimeng
     _register_jimeng(sub)
 
+    # cortex mail send|contacts（SMTP 发信，2026-12-03，ADR-0066）
+    from doclens.mailer.cli import register_parser as _register_mail
+    _register_mail(sub)
+
     return parser
 
 
@@ -1158,13 +1162,6 @@ def _cli_tui(args, config, idx):
             print(f"索引创建失败: {e}")
             sys.exit(1)
 
-    # 启动 TUI 前：确保 Claude Code kb-ask skill 已安装到 ~/.claude/skills
-    try:
-        from doclens.claude_code_skill import ensure_claude_code_skill
-        ensure_claude_code_skill()
-    except Exception as e:  # noqa: BLE001
-        print(f"[Claude Code skill 同步跳过: {e}]")
-
     from doclens.tui.app import CortexApp
     app = CortexApp()
     app.run(mouse=True)
@@ -1219,6 +1216,26 @@ def _apply_workdir_override():
     os.chdir(target)
 
 
+def _absolutize_mail_paths(args) -> None:
+    """把 ``doclens mail send`` 的用户输入相对路径钉成绝对路径（chdir 前调用）。
+
+    只在 args 带 ``body_file`` 属性时生效（即 mail send 子命令），其余命令零影响。
+    ``--inline`` 是 ``CID=PATH`` 形式，只钉 PATH 段。
+    """
+    body_file = getattr(args, "body_file", None)
+    if not body_file:
+        return
+    args.body_file = os.path.abspath(body_file)
+    if getattr(args, "attach", None):
+        args.attach = [os.path.abspath(p) for p in args.attach]
+    if getattr(args, "inline", None):
+        pinned = []
+        for item in args.inline:
+            cid, sep, path = item.partition("=")
+            pinned.append(f"{cid}{sep}{os.path.abspath(path)}" if sep else item)
+        args.inline = pinned
+
+
 def main():
     """主函数 - 裸命令默认启动 Web UI (gui)；`doclens tui` 显式进终端界面。"""
     parser = _build_parser()
@@ -1231,6 +1248,11 @@ def main():
     # getattr 兜底：workdir 经 default=SUPPRESS，未提供时 Namespace 无此属性
     # （TUI 无子命令等场景）。
     cli_workdir = getattr(args, "workdir", None)
+    # mail send 的用户输入路径（--body-file / --attach / --inline）在 chdir 前
+    # 按**调用者 cwd**钉成绝对路径——CLI 会切到知识库工作目录，否则用户敲的
+    # 相对路径（相对终端 cwd）在读文件时找不到。附件/内嵌图未传绝对路径时
+    # 在 client 侧仍按知识库 workdir 解析（与 MCP 工具口径一致）。
+    _absolutize_mail_paths(args)
     if cli_workdir:
         workdir = os.path.abspath(cli_workdir)
         if not os.path.isdir(workdir):
@@ -1251,11 +1273,11 @@ def main():
     setup_logging()
 
     if args.command is not None:
-        if args.command in ("auth", "tui", "jimeng"):
+        if args.command in ("auth", "tui", "jimeng", "mail"):
             # auth reset：索引损坏时也必须可用；tui：自管首启引导与索引
             # 检查（不经 _init_components——保持原「裸命令进 TUI」时代行为）；
             # jimeng：生成不需要索引组件（handler 自行 CortexConfig.load()，
-            # describe 入队才只读打开索引库）
+            # describe 入队才只读打开索引库）；mail：发信只读全局配置与通讯录
             args.func(args, None, None)
             return
         config, idx = _init_components()

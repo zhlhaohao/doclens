@@ -2,10 +2,12 @@ import { LitElement, html, nothing } from "lit";
 import { chatViewStyles } from "../styles/chat-view-styles";
 import {
   renderCompactDialog,
+  renderDeleteSessionDialog,
   renderDeleteTurnDialog,
   renderFallbackReminderDialog,
   renderForkDialog,
   renderEmployeeDialog,
+  renderHistorySearchDialog,
   renderImportDialog,
   renderInfoDialog,
   renderInterjectDialog,
@@ -283,6 +285,8 @@ export class ChatView extends LitElement {
   /** 视觉能力拦截对话框（ADR-0034 L3）：当前模型不支持视觉时弹出，引导
    *  跳设置页切换；拦截的消息/图保留在草稿与暂存区。 */
   @state() private _visionGateOpen = false;
+  /** 历史会话搜索对话框（ADR-0070）：搜索图标 → 关键字 + 范围 → 列表进搜索态。 */
+  @state() private _historySearchOpen = false;
   /** 上一回合的兜底切换记录（ADR-0061 补充）：{base, fallback} = 被切掉的主模型
    *  与切到的兜底（预设名口径）。非空 = 下一条消息发送前要检查激活预设是否
    *  已变——未变则弹提醒框（继续发送会先再撞一次主模型耗尽）。回合结束/
@@ -346,7 +350,7 @@ export class ChatView extends LitElement {
     prefillSkill: (name) => this._prefillSkill(name),
     sendWithSkill: (name) => this._sendWithSkill(name),
   });
-  /** 员工域（数字员工，ADR-0062）：仅 initial 态提供入口；派活后跳转到新会话。 */
+  /** 员工域（数字员工，ADR-0070）：仅 initial 态提供入口；派活后跳转到新会话。 */
   private _employees = new ChatEmployeesController(this, {
     onDispatched: async (res) => {
       this._pushToast("已派活，正在新会话中执行", "success", 3000);
@@ -415,6 +419,16 @@ export class ChatView extends LitElement {
       onSubmit: this._onInterjectSubmit,
       onCancel: this._onInterjectCancel,
     }),
+    historySearch: () => renderHistorySearchDialog({
+      open: this._historySearchOpen,
+      prefillQ: this._history.search?.q ?? "",
+      prefillScope: this._history.searchScope,
+      onSubmit: (e) => {
+        this._historySearchOpen = false;
+        void this._history.startSearch(e.detail.q, e.detail.scope);
+      },
+      onCancel: () => { this._historySearchOpen = false; },
+    }),
     info: () => {
       if (!this._infoDialogOpen || !this.viewState.currentSession) return nothing;
       // 占用口径：压缩晚于最近一次 LLM 调用时，最近实测已不代表当前上下文
@@ -455,6 +469,11 @@ export class ChatView extends LitElement {
       state: this._ops.deleteTurnDialog,
       onConfirm: (e) => this._ops.confirmDeleteTurn(e),
       onCancel: () => this._ops.cancelDeleteTurn(),
+    }),
+    deleteSession: () => renderDeleteSessionDialog({
+      state: this._ops.deleteSessionDialog,
+      onConfirm: () => void this._ops.confirmDeleteSession(),
+      onCancel: () => this._ops.cancelDeleteSession(),
     }),
     compact: () => renderCompactDialog({
       state: this._ops.compactDialog,
@@ -906,7 +925,7 @@ export class ChatView extends LitElement {
       }
       this._genPollTick++;
       try {
-        // 后台多回合流程（数字员工派活，ADR-0062）：整个派活是一个后台 task，
+        // 后台多回合流程（数字员工派活，ADR-0070）：整个派活是一个后台 task，
         // 中间的评审卡 / 返工轮次在 generating=true 期间就已落库——每 2 个
         // 周期（10s）拉一次完整 detail，items 数增长即刷新时间线，让评审卡
         // 不必等到派活结束才出现。普通对话单回合内 items 不变，无额外刷新。
@@ -1919,7 +1938,7 @@ export class ChatView extends LitElement {
     pushLocalToast(this, message, level, duration);
   }
 
-  /** 派活会话顶部员工条（数字员工，ADR-0062）：员工图标 + 结局状态；进行中提示禁发。
+  /** 派活会话顶部员工条（数字员工，ADR-0070）：员工图标 + 结局状态；进行中提示禁发。
    *  左侧来源面包屑（ADR-0068）：「来自：主会话标题 › request_id」，点击跳回主会话；
    *  来源已删除 → 灰字不可点。非主会话来源（HTTP/MCP 直派）不显示面包屑。 */
   private _renderEmployeeBar(session: Session): unknown {
@@ -2003,12 +2022,17 @@ export class ChatView extends LitElement {
             .page=${this._history.page}
             ?hasMore=${this._history.hasMore}
             .starPin=${this._history.starPin}
+            .searchQ=${this._history.search?.q ?? null}
+            .searchMatched=${this._history.matched ?? 0}
             ?importable=${true}
             @select=${(e: CustomEvent<{ session: Session }>) => this._loadSession(e.detail.session)}
             @toggle-star=${(e: CustomEvent<{ session: Session; starred: boolean }>) => void this._history.toggleStar(e.detail.session.id, e.detail.starred)}
             @fork=${(e: CustomEvent<{ session: Session }>) => this._ops.openFork(e.detail.session)}
+            @delete=${(e: CustomEvent<{ session: Session }>) => this._ops.openDeleteSession(e.detail.session)}
             @page-change=${(e: CustomEvent<{ page: number }>) => void this._history.goToPage(e.detail.page)}
             @star-pin-change=${(e: CustomEvent<{ value: boolean }>) => void this._history.setStarPin(e.detail.value)}
+            @search=${() => { this._historySearchOpen = true; }}
+            @exit-search=${() => void this._history.exitSearch()}
             @clear=${() => void this._history.clear()}
             @import=${() => this._ops.importHistory()}>
           </history-list>
@@ -2042,7 +2066,9 @@ export class ChatView extends LitElement {
         ${this._dialogs.visionGate()}
         ${this._dialogs.fallbackReminder()}
         ${this._dialogs.fork()}
+        ${this._dialogs.deleteSession()}
         ${this._dialogs.import()}
+        ${this._dialogs.historySearch()}
       `;
     }
     const hasPreview = this.previewOpen;

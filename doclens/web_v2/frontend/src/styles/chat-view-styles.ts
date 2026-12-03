@@ -70,7 +70,7 @@ export const chatViewStyles = [dialogCardStyles, css`
     min-height: 0;
     flex-direction: column;
   }
-  /* 派活会话员工条（数字员工，ADR-0062）：顶部细条，跨越 stream/preview 两栏 */
+  /* 派活会话员工条（数字员工，ADR-0070）：顶部细条，跨越 stream/preview 两栏 */
   .employee-bar {
     display: flex; align-items: center; gap: var(--cortex-space-2);
     padding: 6px var(--cortex-space-5);

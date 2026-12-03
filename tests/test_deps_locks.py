@@ -230,7 +230,7 @@ class TestResetSingletons:
         monkeypatch.setattr(d, "_mcp_client", object(), raising=False)
         # no-op 掉所有 stop_*（隔离"stop 内部顺手重置"的兜底路径）
         for name in ("stop_watcher", "stop_vision_worker", "stop_diary_worker",
-                     "stop_git_sync", "stop_mcp_server", "stop_mcp_client"):
+                     "stop_git_sync", "stop_mcp_client"):
             monkeypatch.setattr(d, name, lambda: None)
         d.reset_singletons()
         assert d._mcp_client is None

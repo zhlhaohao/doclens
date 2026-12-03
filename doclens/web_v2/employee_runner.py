@@ -1,10 +1,10 @@
-"""数字员工派活循环（ADR-0062/0063/0066）。
+"""数字员工派活循环（ADR-0070/0063/0066）。
 
 一个派活 = 一个独立会话里的自驱循环，直至达标 / 轮数耗尽 / 评审失败 /
 用户停止 / 已中断。两种工作模式（员工配置 ``work_mode``）：
 
 - ``work_first``（缺省）：工作回合 → 评审回合 → 返工指令。
-- ``review_first``（ADR-0066）：预检（不计迭代）→ 零 issues 且达标则直接结束，
+- ``review_first``（ADR-0071）：预检（不计迭代）→ 零 issues 且达标则直接结束，
   否则修复指令 → 修复 → 复审 → 返工…。写入边界 = 知识库工作目录
   （问题导向写入），非产物目录。
 
@@ -58,7 +58,7 @@ REWORK_TAG = "rework-order"
 PRE_REVIEW_TAG = "pre-review-order"
 FIX_TAG = "fix-order"
 
-#: 工作模式（ADR-0066）
+#: 工作模式（ADR-0071）
 MODE_WORK_FIRST = "work_first"
 MODE_REVIEW_FIRST = "review_first"
 
@@ -143,7 +143,7 @@ class ReviewResult:
     checks: list[dict] = field(default_factory=list)
     kind: str = "review"   # review | failed
     error: str = ""
-    phase: str = PHASE_REVIEW   # review | pre_review（ADR-0066）
+    phase: str = PHASE_REVIEW   # review | pre_review（ADR-0071）
     recovered_by_submission: bool = False  # 调查未交卷，经独立提交回合恢复
 
     def to_payload(self, iteration: int, threshold: int) -> dict:
@@ -253,7 +253,7 @@ def build_brief(task: str, artifact_dir: Path, has_template: bool, threshold: in
                 is_git_repo: bool = False) -> str:
     """首条用户消息：派活说明（系统段）+ 用户原话。
 
-    review_first（ADR-0066）：说明里写「先预检 → 按问题修复 → 复审」流程与
+    review_first（ADR-0071）：说明里写「先预检 → 按问题修复 → 复审」流程与
     **问题导向写入授权**（权限不告知员工不敢改、范围不约束员工顺手改）；
     本消息后紧跟预检指令连续落库、中间不跑模型，故此处不写「等待预检」。
     """
@@ -291,7 +291,7 @@ def build_brief(task: str, artifact_dir: Path, has_template: bool, threshold: in
 
 
 def build_fix_order(review: ReviewResult, artifact_dir: Path) -> str:
-    """修复指令（ADR-0066）：预检 issues 驱动的工作回合消息——不是返工（无未达标语义）。"""
+    """修复指令（ADR-0071）：预检 issues 驱动的工作回合消息——不是返工（无未达标语义）。"""
     lines = [f'<{FIX_TAG}>']
     lines.append("预检发现以下问题，即你的工作清单：")
     for i, issue in enumerate(review.issues, 1):
@@ -902,7 +902,7 @@ def _review_result_from_input(inp: dict, threshold: int) -> ReviewResult:
 
 
 class _TurnRunner:
-    """回合执行器：封装 work/review 回合的公共参数与预算累计（ADR-0066 抽出以便两模式复用）。"""
+    """回合执行器：封装 work/review 回合的公共参数与预算累计（ADR-0071 抽出以便两模式复用）。"""
 
     def __init__(self, store, session_id: str, *, runtime, workdir: Path, provider, model: str,
                  tools: list, handlers: dict, skills_loader, system_extra: str,
@@ -1039,7 +1039,7 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
     """派活主循环（后台 task）：按工作模式分支。
 
     work_first：工作回合 → 评审回合 → 返工指令，直至结局。
-    review_first（ADR-0066）：预检 → （零 issues 且达标则直接结束）修复 → 复审 → 返工…
+    review_first（ADR-0071）：预检 → （零 issues 且达标则直接结束）修复 → 复审 → 返工…
     """
     from doclens.web_v2.deps import get_agent, get_sessions_store
     from planify.core.llm.trace import LLMTracer
@@ -1057,7 +1057,7 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
     model = work_preset.get("model_id") or ""
 
     mode = cfg.get("work_mode") or MODE_WORK_FIRST
-    # 审查范围固定 = 工作目录（ADR-0066 修订）；员工配置的 review_scope 本期忽略
+    # 审查范围固定 = 工作目录（ADR-0071 修订）；员工配置的 review_scope 本期忽略
     review_scope = workdir.as_posix()
     threshold = int(cfg.get("score_threshold") or 90)
     max_iter = int(cfg.get("max_iterations") or 5)
@@ -1075,7 +1075,7 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         skill_names.add(review_skill)
     base_handlers = {k: v for k, v in runtime.tool_handlers.items() if k in allowed}
     if mode == MODE_REVIEW_FIRST:
-        # 问题导向写入（ADR-0066）：写入边界 = 知识库工作目录；
+        # 问题导向写入（ADR-0071）：写入边界 = 知识库工作目录；
         # 「只改 issues 相关位置」是提示词约束，改动面由复审 diff 核实。
         base_handlers = bind_write_boundary(base_handlers, workdir, workdir)
     else:
@@ -1205,7 +1205,7 @@ async def _loop_work_first(state, runner: _TurnRunner, first_message: str, budge
 async def _loop_review_first(state, runner: _TurnRunner, first_message: str,
                              pre_review_message: str, budget: int, max_iter: int,
                              artifact_dir: Path, review_scope: str) -> tuple[str, Optional[int]]:
-    """先评后做（ADR-0066）：预检 → 修复 → 复审 → 返工…。
+    """先评后做（ADR-0071）：预检 → 修复 → 复审 → 返工…。
 
     预检指令在 dispatch 已落库（紧跟首条派活说明、中间不跑模型），故预检回合
     直接以 ``pre_review_message`` 为 message 跑，不重复 ensure。

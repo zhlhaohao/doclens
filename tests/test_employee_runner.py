@@ -1,4 +1,4 @@
-"""数字员工：存储层 + 派活纯函数 + 派活循环状态机（ADR-0062/0063/0065）。
+"""数字员工：存储层 + 派活纯函数 + 派活循环状态机（ADR-0070/0063/0065）。
 
 三层：
 1. employees_store CRUD（临时目录隔离；内部技能缺失派生标记）；
@@ -524,7 +524,7 @@ def test_dispatch_rejects_missing_internal_skill(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 4. 先评后做（ADR-0066）
+# 4. 先评后做（ADR-0071）
 # ---------------------------------------------------------------------------
 
 
@@ -662,7 +662,7 @@ def test_service_dispatch_wait_and_idempotent_replay(tmp_path, monkeypatch):
 
 
 def test_dispatch_rf_scope_fixed_to_workdir(tmp_path, monkeypatch):
-    """审查范围固定 = 工作目录（ADR-0066 修订）：员工配置的 review_scope 本期忽略，
+    """审查范围固定 = 工作目录（ADR-0071 修订）：员工配置的 review_scope 本期忽略，
     不存在/为空都不报错，指令里的审查范围 = 工作目录绝对路径。"""
     w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
 

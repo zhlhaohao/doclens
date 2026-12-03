@@ -4,7 +4,7 @@ from typing import Any, Optional
 
 from pydantic import BaseModel, Field
 
-from doclens.web_v2.sessions_store import SESSION_TITLE_MAX, SessionType
+from doclens.web_v2.sessions_store import SESSION_TITLE_MAX, SessionSearchScope, SessionType
 
 
 class SessionCreateRequest(BaseModel):
@@ -50,7 +50,7 @@ class SessionCreatedResponse(BaseModel):
 
 
 class AssignmentStatus(BaseModel):
-    """数字员工派活的结局摘要（列表项标记用，ADR-0062）。
+    """数字员工派活的结局摘要（列表项标记用，ADR-0070）。
     outcome=None 表示进行中（或已中断未补记）。"""
     outcome: Optional[str] = None
     score: Optional[int] = None
@@ -91,6 +91,9 @@ class SessionListItem(OriginFields):
 class SessionListResponse(BaseModel):
     sessions: list[SessionListItem]
     returned: int
+    # 搜索时的命中会话总数（ADR-0062 搜索态标题「搜索 "kw" · N 个会话」）；
+    # 非搜索请求为 None——与前端类型里虚构的 total 不是一回事。
+    matched: Optional[int] = None
 
 
 class SessionDetailResponse(OriginFields):

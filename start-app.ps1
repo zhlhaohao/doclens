@@ -55,8 +55,8 @@ $n = 0
 if ($dirName -match '-(\d+)$') {
     $n = [int]$Matches[1]
 }
-# 基线端口优先读 ~/.cortex/.env 的 CORTEX_WEB_PORT / CORTEX_MCP_PORT
-# （设置页改的端口对 start-app 也生效）；缺失则回退 7860 / 7880，再 +N 偏移。
+# 基线端口优先读 ~/.cortex/.env 的 CORTEX_WEB_PORT
+# （设置页改的端口对 start-app 也生效）；缺失则回退 7860，再 +N 偏移。
 $envFile = Join-Path $env:USERPROFILE ".cortex/.env"
 function Read-CortexEnvPort($key, $fallback) {
     if (Test-Path $envFile) {
@@ -78,11 +78,6 @@ function Read-CortexEnvValue($key) {
 }
 $basePort = Read-CortexEnvPort "CORTEX_WEB_PORT" 7860
 $port = $basePort + $n
-
-# MCP server 端口同样 +N（镜像 GUI 约定），多 worktree 并行不撞。
-$mcpBasePort = Read-CortexEnvPort "CORTEX_MCP_PORT" 7880
-$mcpPort = $mcpBasePort + $n
-$env:CORTEX_MCP_PORT = "$mcpPort"
 
 # 工作目录策略（2026-09-14）：显式 -C > global CORTEX_WORKDIR > 启动目录。
 # 开发测试的默认工作目录统一由 global env 配置（~/.cortex/.env 的 CORTEX_WORKDIR，
@@ -109,14 +104,7 @@ Write-Host "  工作目录: $workDir"
 Write-Host "  PYTHONPATH: $env:PYTHONPATH"
 Write-Host "  Venv: $venvPython"
 Write-Host "  Web 端口: $port"
-Write-Host "  MCP 端口: $mcpPort"
 Write-Host "------------------------" -ForegroundColor Cyan
-Write-Host "  接入 Claude Code MCP（首次）：" -ForegroundColor Cyan
-Write-Host "    claude mcp add --transport http doclens http://127.0.0.1:$mcpPort/mcp --scope local"
-Write-Host "    claude mcp list        # 看到 doclens ✔ Connected 即成功"
-Write-Host "  然后重启 Claude Code 会话，用 skill 做知识库问答：" -ForegroundColor Cyan
-Write-Host "    /kb-ask 新能源汽车技术有哪些"
-Write-Host "========================" -ForegroundColor Cyan
 
 # gui 模式判定：无参（doclens 裸命令默认 gui）或显式 'gui'。tui/search 等子命令透传不注入。
 $modeGui = ($args.Count -eq 0) -or ($args[0] -eq 'gui')

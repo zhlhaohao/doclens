@@ -15,12 +15,35 @@ export async function findOrCreateSession(req: { type: "search" | "chat"; title:
   return request<CreateSessionResponse>("/api/sessions/find-or-create", { method: "POST", json: req });
 }
 
-export async function listSessions(params: { type?: "search" | "chat"; limit?: number; offset?: number }): Promise<{ sessions: Session[]; total: number }> {
+/** 会话搜索范围（ADR-0062）：text = 对话正文（用户提问 + AI 回答正文）；
+ *  all = 正文 + 工具往返（tool call / tool result）。 */
+export type SessionSearchScope = "text" | "all";
+
+export interface ListSessionsParams {
+  type?: "search" | "chat";
+  limit?: number;
+  offset?: number;
+  /** 关键字（整串子串、不区分大小写）；缺省不过滤。 */
+  q?: string;
+  /** 搜索范围，缺省 text。 */
+  scope?: SessionSearchScope;
+}
+
+export interface ListSessionsResponse {
+  sessions: Session[];
+  returned: number;
+  /** 搜索时的命中会话总数；非搜索为 null/undefined。 */
+  matched?: number | null;
+}
+
+export async function listSessions(params: ListSessionsParams): Promise<ListSessionsResponse> {
   const sp = new URLSearchParams();
   if (params.type) sp.set("type", params.type);
   if (params.limit) sp.set("limit", String(params.limit));
   if (params.offset) sp.set("offset", String(params.offset));
-  return request(`/api/sessions?${sp}`, { method: "GET" });
+  if (params.q) sp.set("q", params.q);
+  if (params.scope) sp.set("scope", params.scope);
+  return request<ListSessionsResponse>(`/api/sessions?${sp}`, { method: "GET" });
 }
 
 /** 会话条目（kind/payload/seq/created_at）——buildChatTimeline/aggregate* 消费 */
@@ -159,9 +182,17 @@ export async function deleteTurn(
   });
 }
 
-export async function clearSessions(type?: "search" | "chat"): Promise<{ ok: boolean; deleted_count: number; skipped_starred: number }> {
+export async function clearSessions(
+  type?: "search" | "chat",
+  search?: { q: string; scope: SessionSearchScope },
+): Promise<{ ok: boolean; deleted_count: number; skipped_starred: number }> {
   const sp = new URLSearchParams();
   if (type) sp.set("type", type);
+  // 搜索态清空（ADR-0062）：只删命中的非星标会话
+  if (search) {
+    sp.set("q", search.q);
+    sp.set("scope", search.scope);
+  }
   return request(`/api/sessions?${sp}`, { method: "DELETE" });
 }
 

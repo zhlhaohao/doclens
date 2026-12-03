@@ -358,7 +358,7 @@ export class InputBox extends LitElement {
    *  点「选择技能…」发 skill-browse。 */
   @property({ attribute: false }) skillItems: { name: string; icon?: string }[] | null = null;
 
-  /** 员工菜单项（数字员工，ADR-0062）：true 时在技能菜单下方追加分隔线 +
+  /** 员工菜单项（数字员工，ADR-0070）：true 时在技能菜单下方追加分隔线 +
    *  「选择员工…」；false = 不显示。宿主传「有已启用的员工」——员工清单未加载
    *  （null）或全部停用时为 false，菜单项随之隐藏。与技能段行为相反：员工 =
    *  新建会话派活。空输入时该项禁用（没有任务无法派活）。点「选择员工…」发 employee-browse。 */

@@ -12,6 +12,7 @@ vi.mock("../src/api/sessions", () => ({
   duplicateSession: vi.fn().mockResolvedValue({
     id: "twin", title: "副本", preview: "p",
   }),
+  deleteSession: vi.fn().mockResolvedValue(undefined),
   exportSession: vi.fn().mockResolvedValue({ ok: true }),
   importSession: vi.fn().mockResolvedValue({ imported: 1 }),
   rewindSession: vi.fn().mockResolvedValue({
@@ -148,5 +149,35 @@ describe("ChatSessionOpsController（AP-1 会话操作域外迁）", () => {
     expect(entered).toEqual(["twin"]);
     expect(toasts[0].message).toBe("已复制会话，原会话保留");
     expect(c.forkSession).toBeNull();
+  });
+
+  it("删除会话：确认后 DELETE、关弹窗、toast、重拉历史", async () => {
+    let reloaded = 0;
+    const { c, toasts } = makeController({
+      reloadHistory: () => { reloaded++; },
+    });
+    c.openDeleteSession({ id: "s9", title: "待删", message_count: 5 });
+    expect(c.deleteSessionDialog?.id).toBe("s9");
+    expect(c.deleteSessionDialog?.submitting).toBe(false);
+    await c.confirmDeleteSession();
+    expect(c.deleteSessionDialog).toBeNull();
+    expect(toasts[0].message).toBe("已删除会话");
+    expect(reloaded).toBe(1);
+  });
+
+  it("删除会话：失败时弹窗保留并回填 errorMessage", async () => {
+    const api = await import("../src/api/sessions");
+    vi.mocked(api.deleteSession).mockRejectedValueOnce(new Error("会话不存在"));
+    const { c } = makeController();
+    c.openDeleteSession({ id: "s9", title: "待删", message_count: 5 });
+    await c.confirmDeleteSession();
+    expect(c.deleteSessionDialog?.submitting).toBe(false);
+    expect(c.deleteSessionDialog?.errorMessage).toBe("会话不存在");
+  });
+
+  it("删除会话：加星行打开被拒（双保险）", () => {
+    const { c } = makeController();
+    c.openDeleteSession({ id: "s9", title: "加星", message_count: 1, starred: true });
+    expect(c.deleteSessionDialog).toBeNull();
   });
 });

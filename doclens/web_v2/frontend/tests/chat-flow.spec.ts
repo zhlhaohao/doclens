@@ -427,7 +427,7 @@ describe("<chat-view> 对话流程集成（AP-12 安全网）", () => {
     await submit(el, "第二问");
     await el.updateComplete;
     expect((el as any)._fallbackReminderOpen).toBe(true);
-    expect(el.draft).toBe("第二问");
+    expect((el as any).draft).toBe("第二问");
     // 未发出：没有新增 user 消息（streaming 仍 false）
     const st = store.getState().chat;
     expect(st.streaming).toBe(false);
@@ -501,6 +501,6 @@ describe("<chat-view> 对话流程集成（AP-12 安全网）", () => {
     await submit(el, "第二问");
     await el.updateComplete;
     expect((el as any)._fallbackReminderOpen).toBe(true);
-    expect(el.draft).toBe("第二问");
+    expect((el as any).draft).toBe("第二问");
   });
 });

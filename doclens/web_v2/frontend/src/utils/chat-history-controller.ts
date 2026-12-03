@@ -8,11 +8,15 @@
 import type { ReactiveController, ReactiveControllerHost } from "lit";
 
 import { clearSessions, listSessions, starSession } from "../api/sessions";
+import type { SessionSearchScope } from "../api/sessions";
 import { actions, store } from "../state/store";
 import type { Session } from "../state/types";
 
 /** 历史列表每页条数（与后端分页一致）。 */
 export const HISTORY_PAGE_SIZE = 200;
+
+/** 搜索范围持久化键：用户偏好「全部」下次打开仍是「全部」（同 starPin 惯例）。 */
+export const HISTORY_SEARCH_SCOPE_KEY = "cortex.history.searchScope";
 
 export interface ChatHistoryOptions {
   /** toast 报告通道。 */
@@ -23,6 +27,12 @@ export interface ChatHistoryOptions {
   currentSessionId: () => string | null;
   /** 同步当前会话对象的星标态。 */
   syncCurrentSessionStar: (sessionId: string, starred: boolean) => void;
+}
+
+/** 搜索态载荷：关键字 + 范围。 */
+export interface HistorySearch {
+  q: string;
+  scope: SessionSearchScope;
 }
 
 export class ChatHistoryController implements ReactiveController {
@@ -38,6 +48,13 @@ export class ChatHistoryController implements ReactiveController {
   highlightSessionId: string | null = null;
   /** 清空进行中（列表禁用）。 */
   clearing = false;
+  /** 搜索态（null = 完整列表）。生命周期（ADR-0062）：进入会话返回、切换
+   *  视图、清空后均保留；只有显式 exitSearch() 退出。 */
+  search: HistorySearch | null = null;
+  /** 搜索命中的会话总数（搜索态标题用；非搜索为 null）。 */
+  matched: number | null = null;
+  /** 上次使用的范围（对话框预填 + 持久化偏好）。 */
+  searchScope: SessionSearchScope;
 
   private host: ReactiveControllerHost;
   private opts: ChatHistoryOptions;
@@ -46,6 +63,7 @@ export class ChatHistoryController implements ReactiveController {
     this.host = host;
     this.opts = opts;
     this.starPin = this._readStarPin();
+    this.searchScope = this._readSearchScope();
     host.addController(this);
   }
 
@@ -64,17 +82,26 @@ export class ChatHistoryController implements ReactiveController {
     }
   }
 
+  private _readSearchScope(): SessionSearchScope {
+    try {
+      return localStorage.getItem(HISTORY_SEARCH_SCOPE_KEY) === "all" ? "all" : "text";
+    } catch {
+      return "text";
+    }
+  }
+
   /** 是否有下一页（当前页满）。 */
   get hasMore(): boolean {
     return this.sessions.length >= HISTORY_PAGE_SIZE;
   }
 
-  /** 拉取历史列表（服务端分页；后端固定 starred DESC 返回）。 */
+  /** 拉取历史列表（服务端分页；后端固定 starred DESC 返回；搜索态自动带 q）。 */
   async load(page = 1): Promise<void> {
     try {
       const offset = (page - 1) * HISTORY_PAGE_SIZE;
       const res = await listSessions({
         type: "chat", limit: HISTORY_PAGE_SIZE, offset,
+        ...(this.search ? { q: this.search.q, scope: this.search.scope } : {}),
       });
       // 防御异常响应体（代理错误页 / 字段缺失 → sessions 为 undefined）：
       // 原实现直接赋值会让列表长度读取崩溃（整个对话页白屏）——统一兜底为空列表
@@ -91,6 +118,9 @@ export class ChatHistoryController implements ReactiveController {
           .map((s) => s.id),
       );
       const visible = sessions.filter((s) => !this._collapsedIds.has(s.id));
+      this.matched = this.search
+        ? (typeof res?.matched === "number" ? res.matched : sessions.length)
+        : null;
       // 混排模式下按时间整理回时间线
       this.sessions = this.starPin
         ? visible
@@ -100,6 +130,27 @@ export class ChatHistoryController implements ReactiveController {
       console.warn("load history failed", e);
     }
     this._touch();
+  }
+
+  /** 进入搜索态（关键字 trim 后为空 = 忽略）；范围偏好持久化。 */
+  async startSearch(q: string, scope: SessionSearchScope): Promise<void> {
+    const kw = q.trim();
+    if (!kw) return;
+    this.search = { q: kw, scope };
+    this.searchScope = scope;
+    try {
+      localStorage.setItem(HISTORY_SEARCH_SCOPE_KEY, scope);
+    } catch {
+      /* storage 不可用：仅本次会话生效 */
+    }
+    await this.load(1);
+  }
+
+  /** 退出搜索态，回第 1 页完整列表。 */
+  async exitSearch(): Promise<void> {
+    this.search = null;
+    this.matched = null;
+    await this.load(1);
   }
 
   /** 翻页（翻页后回到列表顶部）。 */
@@ -146,13 +197,19 @@ export class ChatHistoryController implements ReactiveController {
     }
   }
 
-  /** 清空历史（加星会话受保护：后端跳过，本地保留）。 */
+  /** 清空历史（加星会话受保护：后端跳过，本地保留）。搜索态下只删**命中的**
+   *  非星标会话（ADR-0062：用户搜出来的这些不要了，不是全部），且清空后
+   *  保留搜索态重新查询——退出只能显式 exitSearch()。 */
   async clear(): Promise<void> {
     this.clearing = true;
     this._touch();
     try {
-      const res = await clearSessions("chat");
-      this.sessions = this.sessions.filter((s) => s.starred);
+      const res = await clearSessions("chat", this.search ?? undefined);
+      if (this.search) {
+        await this.load(this.page);
+      } else {
+        this.sessions = this.sessions.filter((s) => s.starred);
+      }
       if (res.skipped_starred > 0) {
         this.opts.toast(
           `已清空 ${res.deleted_count} 条，${res.skipped_starred} 条加星会话保留`,

@@ -16,7 +16,7 @@
 ### 二次移植（本目录，2026-11-30）：Pi Bot 团队角色 → 数字员工模板
 
 通用改写（适用于全部已移植角色）：
-- `<角色>/employee.json` — 由上游 `role.json` 按员工模型（ADR-0062）重写：
+- `<角色>/employee.json` — 由上游 `role.json` 按员工模型（ADR-0070）重写：
   - `persona` + `norms` 合并为 `prompt`，并追加一节「交付规范」（技能分流 + 产物文件名）；
     删去团队协作句（派单给其他角色、交给演示设计师、开发 Bot 等）
   - `permissions.tools` → `tools_allow`，追加知识库四件（`search_kb` / `read_document` /

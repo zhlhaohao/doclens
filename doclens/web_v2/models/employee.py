@@ -1,4 +1,4 @@
-"""Pydantic models for /api/employees（ADR-0062/0063 数字员工）。
+"""Pydantic models for /api/employees（ADR-0070/0063 数字员工）。
 
 数字员工 = 用户自建的自驱工作单元：名字 + 专属提示词 + 工具授权 + 技能白名单
 + 工作/评审模型（预设引用）+ 产物路径/模板 + 评审标准与阈值。
@@ -11,7 +11,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel, Field, field_validator
 
 ThinkingDepth = Literal["auto", "off", "low", "medium", "high"]
-#: 工作模式（ADR-0066）：先做后评（缺省）| 先评后做（预检 → 修复 → 复审）
+#: 工作模式（ADR-0071）：先做后评（缺省）| 先评后做（预检 → 修复 → 复审）
 WorkMode = Literal["work_first", "review_first"]
 DEFAULT_WORK_MODE = "work_first"
 
@@ -50,12 +50,12 @@ class EmployeeBase(BaseModel):
     description: str = Field(default="", max_length=200, description="一句话描述（选择对话框展示）")
     work_mode: WorkMode = Field(
         default=DEFAULT_WORK_MODE,
-        description="工作模式：work_first=先做后评（工作→评审→返工）；review_first=先评后做（预检→修复→复审，ADR-0066）",
+        description="工作模式：work_first=先做后评（工作→评审→返工）；review_first=先评后做（预检→修复→复审，ADR-0071）",
     )
     review_scope: Optional[str] = Field(
         default=None,
         max_length=500,
-        description="审查范围（review_first）：既有对象所在目录。**本期忽略**——审查范围固定为知识库工作目录（ADR-0066 修订），字段保留供以后三层解析用",
+        description="审查范围（review_first）：既有对象所在目录。**本期忽略**——审查范围固定为知识库工作目录（ADR-0071 修订），字段保留供以后三层解析用",
     )
     enabled: bool = Field(
         default=True,

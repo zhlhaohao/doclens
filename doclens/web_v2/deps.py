@@ -24,7 +24,7 @@ _sessions_store: Optional[SessionsStore] = None
 _rewind_tracker: Optional["object"] = None  # RewindTracker（ADR-0027），懒加载
 # 延迟导入说明（AP-28 审计结论，2026-10-20）：这些注释声称的 "import 循环"
 # 在当前代码下不存在——file_watcher/vision_worker/diary_worker/git_sync/
-# mcp_server/agent_integration 均无 web_v2 模块级依赖（grep 验证）。保留
+# agent_integration 均无 web_v2 模块级依赖（grep 验证）。保留
 # 函数体内延迟的真实理由是启动开销与装配顺序（agent_integration 的
 # import 顺序有注册依赖，见其内部注释）。若未来确需上提，先重验环判定。
 _agent: Optional[object] = None  # CortexAgent，延迟导入（启动开销，非防环——见上注）
@@ -32,7 +32,6 @@ _watcher: Optional["object"] = None  # FileWatcher，懒加载（同上）
 _vision_worker: Optional["object"] = None  # VisionWorker，懒加载（同上）
 _diary_worker: Optional["object"] = None  # DiaryWorker，懒加载（同上）
 _git_sync: Optional["object"] = None  # GitSync，懒加载（同上）
-_mcp_handle: Optional["object"] = None  # McpServerHandle，懒加载（同上）
 _mcp_client: Optional["object"] = None  # McpClientManager（client 侧，ADR-0014）
 
 # 注册表锁：**只**保护引用的检查/赋值（毫秒级）。禁止在持锁期间做长耗时
@@ -366,13 +365,12 @@ def reset_singletons() -> None:
     `stop_mcp_client()` 内部的重置兜底（顺序巧合而非结构保证）。
     新增单例时同步改三处：模块级变量、本 global 列表、赋值行。
     """
-    global _config, _idx_manager, _sessions_store, _rewind_tracker, _agent, _watcher, _mcp_handle, _mcp_client, _vision_worker, _diary_worker, _git_sync
-    # 停止可能存在的 watcher / worker / 同步循环 / MCP server，释放后台线程
+    global _config, _idx_manager, _sessions_store, _rewind_tracker, _agent, _watcher, _mcp_client, _vision_worker, _diary_worker, _git_sync
+    # 停止可能存在的 watcher / worker / 同步循环 / MCP client，释放后台线程
     stop_watcher()
     stop_vision_worker()
     stop_diary_worker()
     stop_git_sync()
-    stop_mcp_server()
     stop_mcp_client()
     _reset_translate_service()
     # 会话库周期备份定时器（ADR-0047）：切目录前停掉，新目录构建时重启
@@ -391,7 +389,6 @@ def reset_singletons() -> None:
         _rewind_tracker = None
         _agent = None
         _watcher = None
-        _mcp_handle = None
         _mcp_client = None
         _vision_worker = None
         _diary_worker = None
@@ -946,50 +943,6 @@ def stop_git_sync(timeout: float = 2.0) -> bool:
         if _git_sync is gs:
             _git_sync = None
     return True
-
-
-async def start_mcp_server() -> bool:
-    """根据 config.mcp_enabled 在后台启动 MCP HTTP server。
-
-    复用 IndexManager 单例（与 web API、watcher 共享同一份索引）。同步的
-    start_mcp_server（内部有就绪轮询）丢进 to_thread 执行，避免阻塞事件循环。
-    成功则把 URL 打印到 stdout；失败仅记日志。返回是否已启动。
-    """
-    import asyncio
-
-    from doclens.mcp_server import mcp_startup_message, start_mcp_server as _start
-
-    config = get_config()
-    if not config.mcp_enabled:
-        logger.info("MCP server disabled by config (mcp_enabled=False)")
-        return False
-
-    idx = get_index_manager()
-    handle = await asyncio.to_thread(_start, idx, Path(idx.search_path), config)
-    if handle is None:
-        logger.warning("MCP server 未启动（端口占用或鉴权配置问题）")
-        return False
-
-    global _mcp_handle
-    with _lock:
-        _mcp_handle = handle
-    # 显著打印 URL（uvicorn 的 MCP 实例 log_level=warning，自身不打访问日志）。
-    # flush=True 保证输出重定向（非 tty）时也即时可见。
-    print(mcp_startup_message(handle, config), flush=True)
-    return True
-
-
-def stop_mcp_server() -> None:
-    """停止并注销 MCP server 单例（幂等）。"""
-    global _mcp_handle
-    with _lock:
-        handle = _mcp_handle
-        _mcp_handle = None
-    if handle is not None:
-        try:
-            handle.stop()
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("stop_mcp_server: %s", exc)
 
 
 def start_mcp_client() -> bool:

@@ -1,11 +1,11 @@
-/** 数字员工 API 客户端（ADR-0062/0063）。 */
+/** 数字员工 API 客户端（ADR-0070/0063）。 */
 import { request } from "./client";
 
 export interface Employee {
   id: string;
   name: string;
   description: string;
-  /** 工作模式（ADR-0066）：先做后评 | 先评后做（预检 → 修复 → 复审） */
+  /** 工作模式（ADR-0071）：先做后评 | 先评后做（预检 → 修复 → 复审） */
   work_mode: "work_first" | "review_first";
   /** 审查范围（review_first 必填）：既有对象所在目录，相对知识库工作目录 */
   review_scope: string | null;
@@ -113,7 +113,7 @@ export async function getRunning(id: string): Promise<RunInfo | null> {
 export interface ReviewEvent {
   iteration: number;
   kind: "review" | "no_artifact" | "failed";
-  /** 评审阶段（ADR-0066）：预检 | 评审/复审 */
+  /** 评审阶段（ADR-0071）：预检 | 评审/复审 */
   phase?: "review" | "pre_review";
   score: number | null;
   threshold: number;
