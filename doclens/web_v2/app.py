@@ -6,8 +6,8 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
 from doclens import __version__ as CORTEX_VERSION
 from doclens.web_v2.api.errors import register_error_handlers
@@ -254,6 +254,36 @@ def create_app() -> FastAPI:
         if m.exists():
             return FileResponse(m, media_type="application/manifest+json")
         return JSONResponse(status_code=404, content={"code": "MANIFEST_MISSING"})
+
+    @app.get("/favicon.ico")
+    async def _favicon(request: Request):
+        """项目图标（Project Icon）：数据目录下约定文件 ``favicon.svg``。
+
+        存在即原字节直出（不转 ico / 不缩放）；不存在回退产品内置图标。
+        不在 /api/ 下——auth/swap 中间件天然放行，登录页也有图标。
+        每次请求实时解析当前工作目录：热切换后下一请求自动跟随新目录。
+        缓存 no-cache + ETag：换文件后刷新即生效（命中协商返 304）。
+        """
+        try:
+            from doclens.config import data_dirname
+            from doclens.web_v2.deps import get_config
+
+            svg = Path(get_config().search_path) / data_dirname() / "favicon.svg"
+        except Exception:
+            svg = None
+        if svg is not None and svg.is_file():
+            # 传 stat_result 让 ETag 在构造时就绪（否则要到 __call__ 才生成，
+            # 下面的协商判定拿不到）。FileResponse 自身不做 304 判定（那是
+            # StaticFiles 的职责）——协商缓存在此补齐：命中即空体 304。
+            resp = FileResponse(
+                svg, media_type="image/svg+xml", stat_result=svg.stat(),
+                headers={"Cache-Control": "no-cache"},
+            )
+            inm = request.headers.get("if-none-match")
+            if inm and inm == resp.headers.get("etag"):
+                return Response(status_code=304, headers={"Cache-Control": "no-cache", "ETag": inm})
+            return resp
+        return RedirectResponse("/assets/app_icon.svg", status_code=302)
 
     @app.get("/sw.js")
     async def _sw():

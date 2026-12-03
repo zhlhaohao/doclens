@@ -5,7 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0064E0" />
   <link rel="manifest" href="/manifest.webmanifest" />
-  <link rel="icon" href="/assets/app_icon.svg" type="image/svg+xml" />
+  <!-- 项目图标：/favicon.ico 由后端按工作目录数据目录的 favicon.svg 动态服务，
+       无则 302 回退内置 app_icon.svg。不直接写 /assets/app_icon.svg 是为了让
+       自定义图标在首屏 HTML 就生效（零闪烁）、且热切换工作目录自动跟随。 -->
+  <link rel="icon" href="/favicon.ico" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link
@@ -27,7 +30,7 @@
        （v1 曾被 App 缓存过错误响应——SPA fallback 返回的 HTML 冒充 JS，URL 不变永远不回源）。
        来源：../cortex/docs/jsbridge/web/jsbridge.js（与 App 内置 assets/webpage/jsbridge.js 同源） -->
   <script src="/jsbridge.js?v=4"></script>
-  <script type="module" crossorigin src="/assets/index.33Wgrarn.js"></script>
+  <script type="module" crossorigin src="/assets/index.ztoo__CN.js"></script>
   <link rel="stylesheet" crossorigin href="/assets/index.BOBJgMm0.css">
 </head>
 <body>
