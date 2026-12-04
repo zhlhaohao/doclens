@@ -76,12 +76,15 @@ ARXIV_TIMEOUT = 180.0
 
 
 def builtin_server_configs() -> List[dict]:
-    """内置 server 配置清单（隐藏注册，不进 mcp_servers.json / 设置页）。
+    """内置 server 配置清单（隐藏注册，不进 mcp_servers.json）。
 
     2026-10-28 决议：jimeng（即梦文生图）——配置了 JIMENG_API_KEY 才挂载；
     2026-12-03 决议（ADR-0066）：mailer（SMTP 发信）——配置了 SMTP_HOST 才挂载。
     2026-12-04 决议：arxiv（论文搜索/下载）——**无条件挂载**：arXiv API 与
     markxiv.org 均免 key，没有「配 key 才可用」的门槛。
+    2026-12-04 决议：用户可经全局 .env ``CORTEX_DISABLED_BUILTIN_MCP``（逗号分隔
+    黑名单）停用任一内置项——条目保留但 enabled=False（设置页开关即写此键）。
+    与 key 门槛正交：key 决定「能不能用」，开关决定「要不要用」。
     spawn 命令用 ``sys.executable -m doclens.<模块>``（发行版/开发版各自的
     解释器，自动落对配置目录）。cwd = 当前工作目录（GUI 的知识库根），
     使子进程 CortexConfig.load() 的 search_path 默认与宿主一致。
@@ -104,34 +107,37 @@ def builtin_server_configs() -> List[dict]:
     # 无条件挂载不被 CortexConfig.load() 失败连带拖掉
     repo_root = str(Path(doclens.__file__).resolve().parent.parent)
     base_env = {**get_default_environment(), "PYTHONPATH": repo_root}
+    # cfg=None 时 jimeng/mailer（key 门槛）不挂、停用名单为空；arxiv 仍挂
     try:
-        cfg = CortexConfig.load()
-        if getattr(cfg, "jimeng_api_key", None):
-            configs.append({
-                "id": BUILTIN_ID_PREFIX + "jimeng",
-                "name": "jimeng",
-                "transport": "stdio",
-                "command": sys.executable,
-                "args": ["-m", "doclens.jimeng"],
-                "env": base_env,
-                "cwd": None,  # 继承宿主 cwd（= 知识库工作目录）
-                "timeout": JIMENG_TIMEOUT,
-                "enabled": True,
-            })
-        if getattr(cfg, "smtp_host", None):
-            configs.append({
-                "id": BUILTIN_ID_PREFIX + "mailer",
-                "name": "mailer",
-                "transport": "stdio",
-                "command": sys.executable,
-                "args": ["-m", "doclens.mailer"],
-                "env": base_env,
-                "cwd": None,
-                "timeout": MAILER_TIMEOUT,
-                "enabled": True,
-            })
+        cfg: Any = CortexConfig.load()
+        disabled = set(getattr(cfg, "disabled_builtin_mcp", []) or [])
     except Exception as e:  # noqa: BLE001
         logger.warning("[mcp-client] 内置 server 配置读取失败: %s", e)
+        cfg, disabled = None, set()
+    if cfg is not None and getattr(cfg, "jimeng_api_key", None):
+        configs.append({
+            "id": BUILTIN_ID_PREFIX + "jimeng",
+            "name": "jimeng",
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": ["-m", "doclens.jimeng"],
+            "env": base_env,
+            "cwd": None,  # 继承宿主 cwd（= 知识库工作目录）
+            "timeout": JIMENG_TIMEOUT,
+            "enabled": True,
+        })
+    if cfg is not None and getattr(cfg, "smtp_host", None):
+        configs.append({
+            "id": BUILTIN_ID_PREFIX + "mailer",
+            "name": "mailer",
+            "transport": "stdio",
+            "command": sys.executable,
+            "args": ["-m", "doclens.mailer"],
+            "env": base_env,
+            "cwd": None,
+            "timeout": MAILER_TIMEOUT,
+            "enabled": True,
+        })
     # arxiv：免 key，无条件挂载（不受上面 key 判定与 try 结果影响）
     configs.append({
         "id": BUILTIN_ID_PREFIX + "arxiv",
@@ -144,6 +150,12 @@ def builtin_server_configs() -> List[dict]:
         "timeout": ARXIV_TIMEOUT,
         "enabled": True,
     })
+    # 用户停用：条目**保留**（从 snapshot 消失会被 reconcile 当「已删除」反复
+    # 收割重建）而是置 enabled=False，走现成的 disabled 壳逻辑。key 门槛在前：
+    # 未配 key 的内置项本就不在 configs 里，开关对它无操作面（见 API 层说明）。
+    for c in configs:
+        if c["name"] in disabled:
+            c["enabled"] = False
     return configs
 
 

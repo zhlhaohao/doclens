@@ -577,6 +577,23 @@ class CortexConfig(BaseSettings):
         description="单次 SMTP 连接/读写超时秒数（MCP 条目超时 = 2×此值 + 余量）",
     )
 
+    # 内置 MCP server 开关（2026-12-04）：默认全开，只记**关闭项**。
+    # 黑名单语义——升级新增内置项自动启用，无需迁移配置。
+    # 与 key 门槛独立：jimeng/mailer 未配 key 仍不挂载，开关只表达用户意愿。
+    disabled_builtin_mcp_str: str = Field(
+        default="",
+        alias="CORTEX_DISABLED_BUILTIN_MCP",
+        description="停用的内置 MCP 名称，逗号分隔（arxiv,jimeng,mailer）；空 = 全部启用",
+    )
+
+    @computed_field
+    @property
+    def disabled_builtin_mcp(self) -> list[str]:
+        """解析逗号分隔的停用内置 MCP 列表（小写、去空白）。"""
+        if not self.disabled_builtin_mcp_str:
+            return []
+        return [t.strip().lower() for t in self.disabled_builtin_mcp_str.split(",") if t.strip()]
+
     @classmethod
     def _init_first_run(cls):
         """首次运行引导：把包内打包的 .env.example 和 skills/ 拷贝到数据目录。

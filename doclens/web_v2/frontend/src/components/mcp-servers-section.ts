@@ -8,12 +8,15 @@ import { customElement, state } from "lit/decorators.js";
 import {
   createMcpServer,
   deleteMcpServer,
+  listBuiltinMcp,
   listMcpServerTools,
   listMcpServers,
   reconnectMcpServer,
+  setBuiltinMcpEnabled,
   setMcpServerEnabled,
   updateMcpServer,
   McpApiError,
+  type BuiltinMcp,
   type McpServer,
   type McpToolInfo,
   type McpTransport,
@@ -111,6 +114,49 @@ export class McpServersSection extends ToastFlashMixin(LitElement) {
       display: flex;
       justify-content: flex-end;
       margin-top: var(--cortex-space-3);
+    }
+    /* 内置 MCP 区块（2026-12-04）：置顶，与外部列表视觉分组 */
+    .builtin-group {
+      margin-bottom: var(--cortex-space-3);
+    }
+    .group-title {
+      font-size: var(--cortex-fs-xs);
+      color: var(--cortex-text-muted, var(--cortex-text));
+      opacity: 0.8;
+      margin-bottom: var(--cortex-space-1);
+    }
+    .builtin-row {
+      display: flex;
+      align-items: center;
+      gap: var(--cortex-space-3);
+      padding: var(--cortex-space-2) var(--cortex-space-3);
+      border: 1px dashed var(--cortex-border);
+      border-radius: var(--cortex-radius-md);
+    }
+    .builtin-row + .builtin-row {
+      margin-top: var(--cortex-space-1);
+    }
+    .builtin-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .builtin-name {
+      font-size: var(--cortex-fs-sm);
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: var(--cortex-space-2);
+    }
+    .builtin-meta {
+      font-size: var(--cortex-fs-xs);
+      color: var(--cortex-text-muted, var(--cortex-text));
+      opacity: 0.85;
+    }
+    .builtin-row.unavailable {
+      opacity: 0.6;
     }
     .server-list {
       display: flex;
@@ -271,6 +317,8 @@ export class McpServersSection extends ToastFlashMixin(LitElement) {
   @state() private _formError: string | null = null;
   @state() private _expandedToolsId: string | null = null;
   @state() private _toolsCache: Record<string, McpToolInfo[]> = {};
+  @state() private _builtin: BuiltinMcp[] = [];
+  @state() private _builtinBusy: string | null = null;
 
   private _pollTimer?: number;
 
@@ -289,11 +337,31 @@ export class McpServersSection extends ToastFlashMixin(LitElement) {
   private async _load() {
     this._error = null;
     try {
-      this._servers = await listMcpServers();
+      // 内置列表独立失败不拖垮外部列表（它是附属区块）
+      const [servers, builtin] = await Promise.all([
+        listMcpServers(),
+        listBuiltinMcp().catch(() => null),
+      ]);
+      this._servers = servers;
+      if (builtin) this._builtin = builtin.servers;
     } catch (e) {
       this._error = `加载 MCP 服务器失败: ${(e as Error).message}`;
     } finally {
       this._loading = false;
+    }
+  }
+
+  /** 内置 MCP 开/关：PATCH 返回即新状态，直接回填（不走 5s 轮询）。 */
+  private async _toggleBuiltin(b: BuiltinMcp, enabled: boolean) {
+    this._builtinBusy = b.name;
+    try {
+      const res = await setBuiltinMcpEnabled(b.name, enabled);
+      this._builtin = res.servers;
+      this._setFlash(`已${enabled ? "启用" : "停用"}内置「${b.name}」（≤10 秒生效）`);
+    } catch (e) {
+      this._error = this._errMsg(e);
+    } finally {
+      this._builtinBusy = null;
     }
   }
 
@@ -622,14 +690,54 @@ export class McpServersSection extends ToastFlashMixin(LitElement) {
     `;
   }
 
+  /** 内置 MCP 区块：只读档案 + 开关（无编辑/删除/重连）。 */
+  private _renderBuiltin() {
+    if (this._builtin.length === 0) return nothing;
+    return html`
+      <div class="builtin-group">
+        <div class="group-title">内置（随应用自带；开关写入全局配置 CORTEX_DISABLED_BUILTIN_MCP）</div>
+        ${this._builtin.map((b) => {
+          return html`
+            <div class="builtin-row ${b.available ? "" : "unavailable"}">
+              <label class="toggle" title=${b.enabled ? "停用" : "启用"}>
+                <input
+                  type="checkbox"
+                  .checked=${b.enabled}
+                  ?disabled=${this._builtinBusy !== null}
+                  @change=${(e: Event) =>
+                    this._toggleBuiltin(b, (e.target as HTMLInputElement).checked)}
+                />
+                <span class="track"></span>
+                <span class="thumb"></span>
+              </label>
+              <div class="builtin-main">
+                <div class="builtin-name">
+                  ${b.name}
+                  ${b.available
+                    ? nothing
+                    : html`<span class="badge neutral" title=${`需在全局配置设置 ${b.requires}`}>
+                        未配置 ${b.requires}
+                      </span>`}
+                </div>
+                <div class="builtin-meta">${b.label}</div>
+              </div>
+            </div>
+          `;
+        })}
+      </div>
+    `;
+  }
+
   render() {
+    const empty = this._servers.length === 0 && this._builtin.length === 0;
     return html`
       <div class="wrap">
         ${this._loading
           ? html`<div class="empty">加载中…</div>`
-          : this._servers.length === 0
+          : empty
             ? html`<div class="empty">暂无服务器</div>`
             : html`<div class="server-list">
+                ${this._renderBuiltin()}
                 ${this._servers.map((s) => this._renderRow(s))}
               </div>`}
         ${this._editing ? this._renderForm() : nothing}

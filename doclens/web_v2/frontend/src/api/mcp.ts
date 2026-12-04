@@ -123,3 +123,38 @@ export async function reconnectMcpServer(id: string): Promise<void> {
     await fetch(`/api/mcp/servers/${id}/reconnect`, { method: "POST" }),
   );
 }
+
+// ---- 内置 MCP（jimeng / mailer / arxiv）开关，2026-12-04 ----
+// 内置项不进 mcp_servers.json，只读 + 开关；开关写全局 .env 黑名单。
+
+export interface BuiltinMcp {
+  name: string;
+  /** key 门槛是否满足；false = 未配 key，本就不挂载，开关无操作面 */
+  available: boolean;
+  /** 用户意愿（黑名单反向） */
+  enabled: boolean;
+  label: string;
+  requires?: string;
+}
+
+export interface BuiltinMcpList {
+  servers: BuiltinMcp[];
+  disabled_key: string;
+}
+
+export async function listBuiltinMcp(): Promise<BuiltinMcpList> {
+  return handle(await fetch("/api/mcp/builtin"));
+}
+
+export async function setBuiltinMcpEnabled(
+  name: string,
+  enabled: boolean,
+): Promise<BuiltinMcpList> {
+  return handle(
+    await fetch(`/api/mcp/builtin/${encodeURIComponent(name)}/enabled`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    }),
+  );
+}
