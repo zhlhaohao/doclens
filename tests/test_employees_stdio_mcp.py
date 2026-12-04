@@ -44,17 +44,11 @@ def test_stdio_server_exposes_employee_tools_only():
 
 
 def test_http_mcp_server_no_longer_exposes_employee_tools():
-    """HTTP MCP server 只剩 KB 三工具——员工工具不再随网络端口暴露。"""
-    class _FakeIdx:
-        search_path = "."
+    """HTTP MCP server 已整体移除（59af6b68，2026-12-03）——员工工具唯一
+    暴露面是 stdio server；HTTP 模块不存在本身即断言。"""
+    import importlib.util
 
-    from doclens.mcp_server import create_mcp_server
-
-    names = _tool_names(create_mcp_server(_FakeIdx(), Path(".")))
-    assert names == {"search_kb", "read_document", "file_info"}
-    for employee_tool in ("list_employees", "dispatch_employee", "get_assignment",
-                          "wait_assignment", "stop_assignment"):
-        assert employee_tool not in names
+    assert importlib.util.find_spec("doclens.mcp_server") is None
 
 
 def test_stdio_server_does_not_bind_network_port():

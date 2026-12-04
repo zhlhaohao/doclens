@@ -242,9 +242,12 @@ def test_builtin_server_configs_no_key(monkeypatch, tmp_path):
     # 之前测试的 load_dotenv 可能把 ~/.cortex/.env 的 JIMENG_API_KEY 灌进
     # os.environ（2026-10-28 test_auth_challenge TestClient 触发）
     monkeypatch.delenv("JIMENG_API_KEY", raising=False)
+    monkeypatch.delenv("SMTP_HOST", raising=False)
     monkeypatch.setattr(CortexConfig, "load", classmethod(lambda cls: CortexConfig(_env_file=None)))
     configs = mcp_client.builtin_server_configs()
-    assert configs == []
+    # 只断言 jimeng 不在——mailer（ADR-0066）按 SMTP_HOST 独立挂载，
+    # 不属于本用例的 jimeng 视角
+    assert all(c["name"] != "jimeng" for c in configs)
 
 
 def test_builtin_server_configs_with_key(monkeypatch):
@@ -254,8 +257,9 @@ def test_builtin_server_configs_with_key(monkeypatch):
     cfg = CortexConfig(jimeng_api_key="K", jimeng_model="m1")
     monkeypatch.setattr(CortexConfig, "load", classmethod(lambda cls: cfg))
     configs = mcp_client.builtin_server_configs()
-    assert len(configs) == 1
-    c = configs[0]
+    jimeng = [c for c in configs if c["name"] == "jimeng"]
+    assert len(jimeng) == 1
+    c = jimeng[0]
     assert c["name"] == "jimeng"
     assert c["transport"] == "stdio"
     assert c["args"] == ["-m", "doclens.jimeng"]

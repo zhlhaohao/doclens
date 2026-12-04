@@ -60,7 +60,9 @@ class _AutoWaiter:
 
 
 def _make_agent(workdir: Path, handlers: dict, emitter, waiter) -> StreamingAgent:
-    cfg = SimpleNamespace(workdir=str(workdir))
+    # parallel_safe_tools：runner 并发检索分支读取（045e99fc）——测试不测并发，
+    # 给空集走原串行路径，避免 SimpleNamespace 缺属性 AttributeError。
+    cfg = SimpleNamespace(workdir=str(workdir), parallel_safe_tools=frozenset())
     return StreamingAgent(
         client=None,
         model="test-model",
