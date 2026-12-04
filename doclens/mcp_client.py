@@ -68,6 +68,11 @@ JIMENG_TIMEOUT = 120.0
 # mailer 同步投递的条目超时（秒；SMTP 连接+认证+投递含大附件典型 <30s，
 # 取 SMTP_TIMEOUT 的 2 倍余量；上限 120s 防 GUI 长时间挂起）
 MAILER_TIMEOUT = 120.0
+# arxiv 条目超时（秒）：download 单篇经 markxiv 转换典型 1–8s，大论文附录可到
+# 60s+；download_pdf 拉官方 PDF 大论文可到几十 MB。取 180s 与 PDF_TIMEOUT 对齐
+# （覆盖最慢的 PDF 路径）。download_many 串行多篇时由工具内部逐篇限时，
+# 条目级上限防 GUI 长挂（>10 篇建议分批）
+ARXIV_TIMEOUT = 180.0
 
 
 def builtin_server_configs() -> List[dict]:
@@ -75,6 +80,8 @@ def builtin_server_configs() -> List[dict]:
 
     2026-10-28 决议：jimeng（即梦文生图）——配置了 JIMENG_API_KEY 才挂载；
     2026-12-03 决议（ADR-0066）：mailer（SMTP 发信）——配置了 SMTP_HOST 才挂载。
+    2026-12-04 决议：arxiv（论文搜索/下载）——**无条件挂载**：arXiv API 与
+    markxiv.org 均免 key，没有「配 key 才可用」的门槛。
     spawn 命令用 ``sys.executable -m doclens.<模块>``（发行版/开发版各自的
     解释器，自动落对配置目录）。cwd = 当前工作目录（GUI 的知识库根），
     使子进程 CortexConfig.load() 的 search_path 默认与宿主一致。
@@ -93,11 +100,12 @@ def builtin_server_configs() -> List[dict]:
     from mcp.client.stdio import get_default_environment
 
     configs: List[dict] = []
+    # repo_root / base_env 不依赖配置加载——放 try 外，保证免 key 的 arxiv
+    # 无条件挂载不被 CortexConfig.load() 失败连带拖掉
+    repo_root = str(Path(doclens.__file__).resolve().parent.parent)
+    base_env = {**get_default_environment(), "PYTHONPATH": repo_root}
     try:
         cfg = CortexConfig.load()
-        # doclens/__init__.py 的 parent = 包目录；其 parent = 仓库根/site-packages
-        repo_root = str(Path(doclens.__file__).resolve().parent.parent)
-        base_env = {**get_default_environment(), "PYTHONPATH": repo_root}
         if getattr(cfg, "jimeng_api_key", None):
             configs.append({
                 "id": BUILTIN_ID_PREFIX + "jimeng",
@@ -124,6 +132,18 @@ def builtin_server_configs() -> List[dict]:
             })
     except Exception as e:  # noqa: BLE001
         logger.warning("[mcp-client] 内置 server 配置读取失败: %s", e)
+    # arxiv：免 key，无条件挂载（不受上面 key 判定与 try 结果影响）
+    configs.append({
+        "id": BUILTIN_ID_PREFIX + "arxiv",
+        "name": "arxiv",
+        "transport": "stdio",
+        "command": sys.executable,
+        "args": ["-m", "doclens.arxiv"],
+        "env": base_env,
+        "cwd": None,
+        "timeout": ARXIV_TIMEOUT,
+        "enabled": True,
+    })
     return configs
 
 

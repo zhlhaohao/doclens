@@ -901,6 +901,10 @@ def _build_parser():
     from doclens.mailer.cli import register_parser as _register_mail
     _register_mail(sub)
 
+    # cortex arxiv search|download（arXiv 论文搜索/下载，2026-12-04）
+    from doclens.arxiv.cli import register_parser as _register_arxiv
+    _register_arxiv(sub)
+
     return parser
 
 
@@ -1273,11 +1277,12 @@ def main():
     setup_logging()
 
     if args.command is not None:
-        if args.command in ("auth", "tui", "jimeng", "mail"):
+        if args.command in ("auth", "tui", "jimeng", "mail", "arxiv"):
             # auth reset：索引损坏时也必须可用；tui：自管首启引导与索引
             # 检查（不经 _init_components——保持原「裸命令进 TUI」时代行为）；
             # jimeng：生成不需要索引组件（handler 自行 CortexConfig.load()，
-            # describe 入队才只读打开索引库）；mail：发信只读全局配置与通讯录
+            # describe 入队才只读打开索引库）；mail：发信只读全局配置与通讯录；
+            # arxiv：搜索/下载只读配置拿工作目录，落盘由索引监控自动拾取
             args.func(args, None, None)
             return
         config, idx = _init_components()
