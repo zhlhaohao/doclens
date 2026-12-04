@@ -77,6 +77,15 @@ class ChatEventEmitter(EventEmitter):
         self._interject_active: bool = False
         self._interject_text: list[str] = []
         self._interject_entry: Optional[dict] = None
+        # 思考流尾部环形缓冲（2026-12-04）：恢复态（无本地 SSE 流）时前端
+        # 经 GET /api/chat/trace 轮询取尾——数字员工派活 emitter 的 queue=None
+        # （无 SSE 消费端），不缓冲的话占位只能显示静态「后台继续生成」。
+        # ephemeral：不落库；正文首 token 到达后前端自行撤下思考流。
+        self._thinking_buf: list[str] = []
+        self._thinking_chars: int = 0
+
+    #: 思考流尾部缓冲上限（字符）——前端滑窗只展示末尾两行，4K 足够
+    THINKING_TAIL_CHARS = 4096
 
     def _push(self, ev: dict) -> None:
         """事件直达 SSE 队列（emit 处同步入队，顺序与发生顺序一致）。"""
@@ -86,6 +95,10 @@ class ChatEventEmitter(EventEmitter):
     def get_full_text(self) -> str:
         """获取当前累积的全部文本"""
         return "".join(self.text_parts)
+
+    def get_thinking_tail(self) -> str:
+        """思考流尾部缓冲全文（GET /api/chat/trace 恢复态快照数据源）。"""
+        return "".join(self._thinking_buf)
 
     def get_display_text(self) -> str:
         """获取带工具调用标注的完整显示文本"""
@@ -230,6 +243,17 @@ class ChatEventEmitter(EventEmitter):
             # 不落库——ephemeral，正文首 token 到达前端即撤下
             delta = str(event.data.get("delta", ""))
             if delta:
+                # 尾部缓冲：段列表 + 字符计数，超限从头部丢弃整段；
+                # 单段自身超限时截取其尾部（否则 while 永不收敛）
+                self._thinking_buf.append(delta)
+                self._thinking_chars += len(delta)
+                if len(delta) > self.THINKING_TAIL_CHARS:
+                    self._thinking_buf = [delta[-self.THINKING_TAIL_CHARS:]]
+                    self._thinking_chars = len(self._thinking_buf[0])
+                else:
+                    while self._thinking_chars > self.THINKING_TAIL_CHARS:
+                        dropped = self._thinking_buf.pop(0)
+                        self._thinking_chars -= len(dropped)
                 self._push(thinking_event(delta))
 
     # ---- EventEmitter 协议定制（其余便捷方法用协议默认实现） ----

@@ -643,16 +643,20 @@ export class ChatMessageEl extends LitElement {
   /** assistant: markdown 渲染；user: 纯文本（保留换行）；空内容显示思考占位 */
   private renderBubble(content: string) {
     if (content === "") {
-      // 恢复态（P2 反馈）：无本地 SSE 流、5s 轮询接管——文案换后台续跑说明
-      const prefix = this.recovering
-        ? "正在后台继续生成（每 5 秒检查）"
-        : this.modelName
-          ? `${this.modelName} 思考中`
-          : "思考中";
+      // 恢复态（P2 反馈）：无本地 SSE 流、5s 轮询接管——有思考流（trace
+      // 快照带出，派活/断开续跑同样可见）时照常展示模型思考；没有流才
+      // 退回后台续跑说明。
+      const stream = this.message?.thinking;
+      const prefix = stream
+        ? (this.modelName ? `${this.modelName} 思考中` : "思考中")
+        : this.recovering
+          ? "正在后台继续生成（每 5 秒检查）"
+          : this.modelName
+            ? `${this.modelName} 思考中`
+            : "思考中";
       // 思考流（2026-10-05）：占位期间以双行尾部滑窗展示被动接收的推理增量；
       // 无思考流（服务端不发）退化为静态「思考中...」占位。
       // 耗时计数（P2 反馈）：秒表随 generating 走——长静默有进展感。
-      const stream = this.message?.thinking;
       return html`
         <div class="thinking">${prefix}${stream ? "" : "..."}${this._elapsedTimer !== undefined
           ? html`<span class="elapsed">${this._elapsedSec}s</span>`

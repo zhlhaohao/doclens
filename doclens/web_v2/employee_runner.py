@@ -783,23 +783,31 @@ async def _run_turn(store, session_id: str, message: str, *, runtime, workdir: P
     from doclens.web_v2.conversation_turn import base_streaming_config, run_conversation_turn
 
     emitter = ChatEventEmitter(queue=None, context_window=runtime.config.planify_context_window)
-    kw = {}
-    if max_tool_rounds:
-        kw["force_answer_rounds"] = max_tool_rounds
-        if keep_tools_on_force:
-            kw["force_answer_keep_tools"] = tuple(keep_tools_on_force)
-    history = store.get_chat_history(session_id)
-    _, outcome = await run_conversation_turn(
-        store=store, session_id=session_id, message=message, history=history,
-        runtime=runtime, provider=provider, model=model, tools=tools,
-        handlers=handlers, emitter=emitter,
-        config=base_streaming_config(
-            runtime, required_terminal_tool=required_terminal_tool or None,
-            terminal_tool_reminder=terminal_tool_reminder or None, **kw,
-        ),
-        interrupt=interrupt, system_extra=system_extra, skills_loader=skills_loader,
-        tracer=tracer, loaded_skill_marker=_loaded_skill_marker(), base_prompt="minimal",
-    )
+    # 派活 emitter 登记（2026-12-04）：挂进 chat_runner._emitters，恢复态
+    # 前端经 GET /api/chat/trace 才能取到本回合的 tool_calls 快照与思考流
+    # 尾部——此前未登记，派活会话页只有静态「后台继续生成」占位。
+    from doclens.web_v2 import chat_runner as _cr
+    _cr.attach_emitter(session_id, emitter)
+    try:
+        kw = {}
+        if max_tool_rounds:
+            kw["force_answer_rounds"] = max_tool_rounds
+            if keep_tools_on_force:
+                kw["force_answer_keep_tools"] = tuple(keep_tools_on_force)
+        history = store.get_chat_history(session_id)
+        _, outcome = await run_conversation_turn(
+            store=store, session_id=session_id, message=message, history=history,
+            runtime=runtime, provider=provider, model=model, tools=tools,
+            handlers=handlers, emitter=emitter,
+            config=base_streaming_config(
+                runtime, required_terminal_tool=required_terminal_tool or None,
+                terminal_tool_reminder=terminal_tool_reminder or None, **kw,
+            ),
+            interrupt=interrupt, system_extra=system_extra, skills_loader=skills_loader,
+            tracer=tracer, loaded_skill_marker=_loaded_skill_marker(), base_prompt="minimal",
+        )
+    finally:
+        _cr.detach_emitter(session_id, emitter)
     return outcome, emitter
 
 

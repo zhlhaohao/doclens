@@ -967,8 +967,7 @@ export class ChatView extends LitElement {
             const msgs = chat.messages;
             const last = msgs[msgs.length - 1];
             // 占位消息判定：末条 assistant 且无本地 SSE 流写它（恢复态
-            // content 为空）。有新步骤（快照长度增长或 running→done 状态
-            // 变化）才更新，避免无谓渲染。
+            // content 为空）。有新步骤 / 思考流变化才更新，避免无谓渲染。
             if (last?.role === "assistant" && last.content === "") {
               const prev = last.tool_steps ?? [];
               const changed =
@@ -976,11 +975,13 @@ export class ChatView extends LitElement {
                 || snapshot.some((s, i) =>
                   s.tool_use_id !== prev[i]?.tool_use_id
                   || s.status !== prev[i]?.status);
-              if (changed) {
+              const thinking = trace.thinking ?? "";
+              const thinkChanged = thinking !== (last.thinking ?? "");
+              if (changed || thinkChanged) {
                 actions.setChatState({
                   messages: [
                     ...msgs.slice(0, -1),
-                    { ...last, tool_steps: snapshot },
+                    { ...last, tool_steps: snapshot, thinking },
                   ],
                 });
               }
@@ -1689,8 +1690,12 @@ export class ChatView extends LitElement {
         // 期间已发生的工具步骤重建到占位 assistant 消息的 tool_steps——
         // 否则思考 pane 停在断开前的最后一步，后台明明在跑前台静止。
         let steps: ToolStep[] = [];
+        let thinking = "";
         try {
           const trace = await fetchChatTrace(s.id);
+          // 思考流尾部（2026-12-04）：派活/断开续跑的 emitter 无 SSE 消费端，
+          // 占位期间靠 trace 快照带出模型正在想什么（SSE 在场时不经此处）
+          thinking = trace.thinking ?? "";
           steps = (trace.steps ?? []).map((t) => ({
             tool_use_id: t.tool_use_id,
             name: t.name,
@@ -1706,7 +1711,7 @@ export class ChatView extends LitElement {
         actions.setChatState({
           messages: [
             ...messages,
-            { role: "assistant", content: "", tool_steps: steps },
+            { role: "assistant", content: "", tool_steps: steps, thinking },
           ],
           streaming: true,
         });

@@ -100,7 +100,7 @@ export interface TraceStepDTO {
 
 export async function fetchChatTrace(
   sessionId: string,
-): Promise<{ generating: boolean; steps: TraceStepDTO[] }> {
+): Promise<{ generating: boolean; steps: TraceStepDTO[]; thinking?: string }> {
   return request(`/api/chat/trace?session_id=${encodeURIComponent(sessionId)}`, { method: "GET" });
 }
 

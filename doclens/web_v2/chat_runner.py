@@ -89,6 +89,24 @@ def running_sessions() -> list[str]:
         return [sid for sid, t in _active.items() if not t.done()]
 
 
+def attach_emitter(session_id: str, emitter) -> None:
+    """挂入会话当前回合的 emitter（派活 `_run_turn` 每回合新建，2026-12-04）。
+
+    派活 task 登记时不带 emitter（task 级生命周期跨多回合），由回合
+    执行器在回合开始时挂入、结束时 detach——恢复态前端轮询 trace 才有
+    tool_calls 快照与思考流尾部可取。覆盖式挂入：同会话新一轮直接替换。
+    """
+    with _lock:
+        _emitters[session_id] = emitter
+
+
+def detach_emitter(session_id: str, emitter) -> None:
+    """摘除挂入的 emitter（仅当登记的就是它才移除——防串号覆盖后来的挂入）。"""
+    with _lock:
+        if _emitters.get(session_id) is emitter:
+            del _emitters[session_id]
+
+
 def get_task(session_id: str) -> Optional[asyncio.Task]:
     """取该会话的活跃 task（/chat/stop 取消路径，ADR-0035）。
 
@@ -129,6 +147,21 @@ def get_trace_snapshot(session_id: str) -> list:
             item["status"] = "running"
         out.append(item)
     return out
+
+
+def get_thinking_snapshot(session_id: str) -> str:
+    """该会话生成中的实时思考流尾部（GET /api/chat/trace 数据源，2026-12-04）。
+
+    恢复态（无本地 SSE 流）前端轮询 trace 时一并取走，写进占位消息的
+    thinking 字段——否则派活/断开续跑期间占位只有静态「后台继续生成」，
+    看不到模型正在想什么。非生成中 / 无 emitter 返回 ""。
+    """
+    with _lock:
+        emitter = _emitters.get(session_id)
+    if emitter is None:
+        return ""
+    fn = getattr(emitter, "get_thinking_tail", None)
+    return str(fn()) if callable(fn) else ""
 
 
 def clear_all() -> None:

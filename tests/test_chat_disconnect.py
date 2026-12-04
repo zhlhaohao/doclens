@@ -72,6 +72,70 @@ def test_runner_register_atomic_and_lifecycle():
     asyncio.run(main())
 
 
+def test_runner_thinking_snapshot_tail():
+    """思考流尾部缓冲（2026-12-04）：emitter 收到 THINKING 即缓冲尾部，
+    get_thinking_snapshot 供 GET /chat/trace 恢复态快照取走——派活 emitter
+    queue=None 无 SSE 消费端，不缓冲则占位只剩静态「后台继续生成」。
+    超限只丢头部；emitter 注销后快照为空串。"""
+    from planify.streaming.types import StreamEvent, StreamEventType
+
+    from doclens.web_v2.api._chat_emitter import ChatEventEmitter
+
+    async def main():
+        em = ChatEventEmitter(queue=None)
+        t = asyncio.create_task(asyncio.sleep(0.05))
+        assert chat_runner.try_register("s", t, em) is True
+        assert chat_runner.get_thinking_snapshot("s") == ""
+        await em.emit(StreamEvent(
+            event_type=StreamEventType.THINKING, data={"delta": "先看A"},
+        ))
+        await em.emit(StreamEvent(
+            event_type=StreamEventType.THINKING, data={"delta": "再看B"},
+        ))
+        assert chat_runner.get_thinking_snapshot("s") == "先看A再看B"
+        # 超限：单段超长只留尾部
+        em.THINKING_TAIL_CHARS = 8
+        await em.emit(StreamEvent(
+            event_type=StreamEventType.THINKING, data={"delta": "x" * 20},
+        ))
+        assert chat_runner.get_thinking_snapshot("s") == "x" * 8
+        # 累计超限：从头部丢整段
+        em.THINKING_TAIL_CHARS = 10
+        em._thinking_buf, em._thinking_chars = [], 0
+        await em.emit(StreamEvent(
+            event_type=StreamEventType.THINKING, data={"delta": "aaaa"},
+        ))
+        await em.emit(StreamEvent(
+            event_type=StreamEventType.THINKING, data={"delta": "bbbbb"},
+        ))
+        await em.emit(StreamEvent(
+            event_type=StreamEventType.THINKING, data={"delta": "ccccc"},
+        ))
+        assert chat_runner.get_thinking_snapshot("s") == "bbbbbccccc"
+        await t
+        await asyncio.sleep(0)  # done_callback 摘除 emitter
+        assert chat_runner.get_thinking_snapshot("s") == ""
+    asyncio.run(main())
+
+
+def test_runner_attach_detach_emitter():
+    """派活回合 emitter 挂入/摘除（2026-12-04）：task 登记不带 emitter
+    （跨多回合），回合级 attach/detach 让恢复态 trace 快照可见；detach
+    只摘自己，不误删后来者。"""
+    from doclens.web_v2.api._chat_emitter import ChatEventEmitter
+
+    a, b = ChatEventEmitter(queue=None), ChatEventEmitter(queue=None)
+    chat_runner.attach_emitter("s", a)
+    assert chat_runner.get_thinking_snapshot("s") == ""
+    assert chat_runner.get_trace_snapshot("s") == []
+    chat_runner.attach_emitter("s", b)          # 覆盖式挂入
+    chat_runner.detach_emitter("s", a)          # 只摘自己 → 不动 b
+    with chat_runner._lock:
+        assert chat_runner._emitters.get("s") is b
+    chat_runner.detach_emitter("s", b)
+    assert chat_runner.get_trace_snapshot("s") == []
+
+
 # ---------- store 统一落库（ADR-0028） ----------
 
 def test_ensure_message_user_with_images(store):

@@ -640,6 +640,7 @@ async def chat_trace(session_id: str):
     return {
         "generating": chat_runner.is_running(session_id),
         "steps": chat_runner.get_trace_snapshot(session_id),
+        "thinking": chat_runner.get_thinking_snapshot(session_id),
     }
 
 

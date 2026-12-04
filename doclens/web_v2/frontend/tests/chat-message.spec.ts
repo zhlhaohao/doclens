@@ -117,6 +117,23 @@ describe("<chat-message> thinking stream tail window", () => {
     expect(el.shadowRoot!.querySelector(".thinking-stream")).toBeNull();
   });
 
+  it("recovering placeholder: shows live thinking when stream present, background notice only when absent", async () => {
+    // 恢复态（派活 / 断开续跑，5s 轮询接管）：trace 快照带出思考流时照常展示
+    // 「思考中 + 滑窗」；没有流才退回「正在后台继续生成」静态说明。
+    const el = await fixture(
+      html`<chat-message role="assistant" .message=${{ role: "assistant", content: "" } as any} .recovering=${true}></chat-message>`,
+    ) as ChatMessageEl;
+    await el.updateComplete;
+    expect(el.shadowRoot!.querySelector(".thinking")!.textContent).toContain("正在后台继续生成");
+    expect(el.shadowRoot!.querySelector(".thinking-stream")).toBeNull();
+
+    el.message = { role: "assistant", content: "", thinking: "正在核对第 3 个文件" };
+    await el.updateComplete;
+    expect(el.shadowRoot!.querySelector(".thinking")!.textContent).not.toContain("正在后台继续生成");
+    expect(el.shadowRoot!.querySelector(".thinking")!.textContent).toContain("思考中");
+    expect(el.shadowRoot!.querySelector(".thinking-stream span")!.textContent).toBe("正在核对第 3 个文件");
+  });
+
   it("anchors tail on thinking growth (scrollTop=scrollHeight in rAF)", async () => {
     vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
       cb(0);
