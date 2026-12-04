@@ -107,8 +107,14 @@ copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各�
 - **合同 → 评审标准**：上游 `contract.acceptance` 的机器检查（exists / sections / minCitations /
   sectionsSourced / tableColumns）转写进评审技能的分类型检查表；`contract` 字段本身删除
   （员工模型无消费方）。
-- **权限**：`tools_allow` = 上游原单 + 知识库四件（研究资料常是 pdf/docx，`read_file` 读不了）；
+- **权限**：`tools_allow` = 上游原单 + 知识库四件（研究资料常是 pdf/docx，`read_file` 读不了）
+  + arXiv 两件（`search` 结构化检索论文、`download` 落盘后 `read_document` 读全文——
+  2026-12-04 加，此前 13 篇论文只读到 abs 摘要页）；
   `tools_deny` = `bash` / `powershell` / `background_run`（研究员不跑命令是身份边界）。
+- **论文下载落产物目录，不落知识库**（用户裁决）：`employee_runner.bind_write_boundary`
+  对 `mcp__arxiv__download*` 做参数级约束——`output_dir` 缺省或越界一律改写为
+  `<产物目录>/论文/`。论文是本次调研的工作副本，不是长期知识库资产；来源表登记
+  arXiv 链接而非本地路径。
 - **评审技能新写**：Pi Bot 没有 LLM 评审技能（验收是程序校验）。每员工一个 `review-<角色>`，
   三档扣分（硬性 −30 / 质量 −10 / 瑕疵 −3），内含分类型检查表（按产物文件名判型），`submit_review` 结束。
   只查能用工具核实的项；创意/文风类判断明确排除，留给用户。

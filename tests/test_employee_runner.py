@@ -368,6 +368,33 @@ def test_bind_write_boundary_file_and_shell(tmp_path):
     assert calls == ["out/a/x.md", str(root / "y.md")]
 
 
+def test_bind_write_boundary_arxiv_output_dir(tmp_path):
+    """arXiv 下载类 MCP：output_dir 缺省/越界 → 强制产物目录下 论文/；在产物目录内则原样放行。"""
+    root = tmp_path / "kb" / "out" / "a"
+    wd = tmp_path / "kb"
+    root.mkdir(parents=True)
+    seen = []
+
+    def download(arxiv_id, output_dir=None):
+        seen.append(output_dir)
+        return "ok"
+
+    h = er.bind_write_boundary({"mcp__arxiv__download": download}, root, wd)
+    h["mcp__arxiv__download"]("2601.00001")                                  # 缺省
+    h["mcp__arxiv__download"]("2601.00001", output_dir="论文/arXiv")          # 落知识库 → 越界
+    h["mcp__arxiv__download"]("2601.00001", output_dir=str(wd / "论文"))     # 绝对但越界
+    h["mcp__arxiv__download"]("2601.00001", output_dir="out/a/论文")         # 产物目录内：放行
+    h["mcp__arxiv__download"]("2601.00001", output_dir=str(root / "论文"))   # 绝对且在内：放行
+    forced = str(root.resolve() / er.ARXIV_PAPERS_SUBDIR)
+    assert seen == [forced, forced, forced, "out/a/论文", str(root / "论文")]
+
+
+def test_bind_write_boundary_arxiv_needs_explicit_allow(tmp_path):
+    """不在 handlers 里的 arXiv 工具不被凭空注入（白名单仍由 tools_allow 决定）。"""
+    h = er.bind_write_boundary({"write_file": lambda **kw: "x"}, tmp_path / "o", tmp_path)
+    assert "mcp__arxiv__download" not in h
+
+
 def test_tool_catalog_groups():
     cat = er.tool_catalog([{"name": "bash"}, {"name": "search_kb"}, {"name": "mcp__wordcraft__execute"},
                            {"name": "task"}, {"name": "read_file"}, {"name": "load_skill"}])

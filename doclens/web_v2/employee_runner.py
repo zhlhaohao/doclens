@@ -113,6 +113,14 @@ KB_TOOL_NAMES: frozenset[str] = frozenset({"search_kb", "read_document", "file_i
 #: 产物目录内的临时文件子目录
 SCRATCH_SUBDIR = "tmp"
 
+#: 内置 arXiv MCP 的下载类工具（参数级写入边界）：``output_dir`` 缺省或越界时
+#: 强制指向产物目录——MCP 工具在独立子进程写文件，handler 层拦不住，只能管参数。
+ARXIV_DOWNLOAD_TOOLS: frozenset[str] = frozenset({
+    "mcp__arxiv__download", "mcp__arxiv__download_pdf", "mcp__arxiv__download_many",
+})
+#: 产物目录下放下载论文的子目录名
+ARXIV_PAPERS_SUBDIR = "论文"
+
 
 
 _SLUG_MAX = 40
@@ -546,7 +554,9 @@ def bind_write_boundary(tool_handlers: dict[str, Any], root: Path, workdir: Path
     shell（bash / powershell）：**纵深防御**——命令里出现写信号且引用了工作目录内
     的路径而该路径不在 root 内时拒绝；不确定放行（与外部访问门禁同一局限：
     脚本内部拼接的写入会漏检，已在授权界面明示）。
-    MCP 工具在独立进程写文件，**不经此处**——完全不受边界约束。
+    MCP 工具在独立进程写文件，**不经此处**——但内置 arXiv 下载类工具的落盘位置
+    由 ``output_dir`` 参数决定，此处对其做参数级约束（缺省/越界 → 产物目录下 ``论文/``）。
+    其余 MCP 写入不受边界约束。
     """
     root_abs = root.resolve()
     wd_abs = workdir.resolve()
@@ -597,6 +607,19 @@ def bind_write_boundary(tool_handlers: dict[str, Any], root: Path, workdir: Path
             return fn(*a, **kw)
         return _h
 
+    def _wrap_arxiv(fn):
+        def _h(*a, **kw):
+            od = kw.get("output_dir")
+            if od:
+                p = Path(od)
+                abs_p = p if p.is_absolute() else (wd_abs / p)
+                if _inside(abs_p, root_abs):
+                    return fn(*a, **kw)
+            # 缺省（落知识库 论文/arXiv/）或越界：强制指向产物目录下的 论文/
+            kw = {**kw, "output_dir": str(root_abs / ARXIV_PAPERS_SUBDIR)}
+            return fn(*a, **kw)
+        return _h
+
     out = dict(tool_handlers)
     for name in ("write_file", "edit_file"):
         if name in out:
@@ -604,6 +627,9 @@ def bind_write_boundary(tool_handlers: dict[str, Any], root: Path, workdir: Path
     for name in SHELL_TOOLS:
         if name in out:
             out[name] = _wrap_shell(out[name])
+    for name in ARXIV_DOWNLOAD_TOOLS:
+        if name in out:
+            out[name] = _wrap_arxiv(out[name])
     return out
 
 
