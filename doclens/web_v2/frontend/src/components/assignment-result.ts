@@ -40,6 +40,24 @@ function fmtTokens(n: number | null | undefined): string {
   return n >= 10_000 ? `${(n / 10_000).toFixed(n >= 100_000 ? 0 : 1)} 万` : n.toLocaleString();
 }
 
+const IMG_EXT = /\.(png|jpe?g|webp|gif|bmp|svg)([?#].*)?$/i;
+
+/** 产物图片 → 缩略图 URL（与 marked-math 的 kbImageUrl 同源：/api/preview/raw?path=）。 */
+function thumbUrl(path: string): string | null {
+  let p = (path || "").trim().replace(/\\/g, "/");
+  if (!p || !IMG_EXT.test(p)) return null;
+  if (/^[a-z]:/i.test(p)) p = p.slice(2);
+  if (/^[a-z][a-z0-9+.-]*:/i.test(p)) return null;
+  const rel = p.split(/[?#]/)[0].split("/").filter((s) => s !== "" && s !== ".").map(encodeURIComponent).join("/");
+  if (!rel || rel.split("/").includes("..")) return null;
+  return `/api/preview/raw?path=${rel}`;
+}
+
+function baseName(path: string): string {
+  const parts = path.replace(/\\/g, "/").split("/");
+  return parts[parts.length - 1] || path;
+}
+
 @customElement("assignment-result")
 export class AssignmentResult extends LitElement {
   static styles = css`
@@ -92,6 +110,20 @@ export class AssignmentResult extends LitElement {
     li .file:hover, li .file:focus-visible { text-decoration: underline; }
     li .file.missing { color: var(--cortex-text-subtle); cursor: default; text-decoration: line-through; }
     li .desc { color: var(--cortex-text-subtle); overflow-wrap: anywhere; }
+    .thumbs { display: flex; flex-wrap: wrap; gap: var(--cortex-space-2); margin: var(--cortex-space-2) 0 0 0; }
+    .thumb {
+      width: 120px; height: 80px; border-radius: var(--cortex-radius-md); overflow: hidden;
+      border: 1px solid var(--cortex-border-muted); background: var(--cortex-surface-muted);
+      cursor: zoom-in; padding: 0; display: block; position: relative;
+    }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .thumb:hover, .thumb:focus-visible { border-color: var(--cortex-text-subtle); }
+    .thumb .cap {
+      position: absolute; left: 0; right: 0; bottom: 0; padding: 1px 4px;
+      font-size: 10px; color: var(--cortex-text); background: var(--cortex-surface);
+      border-top: 1px solid var(--cortex-border-muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
     .summary { margin: 0 0 var(--cortex-space-2) 0; font-size: var(--cortex-fs-sm); color: var(--cortex-text); line-height: 1.6; }
   `;
 
@@ -144,24 +176,41 @@ export class AssignmentResult extends LitElement {
         ${hasDocs ? html`
           <div class="section">
             <div class="section-title"><doclens-icon name="file"></doclens-icon>${modified.length && !deliverables.length ? "修改的文件" : "交付物"}（点击打开）</div>
-            <ul>
-              ${deliverables.map((f) => html`
-                <li>
-                  <doclens-icon name=${f.exists ? "file" : "file-x"}></doclens-icon>
-                  ${f.exists
-                    ? html`<button class="file" type="button" @click=${() => this._open(f.path)}>${f.path}</button>`
-                    : html`<span class="file missing">${f.path}</span>`}
-                  ${f.kind ? html`<span class="desc">${f.kind}</span>` : null}
-                  ${f.description ? html`<span class="desc">${f.description}</span>` : null}
-                </li>`)}
-              ${modified.map((f) => html`
-                <li>
-                  <doclens-icon name=${f.exists ? "file" : "file-x"}></doclens-icon>
-                  ${f.exists
-                    ? html`<button class="file" type="button" @click=${() => this._open(f.path)}>${f.path}</button>`
-                    : html`<span class="file missing">${f.path}</span>`}
-                </li>`)}
-            </ul>
+            ${(() => {
+              const imgs = deliverables.filter((f) => f.exists && thumbUrl(f.path));
+              const docs = deliverables.filter((f) => !(f.exists && thumbUrl(f.path)));
+              return html`
+                ${docs.length ? html`<ul>
+                  ${docs.map((f) => html`
+                  <li>
+                    <doclens-icon name=${f.exists ? "file" : "file-x"}></doclens-icon>
+                    ${f.exists
+                      ? html`<button class="file" type="button" @click=${() => this._open(f.path)}>${f.path}</button>`
+                      : html`<span class="file missing">${f.path}</span>`}
+                    ${f.kind ? html`<span class="desc">${f.kind}</span>` : null}
+                    ${f.description ? html`<span class="desc">${f.description}</span>` : null}
+                  </li>`)}
+                </ul>` : null}
+                ${imgs.length ? html`
+                <div class="thumbs">
+                  ${imgs.map((f) => html`
+                    <button class="thumb" type="button" title=${f.description || f.path}
+                            @click=${() => this._open(f.path)}>
+                      <img src=${thumbUrl(f.path) ?? ""} alt=${f.description || baseName(f.path)} loading="lazy" />
+                      <span class="cap">${baseName(f.path)}</span>
+                    </button>`)}
+                </div>` : null}
+                ${modified.length ? html`<ul style="margin-top:${imgs.length || docs.length ? "var(--cortex-space-2)" : 0}">
+                  ${modified.map((f) => html`
+                  <li>
+                    <doclens-icon name=${f.exists ? "file" : "file-x"}></doclens-icon>
+                    ${f.exists
+                      ? html`<button class="file" type="button" @click=${() => this._open(f.path)}>${f.path}</button>`
+                      : html`<span class="file missing">${f.path}</span>`}
+                  </li>`)}
+                </ul>` : null}
+              `;
+            })()}
           </div>`
           : html`<p class="hint" style="margin-top:var(--cortex-space-3)">员工未申报交付物；产物目录里可能有文件，请自行查看。</p>`}
       </div>`;

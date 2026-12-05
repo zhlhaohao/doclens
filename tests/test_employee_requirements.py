@@ -319,7 +319,106 @@ def test_measure_sources_generic_and_strict(tmp_path: Path):
 def test_measure_silent_without_measurable_requirements(tmp_path: Path):
     m = rq.measure(tmp_path, tmp_path, rq.parse_requirements("内容要充实"))
     assert m.length is None and m.sections is None and m.sources is None and not m.unmet
+    assert m.figures is None
     assert not m.active
+
+
+# ---------------------------------------------------------------------------
+# 图表（ADR-0072 扩展）：解析 + 度量
+# ---------------------------------------------------------------------------
+
+
+def test_parse_figures_strict_and_flex():
+    r = _one("写调研报告，至少 5 张图", "figures")
+    assert (r.tier, r.min, r.max, r.unit, r.label) == ("strict", 5, None, "images", "至少 5 张图")
+    r = _one("报告不少于 3 个图表", "figures")
+    assert (r.min, r.label) == (3, "至少 3 个图表")
+    r = _one("带 2 张配图", "figures")
+    assert r.min == 2
+    r = _one("大概 4 张图", "figures")
+    assert r.tier == "flex" and (r.min, r.max) == (3, 5)       # d = max(1, int(0.4)) = 1
+    # 中文数字
+    r = _one("至少五张图", "figures")
+    assert r.min == 5
+    # 与字数 / 章节并存，互不吞并
+    rs = rq.parse_requirements("不少于一万字、6 个章节、至少 5 张图")
+    assert sorted((x.kind, x.min) for x in rs) == [("figures", 5), ("length", 10000), ("sections", 6)]
+
+
+def test_parse_figures_does_not_misfire():
+    """「图层」「图书馆」「图片库」不是图数；「下载 5 张图片」是资料不是图表要求。"""
+    assert rq.parse_requirements("分析这张图的图层结构") == []
+    assert rq.parse_requirements("整理图片库") == []
+    assert [x.kind for x in rq.parse_requirements("下载 5 张图片做素材")] == ["sources"]
+    assert [x.kind for x in rq.parse_requirements("找 5 个图")] == ["figures"]
+
+
+def test_measure_figures_files_and_embedded(tmp_path: Path):
+    d = _artifact(tmp_path, {
+        "报告.md": "# T\n\n![图 1](figures/a.png)\n![图 2](figures/b.png)\n![外部](素材/old.png)\n![悬空](figures/none.png)\n",
+        "figures/a.png": "PNG", "figures/b.png": "PNG", "figures/c.png": "PNG",   # c 未引用
+        "figures/d.jpg": "JPG",                                                   # jpg 也算
+        "tmp/scratch.png": "PNG",                                                 # tmp 不计
+        "论文/fig.png": "PNG",                                                    # 论文工作副本不计
+    })
+    (tmp_path / "kb" / "素材").mkdir(parents=True)
+    (tmp_path / "kb" / "素材" / "old.png").write_bytes(b"PNG")
+    rs = rq.parse_requirements("至少 5 张图")
+    m = rq.measure(d, tmp_path / "kb", rs)
+    # 产物目录图片：a b c d = 4；正文另引用既有图 old.png = 1；悬空 none.png 不算
+    assert (m.figures["files"], m.figures["embedded"], m.figures["total"]) == (4, 1, 5)
+    paths = {i["path"] for i in m.figures["items"]}
+    assert paths == {"产物/20260101-任务/figures/a.png", "产物/20260101-任务/figures/b.png",
+                     "产物/20260101-任务/figures/c.png", "产物/20260101-任务/figures/d.jpg", "素材/old.png"}
+    assert m.unmet == []
+    emb = {i["path"]: i["embedded"] for i in m.figures["items"]}
+    assert emb["产物/20260101-任务/figures/a.png"] is True
+    assert emb["产物/20260101-任务/figures/c.png"] is False
+    # 同一文件既落盘又被引用只算一次
+    assert m.figures["total"] == len(m.figures["items"])
+
+
+def test_measure_figures_unmet_and_flex(tmp_path: Path):
+    d = _artifact(tmp_path, {"报告.md": "![a](figures/a.png)", "figures/a.png": "PNG"})
+    strict = rq.parse_requirements("至少 3 张图")[0]
+    m = rq.measure(d, tmp_path / "kb", [strict])
+    assert m.figures["total"] == 1 and m.unmet == ["至少 3 张图"]
+    flex = rq.parse_requirements("3 张图左右")[0]
+    m = rq.measure(d, tmp_path / "kb", [flex])
+    assert m.unmet == []
+
+
+def test_format_and_rework_figures():
+    rs = rq.parse_requirements("至少 5 张图")
+    m = rq.Measures(requirements=rs, figures={"files": 2, "embedded": 0, "total": 2,
+                                              "items": [{"path": "p/figures/a.png", "embedded": True}]},
+                    unmet=["至少 5 张图"])
+    s = er.format_measures(m.to_payload())
+    assert ("- 图表：合计 2 张——产物目录内图片文件 2 张（其中 1 张已被正文 `![]()` 引用）。"
+            "清单：a.png。要求：至少 5 张图。") in s
+    assert "你无需数图" in s and "**未达标，不得判为达标。**" in s
+    # 产物目录外的引用单独说明；没有则不提（避免评审员误读「引用 0 张」）
+    m2 = rq.Measures(requirements=rs, figures={"files": 2, "embedded": 1, "total": 3,
+                                               "items": [{"path": "p/a.png", "embedded": True},
+                                                         {"path": "p/b.png", "embedded": False},
+                                                         {"path": "素材/x.png", "embedded": True}]},
+                     unmet=[])
+    s2 = er.format_measures(m2.to_payload())
+    assert "其中 2 张已被正文" in s2 and "正文另引用产物目录外的既有图片 1 张" in s2 and "清单：a.png；b.png；x.png" in s2
+    lines = er.rework_lines_from_measures(m.to_payload())
+    assert len(lines) == 1 and "实测 2 张图，还差 3 张图" in lines[0] and "matplotlib" in lines[0]
+
+
+def test_build_system_extra_injects_figure_rules_only_when_asked():
+    base = dict(prompt="p", workdir=Path("/k"), artifact_dir=Path("/k/a"), work_skills=[])
+    assert "出图规则" not in er.build_system_extra(task="写调研报告", **base)
+    assert "出图规则" not in er.build_system_extra(task="不少于 3000 字", **base)
+    s = er.build_system_extra(task="写调研报告，至少 5 张图", **base)
+    assert "出图规则" in s and "至少 5 张图" in s and "matplotlib" in s
+    assert "不要用文生图" in s and "Mermaid" in s
+    # 先评后做不注入
+    s2 = er.build_system_extra(task="至少 5 张图", mode=er.MODE_REVIEW_FIRST, review_scope="/k", **base)
+    assert "出图规则" not in s2
 
 
 # ---------------------------------------------------------------------------

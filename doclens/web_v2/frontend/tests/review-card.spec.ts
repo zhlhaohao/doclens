@@ -109,6 +109,27 @@ describe("<review-card> · 宿主度量（ADR-0072）", () => {
     await (el as any).updateComplete;
     expect(el.shadowRoot!.querySelector(".measures")!.textContent).toContain("度量失败：ValueError");
   });
+
+  it("图表要求（figures）：显示图片文件 / 正文引用 / 合计；未达标用警示", async () => {
+    const m: typeof measures = {
+      ...measures,
+      requirements: [
+        { kind: "figures", tier: "strict", min: 5, max: null, unit: "images", label: "至少 5 张图", quote: "至少 5 张图" },
+        { kind: "figures", tier: "flex", min: 3, max: 5, unit: "images", label: "约 4 张图", quote: "大概 4 张图" },
+      ],
+      length: null, sections: null, sources: null,
+      figures: { files: 2, embedded: 1, total: 3, embedded_in_artifact: 1,
+                 items: [{ path: "p/figures/a.png", embedded: true, in_artifact: true }, { path: "p/figures/b.png", embedded: false, in_artifact: true }, { path: "素材/x.png", embedded: true, in_artifact: false }] },
+      unmet: ["至少 5 张图"],
+    };
+    const el = await fixture(html`<review-card .review=${review({ measures: m })}></review-card>`);
+    await (el as any).updateComplete;
+    const rows = [...el.shadowRoot!.querySelectorAll(".measures .measure-row")] as HTMLElement[];
+    expect(rows[0].className).toContain("unmet");
+    expect(rows[0].textContent).toContain("合计 3 张（图片文件 2，1 张已嵌入正文，另引用既有图 1）");
+    expect(rows[0].textContent).toContain("a.png；b.png；x.png");
+    expect(rows[1].className).toContain("info");               // flex 永不封顶
+  });
 });
 
 describe("<review-card> · 封顶兜底（ADR-0072）", () => {

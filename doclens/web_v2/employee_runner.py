@@ -224,8 +224,12 @@ def assignment_dir(workdir: Path, artifact_root: str, task: str,
 
 def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
                        work_skills: list[str], mode: str = MODE_WORK_FIRST,
-                       review_scope: str = "") -> str:
-    """专属提示词 + 员工工作规则（追加在精简基础提示词之后；技能按需加载不预载）。"""
+                       review_scope: str = "", task: str = "") -> str:
+    """专属提示词 + 员工工作规则（追加在精简基础提示词之后；技能按需加载不预载）。
+
+    ``task``（ADR-0072）：任务原话里有图表要求时追加出图规则——出图能力由任务
+    驱动，不进员工配置。
+    """
     parts: list[str] = ["# Your role\n\n" + prompt.strip()]
     if mode == MODE_REVIEW_FIRST:
         rules = [
@@ -256,6 +260,10 @@ def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
             "- 任务里写明的字数、章节数等可数要求，宿主会确定性度量并交给评审；"
             "**首轮就按要求数量写够**——返工扩写远比一次写足昂贵（真机实测：分三轮凑字数烧了 7 倍预算）。"
         )
+        fig_reqs = [r for r in reqs.parse_requirements(task) if r.kind == "figures"]
+        if fig_reqs:
+            want = "、".join(r.label for r in fig_reqs)
+            rules.append(build_figure_rules(want))
     if work_skills:
         rules.append(
             "- 工作技能（任务开始前先 load_skill 加载）：" + ", ".join(f"`{s}`" for s in work_skills)
@@ -263,6 +271,30 @@ def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
         )
     parts.append("\n".join(rules))
     return "\n\n".join(parts)
+
+
+def build_figure_rules(want: str) -> str:
+    """出图规则（任务里有图表要求时注入）：matplotlib 路线，不用生图模型、不用 Mermaid。
+
+    不依赖 bash——员工可能只有 write_file；脚本写进产物目录 ``tmp/`` 后，需要
+    shell 才能运行。没有 shell 时明确告知替代路径（宿主代跑），避免员工用
+    生图工具或 ASCII 图蒙混。
+    """
+    return (
+        "# 出图规则\n\n"
+        f"任务要求：{want}。图表用 **matplotlib** 画，**不要用文生图工具、不要用 Mermaid / ASCII 图**。\n"
+        f"- 绘图脚本写到产物目录的 `{SCRATCH_SUBDIR}/`（如 `{SCRATCH_SUBDIR}/fig1.py`），"
+        "用 `python` 运行；图片保存为 PNG 到产物目录（如 `figures/fig1-市场规模.png`）。\n"
+        "- 脚本里固定写 `import matplotlib; matplotlib.use('Agg')`（无显示环境）；"
+        "中文标题 / 轴标签前设置字体：`plt.rcParams['font.sans-serif'] = ['Microsoft YaHei', 'SimHei'];"
+        " plt.rcParams['axes.unicode_minus'] = False`。\n"
+        "- 每张图必须承载正文里的真实数据（同一组数字），配图注（图 N：…）与数据来源 [n]；"
+        "**不要为了凑数重复画同一组数据**，不要画装饰图。\n"
+        "- 图画好后，在报告正文相应位置用 `![图 N：说明](figures/xxx.png)` 引用——"
+        "宿主按「产物目录里的图片文件 + 正文引用」统计图数，两者都有才算一张完整的图。\n"
+        "- matplotlib 未安装时（`ModuleNotFoundError`）：先试 `pip install matplotlib`；"
+        "装不上就如实写进产物的「局限与待补充」，不要换别的绘图方式。"
+    )
 
 
 def build_brief(task: str, artifact_dir: Path, has_template: bool, threshold: int,
@@ -513,6 +545,23 @@ def format_measures(measures: dict) -> str:
             line = (f"- 已下载互联网资料：论文 {s['arxiv']} 篇、网页 {s['web']} 个，合计 {s['total']}。"
                     f"要求：{r.label}。此数由宿主根据工具调用记录统计，"
                     "**你无法也无需核实，不要自己去下载资料**。")
+        elif r.kind == "figures" and m.figures:
+            s = m.figures
+            items = s.get("items") or []
+            in_art = s.get("embedded_in_artifact")
+            if in_art is None:   # 旧事件兼容：按 items 推
+                in_art = sum(1 for x in items if x.get("embedded") and x.get("in_artifact", True))
+            outside = s.get("embedded", 0)
+            files = "；".join(x["path"].split("/")[-1] for x in items[:12])
+            line = (f"- 图表：合计 {s['total']} 张——产物目录内图片文件 {s['files']} 张"
+                    f"（其中 {in_art} 张已被正文 `![]()` 引用）"
+                    + (f"、正文另引用产物目录外的既有图片 {outside} 张" if outside else "")
+                    + f"。清单：{files}{'…' if len(items) > 12 else ''}。"
+                    f"要求：{r.label}。数量由宿主统计，**你无需数图**；"
+                    "图是否与正文数据对应、是否有图注，请用 read_file 看引用处判断。"
+                    "**不要因「引用数」产生疑问而要求返工**——落盘的图与正文引用去重后计入合计。")
+            if s.get("error"):
+                line += f"（{s['error']}）"
         else:
             continue
         if r.tier == "strict" and r.label in m.unmet:
@@ -551,6 +600,16 @@ def rework_lines_from_measures(measures: Optional[dict]) -> list[str]:
             what = "篇论文" if r.unit == "arxiv" else "个网页" if r.unit == "web" else "份互联网资料"
             out.append(f"【任务要求】{r.label}：实测 {val} {what}，还差 {r.min - val} {what}，"
                        f"请用下载 / 抓取工具补足后再申报。")
+        elif r.kind == "figures" and m.figures:
+            s = m.figures
+            unit = "张图" if "图" in r.label else "张"
+            if r.min is not None and s["total"] < r.min:
+                out.append(f"【任务要求】{r.label}：实测 {s['total']} {unit}，还差 {r.min - s['total']} {unit}。"
+                           f"用 matplotlib 再画 {r.min - s['total']} 张，保存到产物目录，"
+                           "并在正文相应位置用 `![图注](路径)` 引用；"
+                           "图必须承载正文里的真实数据，不要重复已有的图。")
+            elif r.max is not None and s["total"] > r.max:
+                out.append(f"【任务要求】{r.label}：实测 {s['total']} {unit}，超出 {s['total'] - r.max} {unit}，请删减。")
     return out
 
 
@@ -946,16 +1005,30 @@ def _loaded_skill_marker() -> str:
     return LOADED_SKILL_MARKER
 
 
-def validate_delivery_declaration(workdir: Path, data: dict) -> dict:
-    """核验申报路径存在且在工作目录内；只验证交接事实，不判断质量。"""
+def validate_delivery_declaration(workdir: Path, data: dict, artifact_dir: Optional[Path] = None) -> dict:
+    """核验申报路径存在且在工作目录内；只验证交接事实，不判断质量。
+
+    相对路径的解析基准（2026-12-05 真机修订）：员工在产物目录里工作，脚本与
+    技能都以产物目录为根描述路径（``调研报告.md`` / ``figures/x.png``），而
+    此前只按工作目录解析——真机两轮 6 条申报全部「路径不存在」，结局卡整卡
+    划线不可点。现在相对路径先按工作目录、再按产物目录试；按产物目录命中的
+    仍**规范化为工作目录相对路径**（结局卡 reference-click 与宿主度量 collect_files
+    同一口径）。绝对路径与越界判定不变。
+    """
     root = workdir.resolve()
+    art = artifact_dir.resolve() if artifact_dir is not None else None
 
     def _check(raw: str) -> tuple[str, bool, str]:
         text = str(raw or "").strip()
         if not text:
             return "", False, "空路径"
         candidate = Path(text)
-        candidate = candidate if candidate.is_absolute() else root / candidate
+        if not candidate.is_absolute():
+            primary = root / candidate
+            if not primary.exists() and art is not None and (art / candidate).exists():
+                candidate = art / candidate        # 员工按产物目录为根写的相对路径
+            else:
+                candidate = primary
         try:
             resolved = candidate.resolve()
             relative = resolved.relative_to(root).as_posix()
@@ -989,14 +1062,16 @@ def validate_delivery_declaration(workdir: Path, data: dict) -> dict:
 
 
 class _SubmitDeliveryCatcher:
-    def __init__(self, store, session_id: str, workdir: Path, on_declare=None):
+    def __init__(self, store, session_id: str, workdir: Path, on_declare=None,
+                 artifact_dir: Optional[Path] = None):
         self.store, self.session_id, self.workdir = store, session_id, workdir
+        self.artifact_dir = artifact_dir
         self.on_declare = on_declare
         self.result: Optional[dict] = None
 
     def __call__(self, **kw):
         if self.result is None:
-            self.result = validate_delivery_declaration(self.workdir, kw)
+            self.result = validate_delivery_declaration(self.workdir, kw, self.artifact_dir)
             self.store.append_event(self.session_id, KIND_DELIVERY, self.result)
             if self.on_declare is not None:
                 try:
@@ -1085,7 +1160,8 @@ class _TurnRunner:
             provider=self.provider, model=self.model,
             tools=self.tools + [DELIVERY_TOOL_SCHEMA],
             handlers={**self.handlers, "submit_deliverables": _SubmitDeliveryCatcher(
-                self.store, self.session_id, self.workdir, on_declare=self._remember_declared)},
+                self.store, self.session_id, self.workdir, on_declare=self._remember_declared,
+                artifact_dir=self.artifact_dir)},
             skills_loader=self.skills_loader, system_extra=self.system_extra,
             interrupt=self.interrupt, tracer=self.tracer, max_tool_rounds=self.max_rounds,
             keep_tools_on_force=("submit_deliverables",),
@@ -1123,7 +1199,7 @@ class _TurnRunner:
         except Exception as e:  # noqa: BLE001
             logger.warning("[%s] host measurement failed: %s", self.session_id, e)
             return {"requirements": [r.__dict__ for r in self.requirements],
-                    "length": None, "sections": None, "sources": None,
+                    "length": None, "sections": None, "sources": None, "figures": None,
                     "unmet": [], "error": f"度量失败：{type(e).__name__}"}
 
     def _cap_if_unmet(self, result: ReviewResult, measures: Optional[dict]) -> ReviewResult:
@@ -1546,7 +1622,7 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
         session_id = _new_session(employee, task)
         system_extra = build_system_extra(
             employee.get("prompt") or "", workdir, artifact_dir, employee.get("skills_allow") or [],
-            mode=mode, review_scope=review_scope,
+            mode=mode, review_scope=review_scope, task=task,
         )
         brief = build_brief(
             task, artifact_dir, has_template, int(employee.get("score_threshold") or 90),

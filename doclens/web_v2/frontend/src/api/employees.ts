@@ -129,12 +129,14 @@ export interface ReviewEvent {
   raw_score?: number | null;
 }
 
-/** 任务明示要求的度量结果（ADR-0072）。requirements 为解析出的要求；三组度量按需出现。 */
+/** 任务明示要求的度量结果（ADR-0072）。requirements 为解析出的要求；四组度量按需出现。 */
 export interface MeasuresEvent {
-  requirements: { kind: "length" | "sections" | "sources"; tier: "strict" | "flex" | "vague" | "generic"; min: number | null; max: number | null; unit: string; label: string; quote: string }[];
+  requirements: { kind: "length" | "sections" | "sources" | "figures"; tier: "strict" | "flex" | "vague" | "generic"; min: number | null; max: number | null; unit: string; label: string; quote: string }[];
   length: { cjk: number; words: number; files: ({ path: string; cjk: number; words: number } | { path: string; skipped: string })[] } | null;
   sections: { levels: Record<string, number>; top_content_count: number; total_without_title: number; headings: [number, string, boolean][] } | null;
   sources: { arxiv: number; web: number; total: number; items: { kind: "arxiv" | "web"; ref: string }[] } | null;
+  /** 图表（ADR-0072 扩展）：产物目录内图片文件 + 正文另引用；items 为去重后的图片相对路径 */
+  figures: { files: number; embedded: number; total: number; embedded_in_artifact?: number; items: { path: string; embedded: boolean; in_artifact?: boolean }[]; error?: string } | null;
   /** 明确要求里未达标项的标签（非空 → 已封顶） */
   unmet: string[];
   error?: string;

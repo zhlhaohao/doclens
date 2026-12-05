@@ -136,6 +136,11 @@ export class ReviewCard extends LitElement {
         detail = `${lv}；（章节怎么数由评审员判断）`;
       } else if (q.kind === "sources" && m.sources) {
         val = `论文 ${m.sources.arxiv} 篇、网页 ${m.sources.web} 个，合计 ${m.sources.total}`;
+      } else if (q.kind === "figures" && m.figures) {
+        const inArt = m.figures.embedded_in_artifact
+          ?? (m.figures.items ?? []).filter((f) => f.embedded && f.in_artifact !== false).length;
+        val = `合计 ${m.figures.total} 张（图片文件 ${m.figures.files}${inArt ? `，${inArt} 张已嵌入正文` : ""}${m.figures.embedded ? `，另引用既有图 ${m.figures.embedded}` : ""}）`;
+        detail = (m.figures.items ?? []).map((f) => f.path.split("/").pop()).join("；");
       }
       rows.push(html`
         <div class="measure-row ${cls}">

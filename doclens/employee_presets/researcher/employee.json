@@ -8,6 +8,7 @@
     "glob",
     "write_file",
     "edit_file",
+    "bash",
     "load_skill",
     "search_kb",
     "read_document",
@@ -23,7 +24,6 @@
     "mcp__arxiv__download_many"
   ],
   "tools_deny": [
-    "bash",
     "powershell",
     "background_run"
   ],
@@ -32,7 +32,8 @@
     "research-report",
     "competitive-analysis",
     "fact-check",
-    "periodic-brief"
+    "periodic-brief",
+    "matplotlib-charts"
   ],
   "review_skill": "review-research",
   "model_preset_id": "",

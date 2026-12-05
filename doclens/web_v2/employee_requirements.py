@@ -56,21 +56,27 @@ WEB_FETCH_TOOLS: frozenset[str] = frozenset({
 
 MEASURABLE_TIERS = frozenset({"strict", "flex", "generic"})
 
+#: 图片文件扩展名（图表要求按「产物目录里的图片文件 + 正文内嵌引用」计）
+IMAGE_EXTS: frozenset[str] = frozenset({
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp",
+})
 
-# ---------------------------------------------------------------------------
-# 数据结构
-# ---------------------------------------------------------------------------
+#: 图表要求的对象词（「至少 5 张图」「不少于 3 个图表」「配 2 张配图」）
+FIGURE_WORDS = r"(?:图表|配图|插图|图片|组图|图)"
+
+#: 图表产出不在工具调用记录里（绘图脚本经 shell 运行，工具名无法区分画图与其他
+#: 命令），按**产物目录里的图片文件 + 正文内嵌引用**度量。
 
 
 @dataclass
 class Requirement:
     """一条从任务原文解析出的明示要求。"""
 
-    kind: str          # length | sections | sources
+    kind: str          # length | sections | sources | figures
     tier: str          # strict | flex | vague | generic
     min: Optional[int] = None
     max: Optional[int] = None
-    unit: str = ""     # length: chars | words；sources: arxiv | web | any
+    unit: str = ""     # length: chars | words；sources: arxiv | web | any；figures: images
     label: str = ""    # 人读标签（评审指令 / 评审卡用）
     quote: str = ""    # 任务原文片段
 
@@ -86,6 +92,8 @@ class Measures:
     sections: Optional[dict] = None
     #: 检索量：{arxiv, web, total, items: [{kind, ref}]}
     sources: Optional[dict] = None
+    #: 图表：{files: n, embedded: n, total: n, items: [{path, embedded}]}
+    figures: Optional[dict] = None
     #: 明确要求里未达标项的标签（非空 → 封顶兜底）
     unmet: list[str] = field(default_factory=list)
 
@@ -102,7 +110,7 @@ class Measures:
                 for r in self.requirements
             ],
             "length": self.length, "sections": self.sections, "sources": self.sources,
-            "unmet": list(self.unmet),
+            "figures": self.figures, "unmet": list(self.unmet),
         }
 
     @classmethod
@@ -125,6 +133,7 @@ class Measures:
             ))
         return cls(requirements=reqs, length=data.get("length") or None,
                    sections=data.get("sections") or None, sources=data.get("sources") or None,
+                   figures=data.get("figures") or None,
                    unmet=[str(x) for x in data.get("unmet") or []])
 
 
@@ -291,6 +300,28 @@ def parse_requirements(task: str) -> list[Requirement]:
         what = "章节" if m.group(2) in ("章节", "章", "部分", "大节") else m.group(2)
         out.append(Requirement("sections", "strict", n, None, "headings", f"至少 {n} 个{what}", m.group(0)))
 
+    # ---- 图表：「至少 5 张图」「不少于 3 个图表」。先于检索量解析——「下载 5 张图」
+    # 否则会被检索量的泛称分支吃掉（图表不是互联网资料）。
+    for m in re.finditer(rf"(\d+)\s*(?:张|幅|组|个)\s*({FIGURE_WORDS})(?!书馆|层|纸|盘|库)", task):
+        if not used.free(*m.span()):
+            continue
+        before = task[max(0, m.start() - 6):m.start()]
+        # 「下载 5 张图片」「收集 3 张图」是资料检索，不是图表要求——留给检索量规则
+        if re.search(r"(?:下载|收集|抓取|检索|找来|搜寻)\s*$", before):
+            continue
+        used.take(*m.span())
+        n = int(m.group(1))
+        what = m.group(0)[m.group(0).index(m.group(1)) + len(m.group(1)):].strip()   # 含量词，如「张图」「个图表」
+        a, b = m.start(), m.end()
+        flex = re.match(_FLEX_AFTER, task[b:]) or re.search(r"(?:大约|大概|约|差不多)\s*$", before)
+        if flex:
+            d = max(1, int(n * FLEX_TOLERANCE))
+            out.append(Requirement("figures", "flex", max(0, n - d), n + d, "images",
+                                   f"约 {n} {what}", m.group(0)))
+        else:
+            out.append(Requirement("figures", "strict", n, None, "images",
+                                   f"至少 {n} {what}", m.group(0)))
+
     # ---- 互联网检索量：对象词明确 → 只数对应来源；泛称 → 合计。
     # 两者都是 strict（2026-12-05 真机修订）：首轮验收里泛称「至少检索 10 篇」
     # 实测 6，三轮评审都放过了——评审员没有独立核实手段，看到「来源表 18 条」
@@ -298,7 +329,7 @@ def parse_requirements(task: str) -> list[Requirement]:
     # 「不得判为达标」的声明对它尤其必要。
     for m in re.finditer(
         r"(?:检索|下载|参考|引用|找|收集|阅读|读|查|浏览|抓取|看)[^。；;,\n]{0,12}?"
-        rf"(\d+)\s*(?:篇|份|个|条|家)\s*(论文|文献|网页|网站|链接|页面|资料|来源|文章|报告|博客|新闻)?",
+        rf"(\d+)\s*(?:篇|份|个|条|家|张|幅)\s*(论文|文献|网页|网站|链接|页面|资料|来源|文章|报告|博客|新闻|图片|图)?",
         task,
     ):
         if not used.free(*m.span()):
@@ -365,6 +396,93 @@ def artifact_root(artifact_dir: Path, workdir: Path) -> Path:
     """申报路径的解析基准：申报是相对**知识库工作目录**的（与
     ``validate_delivery_declaration`` 同口径），不是相对产物目录。"""
     return Path(workdir)
+
+
+# ---------------------------------------------------------------------------
+# 度量：图表
+# ---------------------------------------------------------------------------
+
+#: Markdown 图片引用：``![alt](path)``；也认 HTML ``<img src="...">``
+_MD_IMAGE = re.compile(r"!\[[^\]]*\]\(\s*<?([^)\s>]+)>?(?:\s+[\"'][^)]*[\"'])?\s*\)")
+_HTML_IMAGE = re.compile(r"""<img[^>]+src\s*=\s*["']([^"']+)["']""", re.I)
+
+
+def count_figures(files: list[Path], artifact_dir: Path, workdir: Path) -> dict:
+    """图表度量：产物目录里的图片文件数 + 正文里内嵌（指向图片的）引用数。
+
+    一张图既落盘又被正文引用只算一次（按规范化相对路径去重）。正文引用了
+    产物目录外的图片（知识库既有图片）也算——任务要的是「报告里有图」，
+    不是「员工画了图」；但引用不存在的路径不算（悬空引用不是图）。
+    """
+    try:
+        art_abs = artifact_dir.resolve()
+    except OSError:
+        art_abs = artifact_dir
+    wd_abs = workdir.resolve()
+
+    seen: set[str] = set()
+    items: list[dict] = []
+
+    def _key(p: Path) -> Optional[str]:
+        try:
+            rp = p.resolve()
+        except OSError:
+            return None
+        try:
+            return rp.relative_to(wd_abs).as_posix()
+        except ValueError:
+            return rp.as_posix()
+
+    def _norm_ref(ref: str, base_dir: Path) -> Optional[Path]:
+        ref = ref.strip().split("#", 1)[0].split("?", 1)[0]
+        if not ref or re.match(r"^[a-z][a-z0-9+.-]*:", ref, re.I):
+            return None
+        ref = ref.replace("\\", "/")
+        p = Path(ref)
+        if p.is_absolute() or re.match(r"^[a-z]:/", ref, re.I):
+            return p                                   # 绝对路径 / Windows 盘符路径
+        # Markdown 相对路径相对 .md 所在目录；员工也可能写相对知识库根的路径
+        cand = base_dir / p
+        return cand if cand.exists() else wd_abs / p
+
+    for p in sorted(files, key=lambda x: x.as_posix().lower()):
+        if p.suffix.lower() not in IMAGE_EXTS:
+            continue
+        k = _key(p)
+        if k and k not in seen:
+            seen.add(k)
+            items.append({"path": k, "embedded": False, "in_artifact": True})
+
+    embedded_only = 0
+    for p in files:
+        if p.suffix.lower() not in TEXT_EXTS:
+            continue
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        refs = _MD_IMAGE.findall(text) + _HTML_IMAGE.findall(text)
+        for ref in refs:
+            target = _norm_ref(ref, p.parent)
+            if target is None:
+                continue
+            k = _key(target)
+            if k is None:
+                continue
+            if k in seen:
+                for it in items:
+                    if it["path"] == k and not it["embedded"]:
+                        it["embedded"] = True
+                continue
+            # 正文引用了产物目录外的既有图片：文件存在才算
+            if target.exists() and target.suffix.lower() in IMAGE_EXTS:
+                seen.add(k)
+                embedded_only += 1
+                items.append({"path": k, "embedded": True, "in_artifact": False})
+    n_files = sum(1 for it in items if it["in_artifact"])
+    n_in_art_embedded = sum(1 for it in items if it["in_artifact"] and it["embedded"])
+    return {"files": n_files, "embedded": embedded_only, "total": len(items), "items": items,
+            "embedded_in_artifact": n_in_art_embedded}
 
 
 # ---------------------------------------------------------------------------
@@ -598,11 +716,12 @@ def measure(artifact_dir: Path, workdir: Path, requirements: list[Requirement],
     need_len = any(r.kind == "length" and r.tier in ("strict", "flex") for r in requirements)
     need_sec = any(r.kind == "sections" for r in requirements)
     need_src = any(r.kind == "sources" for r in requirements)
-    if not (need_len or need_sec or need_src):
+    need_fig = any(r.kind == "figures" for r in requirements)
+    if not (need_len or need_sec or need_src or need_fig):
         return m
 
     files: list[Path] = []
-    if need_len or need_sec:
+    if need_len or need_sec or need_fig:
         try:
             files = collect_files(Path(artifact_dir), Path(workdir), declared)
         except Exception:  # noqa: BLE001
@@ -668,5 +787,20 @@ def measure(artifact_dir: Path, workdir: Path, requirements: list[Requirement],
             val = (m.sources["arxiv"] if r.unit == "arxiv"
                    else m.sources["web"] if r.unit == "web" else m.sources["total"])
             if r.tier == "strict" and val < (r.min or 0):
+                m.unmet.append(r.label)
+
+    if need_fig:
+        try:
+            m.figures = count_figures(files, Path(artifact_dir), Path(workdir))
+        except Exception as e:  # noqa: BLE001
+            m.figures = {"files": 0, "embedded": 0, "total": 0, "items": [],
+                         "error": f"统计失败：{type(e).__name__}"}
+        for r in requirements:
+            if r.kind != "figures" or r.tier != "strict":
+                continue
+            val = m.figures["total"]
+            if r.min is not None and val < r.min:
+                m.unmet.append(r.label)
+            elif r.max is not None and val > r.max:
                 m.unmet.append(r.label)
     return m

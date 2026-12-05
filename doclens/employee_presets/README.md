@@ -23,6 +23,7 @@ employee_presets/
       competitive-analysis/SKILL.md   # → 竞品分析.md
       fact-check/SKILL.md             # → 事实核查.md
       periodic-brief/SKILL.md         # → 简报.md
+      matplotlib-charts/SKILL.md      # 数据图表（matplotlib；任务要求带图时按需加载，无独立产物）
       review-research/SKILL.md        # 评审技能（新写）
   social-media/
     employee.json

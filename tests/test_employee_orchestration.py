@@ -214,6 +214,49 @@ def test_delivery_validation_checks_paths(tmp_path):
     assert result["modified_files"] == [{"path": "ok.md", "exists": True}]
 
 
+def test_delivery_relative_paths_resolve_against_artifact_dir(tmp_path):
+    """真机（2026-12-05）：员工在产物目录里工作，按产物目录为根写相对路径
+    （``调研报告.md`` / ``figures/x.png`` / ``tmp/fig.py``）——两轮 6 条申报全被判
+    「路径不存在」，结局卡整卡划线不可点。相对路径应先按工作目录、再按产物目录试，
+    命中产物目录的规范化为工作目录相对路径。"""
+    art = tmp_path / "员工产物" / "researcher" / "20261205-任务"
+    (art / "figures").mkdir(parents=True)
+    (art / "tmp").mkdir()
+    (art / "调研报告.md").write_text("# r", encoding="utf-8")
+    (art / "figures" / "fig1.png").write_bytes(b"PNG")
+    (art / "tmp" / "fig1.py").write_text("print(1)", encoding="utf-8")
+    # 工作目录下碰巧有同名文件时，工作目录优先（原口径不变）
+    (tmp_path / "README.md").write_text("kb", encoding="utf-8")
+    (art / "README.md").write_text("art", encoding="utf-8")
+
+    result = er.validate_delivery_declaration(tmp_path, {
+        "summary": "done",
+        "deliverables": [
+            {"path": "调研报告.md", "description": "报告"},
+            {"path": "figures/fig1.png", "description": "图 1"},
+            {"path": "tmp/fig1.py", "description": "脚本"},
+            {"path": "README.md", "description": "同名：工作目录优先"},
+            {"path": "nope.md", "description": "两边都没有"},
+        ],
+    }, artifact_dir=art)
+    assert result["verified"] is False                        # nope.md 不存在
+    d = {x["path"]: x for x in result["deliverables"]}
+    assert d["员工产物/researcher/20261205-任务/调研报告.md"]["exists"] is True
+    assert d["员工产物/researcher/20261205-任务/figures/fig1.png"]["exists"] is True
+    assert d["员工产物/researcher/20261205-任务/tmp/fig1.py"]["exists"] is True
+    assert d["README.md"]["exists"] is True                    # 工作目录的，不是产物目录的
+    assert d["nope.md"]["exists"] is False and d["nope.md"]["error"] == "路径不存在"
+    # 不传 artifact_dir → 行为与旧版完全一致（相对路径只按工作目录）
+    legacy = er.validate_delivery_declaration(tmp_path, {"summary": "", "deliverables": [{"path": "调研报告.md"}]})
+    assert legacy["deliverables"][0]["exists"] is False
+    # 产物目录基准也不能越出工作目录
+    (tmp_path / "outside").mkdir()
+    art2 = tmp_path / "outside"
+    r2 = er.validate_delivery_declaration(tmp_path, {"summary": "", "deliverables": [{"path": "../../x.md"}]},
+                                          artifact_dir=art2)
+    assert r2["deliverables"] == [] or r2["deliverables"][0]["exists"] is False
+
+
 def test_employee_tools_are_forbidden_to_employees():
     for tool in employee_tools.tool_definitions():
         assert tool["name"] in er.FORBIDDEN_TOOLS

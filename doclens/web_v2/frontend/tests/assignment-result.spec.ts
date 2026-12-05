@@ -166,4 +166,36 @@ describe("<assignment-result>", () => {
     expect(s.textContent!.length).toBeLessThan(long.length);
     expect(s.getAttribute("title")).toBe(long);
   });
+
+  it("图片交付物 → 缩略图墙（/api/preview/raw），文档仍走列表；点缩略图冒泡 reference-click", async () => {
+    const d: AssignmentResultData = {
+      ...data, end: { ...end, outcome: "passed" },
+      delivery: {
+        summary: "",
+        deliverables: [
+          { path: "产物/报告.md", kind: "", description: "主产物", exists: true },
+          { path: "产物/figures/fig1-市场规模.png", kind: "figure", description: "图 1：市场规模", exists: true },
+          { path: "产物/figures/fig2.png", kind: "", description: "", exists: false },     // 不存在 → 列表里划线
+          { path: "产物/figures/fig3.svg", kind: "", description: "", exists: true },
+        ],
+        modified_files: [],
+      },
+    };
+    const el = await fixture(html`<assignment-result .data=${d}></assignment-result>`);
+    await (el as any).updateComplete;
+    const root = el.shadowRoot!;
+    const files = [...root.querySelectorAll("button.file")].map((b) => b.textContent?.trim());
+    expect(files).toEqual(["产物/报告.md"]);                          // 图片不进文件列表
+    expect(root.querySelector(".file.missing")!.textContent).toContain("产物/figures/fig2.png");
+    const thumbs = [...root.querySelectorAll("button.thumb")] as HTMLElement[];
+    expect(thumbs.length).toBe(2);
+    const imgs = [...root.querySelectorAll("button.thumb img")] as HTMLImageElement[];
+    expect(imgs[0].getAttribute("src")).toBe("/api/preview/raw?path=%E4%BA%A7%E7%89%A9/figures/fig1-%E5%B8%82%E5%9C%BA%E8%A7%84%E6%A8%A1.png");
+    expect(imgs[0].alt).toBe("图 1：市场规模");
+    expect(thumbs[1].querySelector(".cap")!.textContent).toBe("fig3.svg");
+    const seen: string[] = [];
+    el.addEventListener("reference-click", (e: Event) => seen.push((e as CustomEvent).detail.path));
+    thumbs[0].click();
+    expect(seen).toEqual(["产物/figures/fig1-市场规模.png"]);
+  });
 });
