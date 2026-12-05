@@ -166,16 +166,76 @@ class _Spans:
         self.spans.append((a, b))
 
 
+# ---------------------------------------------------------------------------
+# 中文数字 → 阿拉伯数字（预处理）
+# ---------------------------------------------------------------------------
+
+_CN_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
+             "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_CN_UNIT = {"十": 10, "百": 100, "千": 1000}
+_CN_BIG = {"万": 10_000, "亿": 100_000_000}
+#: 紧跟这些单位词的中文数字才转换（避免把「一句话」「三思」里的字当数字）。
+#: ``(?<![\d.])``：「2 万字」里的「万」是量级词（阿拉伯数字后），由 ``_K`` 处理，
+#: 不归一化——否则「2 万字」会变成「2 10000字」被重复解析。
+_CN_AFTER = r"(?=字|词|章节|节|篇|份|个|条|页|张|家|[-–~至到])"
+_RE_CN_NUM = re.compile(r"(?<![\d.])[零〇一二两三四五六七八九十百千万亿]+" + _CN_AFTER)
+
+
+def _cn_to_int(s: str) -> Optional[int]:
+    """中文数字串 → 整数。支持「一万二」「两万五」这类口语省略尾单位。
+    不合法（如「万」单独出现、「十十」）返回 None。"""
+    if not any(ch in _CN_DIGIT or ch == "十" for ch in s):
+        return None
+    total = 0           # 已结算的大数（万/亿）累计
+    section = 0         # 当前万以内段
+    num = 0             # 当前累积的个位数
+    for ch in s:
+        if ch in _CN_DIGIT:
+            num = _CN_DIGIT[ch]
+        elif ch in _CN_UNIT:
+            u = _CN_UNIT[ch]
+            if num == 0 and section == 0:
+                num = 1                                  # 「十万」= 十 个万
+            section += num * u
+            num = 0
+        elif ch in _CN_BIG:
+            b = _CN_BIG[ch]
+            if num == 0 and section == 0 and total == 0:
+                return None                              # 「万」开头不合法
+            if b == 10_000:
+                total += (section + num) * b
+            else:
+                total = (total + section + num) * b
+            section = num = 0
+        else:
+            return None
+    # 「一万二」：total=10000, num=2 → 12000（口语省略「千」）
+    if total >= 10_000 and num and section == 0:
+        return total + num * 1000
+    return total + section + num
+
+
+def _normalize_cn_numerals(text: str) -> str:
+    """把紧跟单位词的中文数字替换为阿拉伯数字（「一万字」→「10000字」）。
+
+    后续所有正则在替换后的文本上跑；``quote`` 也取自替换后文本——显示
+    「不少于 10000 字」而原文是「不少于一万字」，语义等价，省掉位置映射。
+    """
+    return _RE_CN_NUM.sub(lambda m: str(_cn_to_int(m.group(0)) or m.group(0)), text)
+
+
 def parse_requirements(task: str) -> list[Requirement]:
     """从任务原文解析字数 / 章节 / 互联网检索量要求。
 
-    只收带数字的表述；「内容要充实」这类模糊要求收为 vague 档（原话转述）。
-    同一对象词出现多次时全部保留（不合并）——评审员看到的是任务原貌。
+    只收带数字的表述（阿拉伯或中文数字）；「内容要充实」这类模糊要求收为
+    vague 档（原话转述）。同一对象词出现多次时全部保留（不合并）——
+    评审员看到的是任务原貌。
     """
     out: list[Requirement] = []
     if not task:
         return out
     used = _Spans()
+    task = _normalize_cn_numerals(task)
 
     # ---- 字数：区间 → 只上限 → 下限/裸数字/弹性 → 英文词数 ----
     for m in re.finditer(rf"{_NUM}\s*{_K}?\s*[字词]?\s*[-–~至到]\s*{_NUM}\s*{_K}?\s*([字词])", task):

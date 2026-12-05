@@ -75,6 +75,39 @@ def test_parse_does_not_eat_word_count_word():
     assert rq.parse_requirements("统计一下这份文档的字数") == []
 
 
+def test_parse_chinese_numerals():
+    """中文数字（任务里最常见的写法）→ 归一化后走既有规则。"""
+    r = _one("报告不少于一万字")
+    assert (r.min, r.max, r.tier) == (10000, None, "strict")
+    r = _one("至少三千字")
+    assert r.min == 3000
+    r = _one("写两万字报告")
+    assert r.min == 20000
+    r = _one("五千字左右")
+    assert r.tier == "flex" and (r.min, r.max) == (4500, 5500)
+    r = _one("控制在三千字以内")
+    assert r.max == 3000
+    r = _one("三千至五千字")
+    assert (r.min, r.max) == (3000, 5000)
+    r = _one("调研报告 1 万字以上")
+    assert r.min == 10000
+    # 口语省略尾单位
+    assert rq._cn_to_int("一万二") == 12000 and rq._cn_to_int("两万五") == 25000
+    assert rq._cn_to_int("一百零五") == 105 and rq._cn_to_int("二十万") == 200000
+    assert rq._cn_to_int("万") is None
+
+
+def test_chinese_numeral_normalization_is_conservative():
+    """只转紧跟单位词 / 区间连接词的中文数字；阿拉伯数字后的「万」是量级词。"""
+    assert rq._normalize_cn_numerals("2 万字深度报告，1.5k 字") == "2 万字深度报告，1.5k 字"
+    assert rq._normalize_cn_numerals("一句话说明，三思而后行，十万火急也要六个章节") == \
+        "一句话说明，三思而后行，十万火急也要6个章节"
+    rs = rq.parse_requirements("一句话说明，三思而后行，十万火急也要六个章节")
+    assert [(r.kind, r.min) for r in rs] == [("sections", 6)]
+    rs = rq.parse_requirements("2 万字深度报告，1.5k 字")
+    assert [(r.min) for r in rs] == [20000, 1500]
+
+
 def test_measures_payload_roundtrip():
     rs = rq.parse_requirements("不少于 3000 字，至少 5 个章节")
     m = rq.Measures(requirements=rs, unmet=["不少于 3000 字"],
