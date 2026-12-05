@@ -11,6 +11,7 @@
 import type { ChatMessage } from "../state/types";
 import type { ToolStep, Reference } from "../state/types";
 import type { ReviewEvent } from "../api/employees";
+import type { AssignmentResultData } from "../components/assignment-result";
 
 /** 单条回退折叠条（展示层消费；纯查看，无恢复入口）。 */
 export interface RewindDivider {
@@ -22,11 +23,20 @@ export interface RewindDivider {
   dead: ChatMessage[];
 }
 
-/** chat-stream 的渲染节点：活消息 / 折叠条 / 评审卡。 */
+/** chat-stream 的渲染节点：活消息 / 折叠条 / 评审卡 / 结局卡。 */
 export type TimelineNode =
   | { type: "message"; message: ChatMessage }
   | ({ type: "rewind-divider" } & RewindDivider)
-  | ({ type: "review" } & ReviewNode);
+  | ({ type: "review" } & ReviewNode)
+  | ({ type: "assignment-result" } & AssignmentResultNode);
+
+/** 派活结局卡（数字员工）：assignment_end 条目 → 会话末尾的「结束了 / 产物在哪」。
+ *  合并 assignment_start（员工名、产物目录，取首条——prepare_dispatch 与 _loop 各落一条）
+ *  与 delivery（最后一次申报）。进行中（无 end）不产生节点。 */
+export interface AssignmentResultNode {
+  seq: number;
+  data: AssignmentResultData;
+}
 
 /** 评审卡（数字员工，ADR-0070）：一次评审的人读呈现。
  *  review = 后端 ``review`` 条目 payload；rework = 其后的返工指令原文
@@ -139,6 +149,7 @@ export function buildChatTimeline(items: RawItem[]): {
   messages: ChatMessage[];
   dividers: RewindDivider[];
   reviews: ReviewNode[];
+  result: AssignmentResultNode | null;
 } {
   // 边界区间（按 boundary seq 升序，与 items 顺序一致）
   const intervals: Array<{ point: number; boundary: number }> = [];
@@ -165,10 +176,39 @@ export function buildChatTimeline(items: RawItem[]): {
   // 评审卡（数字员工）：review 条目 → ReviewNode；其后首条返工指令
   // （<rework-order> user 消息）并入该卡的 rework 字段，不再作为独立气泡
   const reviews: ReviewNode[] = [];
+  // 派活结局卡（ADR-0070）：start（员工名/产物目录，取首条）+ delivery（末次申报）
+  // + end（结局/分数/token）三条事件合成一个节点；无 end → 进行中，不产生。
+  let start: any = null;
+  let delivery: AssignmentResultData["delivery"] = null;
+  let end: AssignmentResultNode | null = null;
   // 先评后做（ADR-0071）：预检指令在预检卡之前落库（brief → 预检指令 → 预检回合
   // → 预检 review 事件），故先暂存，等预检卡出现时挂上；修复指令在预检卡之后，直接挂。
   let pendingPreOrder: ChatMessage | null = null;
   for (const it of items) {
+    if (it.kind === "assignment_start" && !start) {
+      start = parsePayload(it);
+      continue;
+    }
+    if (it.kind === "delivery") {
+      const p = parsePayload(it);
+      if (p && typeof p === "object") delivery = p as AssignmentResultData["delivery"];
+      continue;
+    }
+    if (it.kind === "assignment_end") {
+      const p = parsePayload(it);
+      if (p && typeof p === "object" && typeof it.seq === "number") {
+        end = {
+          seq: it.seq,
+          data: {
+            end: p as AssignmentResultData["end"],
+            employeeName: String(start?.employee_name ?? ""),
+            artifactDir: String(start?.artifact_dir ?? ""),
+            delivery,
+          },
+        };
+      }
+      continue;
+    }
     if (it.kind === "review" && typeof it.seq === "number") {
       try {
         const p = JSON.parse(it.payload);
@@ -222,7 +262,15 @@ export function buildChatTimeline(items: RawItem[]): {
     boundarySeq: iv.boundary,
     dead: buckets[i],
   }));
-  return { messages, dividers, reviews };
+  return { messages, dividers, reviews, result: end };
+}
+
+function parsePayload(it: RawItem): any {
+  try {
+    return JSON.parse(it.payload);
+  } catch {
+    return null;
+  }
 }
 
 /** 折叠条 × 评审卡 × 消息数组 → 渲染节点序列：折叠条/评审卡插在首条
@@ -232,14 +280,16 @@ export function mergeTimeline(
   dividers: RewindDivider[],
   messages: ChatMessage[],
   reviews: ReviewNode[] = [],
+  result: AssignmentResultNode | null = null,
 ): TimelineNode[] {
-  if (dividers.length === 0 && reviews.length === 0) {
+  if (dividers.length === 0 && reviews.length === 0 && !result) {
     return messages.map((message) => ({ type: "message", message }));
   }
   const nodes: TimelineNode[] = [];
   const markers: Array<{ seq: number; node: TimelineNode }> = [
     ...dividers.map((d) => ({ seq: d.boundarySeq, node: { type: "rewind-divider", ...d } as TimelineNode })),
     ...reviews.map((r) => ({ seq: r.seq, node: { type: "review", ...r } as TimelineNode })),
+    ...(result ? [{ seq: result.seq, node: { type: "assignment-result", ...result } as TimelineNode }] : []),
   ].sort((a, b) => a.seq - b.seq || (a.node.type === "rewind-divider" ? -1 : 1));
   let di = 0;
   for (const message of messages) {

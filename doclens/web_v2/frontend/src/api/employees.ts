@@ -158,6 +158,8 @@ export interface AssignmentEndEvent {
   score: number | null;
   iterations: number;
   employee_id: string | null;
+  tokens_spent?: number;
+  token_budget?: number;
 }
 
 export async function dispatchEmployee(id: string, task: string): Promise<DispatchResult> {

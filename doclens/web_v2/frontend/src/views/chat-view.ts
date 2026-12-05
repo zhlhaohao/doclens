@@ -41,7 +41,7 @@ import { sanitizeUpstreamError } from "../utils/upstream-error";
 export { checkSlashSubmit } from "../utils/chat-skills-controller";
 import { isPstFilePath, isPstEmailPath } from "../api/pst";
 import type { SkillInfo } from "../api/skills";
-import { buildChatTimeline, mergeTimeline, type RewindDivider, type ReviewNode } from "./chat-timeline";
+import { buildChatTimeline, mergeTimeline, type RewindDivider, type ReviewNode, type AssignmentResultNode } from "./chat-timeline";
 import type { Employee } from "../api/employees";
 import type { ChatStream } from "../components/chat-stream";
 import { lastModelSwitch, presetNameOf } from "../components/chat-tool-trace";
@@ -518,6 +518,8 @@ export class ChatView extends LitElement {
   @state() private _rewindDividers: RewindDivider[] = [];
   /** 评审卡（数字员工）：review 条目，按 seq 插入时间线 */
   @state() private _reviews: ReviewNode[] = [];
+  /** 派活结局卡（数字员工）：assignment_end 合成节点，插在时间线末尾；null = 进行中 / 非派活 */
+  @state() private _result: AssignmentResultNode | null = null;
   /** 派活卡进行中轮询（ADR-0068）：主会话存在未结束的派活时 5s 一查，
    *  把最新状态写回对应消息的 tool_steps（派活卡随 store 重渲染）。
    *  会话切换 / 组件卸载 / 无进行中派活时停止。 */
@@ -1293,6 +1295,7 @@ export class ChatView extends LitElement {
     this._sessionUsage = null; // 新会话：清空上一会话的上下文占用
     this._rewindDividers = []; // 新会话：无回退边界
     this._reviews = [];
+    this._result = null;
     this._origin = null;
     this._stopAssignmentPoll();
     this._ops.cancelRewind();
@@ -1681,7 +1684,7 @@ export class ChatView extends LitElement {
           },
         });
       }
-      const { messages, dividers, reviews } = buildChatTimeline(body.items ?? []);
+      const { messages, dividers, reviews, result } = buildChatTimeline(body.items ?? []);
       // 断开续跑恢复态（ADR-0028）：会话仍在后台生成 → 末尾占位「思考中」
       // + streaming 态（禁输入，停止钮可用）+ 轮询（跑完自动刷新展示）
       const generating = !!body.generating;
@@ -1731,6 +1734,7 @@ export class ChatView extends LitElement {
       }
       this._rewindDividers = dividers;
       this._reviews = reviews;
+      this._result = result;
       this._origin = body.origin_session_id
         ? {
             sessionId: body.origin_session_id,
@@ -2129,7 +2133,7 @@ export class ChatView extends LitElement {
              style="--preview-pane-width: ${this._previewPaneWidth}px">
           ${s.currentSession?.mode === "employee" ? this._renderEmployeeBar(s.currentSession) : null}
           <chat-stream
-            .nodes=${mergeTimeline(this._rewindDividers, s.messages, this._reviews)}
+            .nodes=${mergeTimeline(this._rewindDividers, s.messages, this._reviews, this._result)}
             .modelName=${store.getState().status?.model_name ?? null}
             ?rewindDisabled=${s.streaming}
             ?generating=${s.streaming}

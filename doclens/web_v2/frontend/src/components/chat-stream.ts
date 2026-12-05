@@ -5,6 +5,7 @@ import { ScrollJumpController, scrollJumpFabStyles } from "../utils/scroll-jump"
 import { traceStepsOf } from "./chat-tool-trace";
 import "./chat-message";
 import "./review-card";
+import "./assignment-result";
 import { emptyStateStyles } from "../styles/empty-state-styles";
 
 /** 展开的折叠条集合（boundarySeq 集合；默认全部折叠，点击展开/收起）。 */
@@ -498,6 +499,10 @@ export class ChatStream extends LitElement {
     if (node.type === "review") {
       // 评审卡（数字员工）：返工/预检/修复指令折叠在卡内，不作为独立气泡
       return html`<review-card .review=${node.review} .rework=${node.rework} .preOrder=${node.preOrder ?? null} .fixOrder=${node.fixOrder ?? null}></review-card>`;
+    }
+    if (node.type === "assignment-result") {
+      // 结局卡（数字员工）：结束了 / 产物在哪 / 交付物可点开
+      return html`<assignment-result .data=${node.data}></assignment-result>`;
     }
     const expanded = this._expanded.has(node.boundarySeq);
     return html`
