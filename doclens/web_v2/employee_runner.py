@@ -251,6 +251,11 @@ def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
         "- 每个工作/修复回合完成交付时调用 `submit_deliverables`，申报交付物的相对路径与用途；"
         "先评后做还须填写 `modified_files`。申报只用于交接，后续仍会评审。"
     )
+    if mode != MODE_REVIEW_FIRST:
+        rules.append(
+            "- 任务里写明的字数、章节数等可数要求，宿主会确定性度量并交给评审；"
+            "**首轮就按要求数量写够**——返工扩写远比一次写足昂贵（真机实测：分三轮凑字数烧了 7 倍预算）。"
+        )
     if work_skills:
         rules.append(
             "- 工作技能（任务开始前先 load_skill 加载）：" + ", ".join(f"`{s}`" for s in work_skills)

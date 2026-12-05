@@ -65,8 +65,9 @@ def test_parse_sections():
 def test_parse_sources_strict_vs_generic():
     rs = rq.parse_requirements("下载至少 5 篇论文，参考 8 个网页")
     assert [(r.unit, r.tier, r.min) for r in rs] == [("arxiv", "strict", 5), ("web", "strict", 8)]
+    # 泛称（未指明论文/网页）= 合计、也是 strict（2026-12-05 真机修订：评审员放过了）
     rs = rq.parse_requirements("至少检索 5 篇资料，内容要充实")
-    assert [(r.kind, r.tier) for r in rs] == [("sources", "generic"), ("length", "vague")]
+    assert [(r.kind, r.tier) for r in rs] == [("sources", "strict"), ("length", "vague")]
     assert rs[0].unit == "any"
 
 
@@ -300,9 +301,13 @@ def test_measure_sources_generic_and_strict(tmp_path: Path):
     d = _artifact(tmp_path, {"报告.md": "字" * 10})
     calls = [{"name": "mcp__arxiv__download", "input": {"arxiv_id": "1.1"}},
              {"name": "webfetch", "input": {"url": "https://x"}}]
+    # 泛称：合计判定，也是 strict（2026-12-05 修订）
     gen = rq.parse_requirements("至少检索 3 篇资料")[0]
     m = rq.measure(d, tmp_path / "kb", [gen], tool_calls=calls)
-    assert m.sources["total"] == 2 and m.unmet == []       # 泛称只报事实
+    assert m.sources["total"] == 2 and m.unmet == ["检索至少 3 份互联网资料"]
+    gen_ok = rq.parse_requirements("至少检索 2 篇资料")[0]
+    m = rq.measure(d, tmp_path / "kb", [gen_ok], tool_calls=calls)
+    assert m.unmet == []
     arc = rq.parse_requirements("下载 3 篇论文")[0]
     m = rq.measure(d, tmp_path / "kb", [arc], tool_calls=calls)
     assert m.sources["arxiv"] == 1 and m.unmet == ["下载至少 3 篇论文"]

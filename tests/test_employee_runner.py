@@ -313,6 +313,10 @@ def test_build_brief_rework_review_order():
 def test_build_system_extra_names_work_skills():
     s = er.build_system_extra("你是周报撰写员。", Path("/k"), Path("/k/out/x"), ["work-a", "work-b"])
     assert "# Your role" in s and "`work-a`" in s and "`work-b`" in s and "只能写入产物目录" in s
+    # ADR-0072：先做后评告知「首轮写够」；先评后做不做明示要求，不提
+    assert "首轮就按要求数量写够" in s
+    rf = er.build_system_extra("x", Path("/k"), Path("/k/wb"), [], mode=er.MODE_REVIEW_FIRST, review_scope="/k")
+    assert "首轮就按要求数量写够" not in rf
 
 
 def test_sum_usage_four_fields_unweighted():
