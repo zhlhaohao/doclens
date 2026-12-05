@@ -1,0 +1,606 @@
+"""任务明示要求的解析与度量（ADR-0072）。
+
+用户派活时常在任务原话里写「不少于 3000 字」「至少 5 个章节」「下载 5 篇
+论文」。这类要求客观、可数，由宿主确定性度量并写进评审指令；是否达标、
+扣多少分仍由评审员判断，宿主只对**明确要求**做封顶兜底。
+
+四档解析（见 ``parse_requirements``）：
+
+- **明确**（strict）：不少于 / 至少 / 必须 / 区间 / 不超过，及不带限定词的
+  数字——「3000 字」即下限（用户没写「不超过」就是没有上限）。完整度量 +
+  封顶兜底。
+- **弹性**（flex）：左右 / 约 / 大约。度量但只报事实（容差 ±10%）。
+- **模糊**（vague）：内容要充实。不度量，原话转述给评审员。
+- **泛称**（generic）：「检索 5 篇」未指明论文或网页。合计度量、只报事实与明细。
+
+**只在先做后评下适用**（先评后做完全不做）：既有对象本来就有字数和章节，
+预检时达标不代表员工做了事；「新增了多少字」在非 git 目录无法有意义地度量。
+
+度量读文件但不改它们。treesearch 解析器是 async、同步驱动用 ``asyncio.run``，
+故 ``measure()`` **不能在事件循环线程内调用**——调用方须经 ``asyncio.to_thread``。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Optional
+
+# ---------------------------------------------------------------------------
+# 常量
+# ---------------------------------------------------------------------------
+
+#: 弹性要求的容差（「3000 字左右」→ 2700–3300）；常量，不做成配置
+FLEX_TOLERANCE = 0.10
+
+#: 不计入字数与章节的产物目录子目录（临时文件、下载的论文工作副本）
+EXCLUDED_SUBDIRS: frozenset[str] = frozenset({"tmp", "论文"})
+
+#: 可直接按文本读的扩展名
+TEXT_EXTS: frozenset[str] = frozenset({".md", ".markdown", ".txt", ".rst"})
+
+#: 走 treesearch 解析器取纯文本的扩展名（其余扩展名不可计数）
+PARSER_EXTS: frozenset[str] = frozenset({".docx", ".pdf", ".html", ".htm", ".pptx"})
+
+#: 计入「互联网检索量」的工具（按来源去重）。搜索调用不算——只拿到摘要，
+#: 没有取到正文；本地读取与知识库搜索一律不算。
+ARXIV_DOWNLOAD_TOOLS: frozenset[str] = frozenset({
+    "mcp__arxiv__download", "mcp__arxiv__download_pdf", "mcp__arxiv__download_many",
+})
+WEB_FETCH_TOOLS: frozenset[str] = frozenset({
+    "mcp__anysearch__extract", "webfetch",
+})
+
+MEASURABLE_TIERS = frozenset({"strict", "flex", "generic"})
+
+
+# ---------------------------------------------------------------------------
+# 数据结构
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class Requirement:
+    """一条从任务原文解析出的明示要求。"""
+
+    kind: str          # length | sections | sources
+    tier: str          # strict | flex | vague | generic
+    min: Optional[int] = None
+    max: Optional[int] = None
+    unit: str = ""     # length: chars | words；sources: arxiv | web | any
+    label: str = ""    # 人读标签（评审指令 / 评审卡用）
+    quote: str = ""    # 任务原文片段
+
+
+@dataclass
+class Measures:
+    """一次评审前对任务明示要求的度量结果。"""
+
+    requirements: list[Requirement] = field(default_factory=list)
+    #: 字数：{cjk, words, files: [{path, cjk, words} | {path, skipped}]}
+    length: Optional[dict] = None
+    #: 章节：{levels: {"H1": n, ...}, headings: [[level, title, has_body]], ok: bool | None}
+    sections: Optional[dict] = None
+    #: 检索量：{arxiv, web, total, items: [{kind, ref}]}
+    sources: Optional[dict] = None
+    #: 明确要求里未达标项的标签（非空 → 封顶兜底）
+    unmet: list[str] = field(default_factory=list)
+
+    @property
+    def active(self) -> bool:
+        """有任一可度量要求才介入；vague 与空不介入。"""
+        return any(r.tier in MEASURABLE_TIERS for r in self.requirements)
+
+    def to_payload(self) -> dict:
+        return {
+            "requirements": [
+                {"kind": r.kind, "tier": r.tier, "min": r.min, "max": r.max,
+                 "unit": r.unit, "label": r.label, "quote": r.quote}
+                for r in self.requirements
+            ],
+            "length": self.length, "sections": self.sections, "sources": self.sources,
+            "unmet": list(self.unmet),
+        }
+
+    @classmethod
+    def from_payload(cls, data: Optional[dict]) -> "Measures":
+        if not isinstance(data, dict):
+            return cls()
+        reqs = []
+        for r in data.get("requirements") or []:
+            if not isinstance(r, dict):
+                continue
+            try:
+                lo = int(r["min"]) if r.get("min") is not None else None
+                hi = int(r["max"]) if r.get("max") is not None else None
+            except (TypeError, ValueError):
+                lo = hi = None
+            reqs.append(Requirement(
+                kind=str(r.get("kind", "")), tier=str(r.get("tier", "")),
+                min=lo, max=hi, unit=str(r.get("unit", "")),
+                label=str(r.get("label", "")), quote=str(r.get("quote", "")),
+            ))
+        return cls(requirements=reqs, length=data.get("length") or None,
+                   sections=data.get("sections") or None, sources=data.get("sources") or None,
+                   unmet=[str(x) for x in data.get("unmet") or []])
+
+
+# ---------------------------------------------------------------------------
+# 解析
+# ---------------------------------------------------------------------------
+
+_NUM = r"(\d+(?:\.\d+)?)"
+_K = r"(万|千|k|w)?"
+_FLEX_AFTER = r"\s*(?:左右|上下|大约|大概|约|差不多|前后)"
+
+
+def _scale(num: str, k: Optional[str]) -> int:
+    n = float(num)
+    if k in ("万", "w"):
+        return int(n * 10_000)
+    if k in ("千", "k"):
+        return int(n * 1_000)
+    return int(n)
+
+
+def _length_label(lo: Optional[int], hi: Optional[int], unit: str) -> str:
+    u = "词" if unit == "words" else "字"
+    if lo is not None and hi is not None:
+        return f"{lo}–{hi} {u}"
+    if hi is not None:
+        return f"不超过 {hi} {u}"
+    return f"不少于 {lo} {u}"
+
+
+class _Spans:
+    """已消费的字符区间：避免同一处数字被多条规则重复解析。"""
+
+    def __init__(self) -> None:
+        self.spans: list[tuple[int, int]] = []
+
+    def free(self, a: int, b: int) -> bool:
+        return all(b <= s or a >= e for s, e in self.spans)
+
+    def take(self, a: int, b: int) -> None:
+        self.spans.append((a, b))
+
+
+def parse_requirements(task: str) -> list[Requirement]:
+    """从任务原文解析字数 / 章节 / 互联网检索量要求。
+
+    只收带数字的表述；「内容要充实」这类模糊要求收为 vague 档（原话转述）。
+    同一对象词出现多次时全部保留（不合并）——评审员看到的是任务原貌。
+    """
+    out: list[Requirement] = []
+    if not task:
+        return out
+    used = _Spans()
+
+    # ---- 字数：区间 → 只上限 → 下限/裸数字/弹性 → 英文词数 ----
+    for m in re.finditer(rf"{_NUM}\s*{_K}?\s*[字词]?\s*[-–~至到]\s*{_NUM}\s*{_K}?\s*([字词])", task):
+        used.take(*m.span())
+        n1, n2 = _scale(m.group(1), m.group(2)), _scale(m.group(3), m.group(4))
+        unit = "words" if m.group(5) == "词" else "chars"
+        out.append(Requirement("length", "strict", n1, n2, unit, _length_label(n1, n2, unit), m.group(0)))
+    for m in re.finditer(rf"(?:不超过|不多于|最多|不得超过|不能超过|不高于|限于|控制在)\s*{_NUM}\s*{_K}?\s*([字词])", task):
+        if used.free(*m.span()):
+            used.take(*m.span())
+            n = _scale(m.group(1), m.group(2))
+            unit = "words" if m.group(3) == "词" else "chars"
+            out.append(Requirement("length", "strict", None, n, unit, _length_label(None, n, unit), m.group(0)))
+    for m in re.finditer(rf"{_NUM}\s*{_K}?\s*([字词])(?!数|条|典|幕|母)", task):
+        if not used.free(*m.span()):
+            continue
+        used.take(*m.span())
+        n = _scale(m.group(1), m.group(2))
+        unit = "words" if m.group(3) == "词" else "chars"
+        a, b = m.start(), m.end()
+        before = task[max(0, a - 6):a]
+        flex = re.match(_FLEX_AFTER, task[b:]) is not None
+        if flex:
+            d = int(n * FLEX_TOLERANCE)
+            lo, hi, tier = max(0, n - d), n + d, "flex"
+        elif re.search(r"(?:不少于|不低于|至少|起码|必须达到|必须|以上|超过|高于)\s*$", before):
+            lo, hi, tier = n, None, "strict"
+        else:
+            lo, hi, tier = n, None, "strict"       # 裸数字 = 下限（ADR-0072 §3）
+        quote = task[max(0, a - 5):min(len(task), b + 3)].strip()
+        out.append(Requirement("length", tier, lo, hi, unit, _length_label(lo, hi, unit), quote))
+    for m in re.finditer(r"(\d+)\s*(words?|词)", task, re.I):
+        if not used.free(*m.span()):
+            continue
+        used.take(*m.span())
+        n = int(m.group(1))
+        before = task[max(0, m.start() - 4):m.start()]
+        flex = re.match(_FLEX_AFTER, task[m.end():]) or re.search(r"(?:大约|大概|约|差不多)\s*$", before)
+        if flex:
+            d = int(n * FLEX_TOLERANCE)
+            out.append(Requirement("length", "flex", max(0, n - d), n + d, "words", f"约 {n} words", m.group(0)))
+        else:
+            out.append(Requirement("length", "strict", n, None, "words", f"不少于 {n} words", m.group(0)))
+
+    # ---- 章节 ----
+    for m in re.finditer(r"(\d+)\s*(?:个|大)?\s*(章节|小节|大节|部分|章|节)(?!点)", task):
+        if not used.free(*m.span()):
+            continue
+        used.take(*m.span())
+        n = int(m.group(1))
+        what = "章节" if m.group(2) in ("章节", "章", "部分", "大节") else m.group(2)
+        out.append(Requirement("sections", "strict", n, None, "headings", f"至少 {n} 个{what}", m.group(0)))
+
+    # ---- 互联网检索量：对象词明确 → strict 只数对应来源；泛称 → generic 合计 ----
+    for m in re.finditer(
+        r"(?:检索|下载|参考|引用|找|收集|阅读|读|查|浏览|抓取|看)[^。；;,\n]{0,12}?"
+        rf"(\d+)\s*(?:篇|份|个|条|家)\s*(论文|文献|网页|网站|链接|页面|资料|来源|文章|报告|博客|新闻)?",
+        task,
+    ):
+        if not used.free(*m.span()):
+            continue
+        used.take(*m.span())
+        n, what = int(m.group(1)), (m.group(2) or "")
+        if what in ("论文", "文献"):
+            out.append(Requirement("sources", "strict", n, None, "arxiv", f"下载至少 {n} 篇{what}", m.group(0)))
+        elif what in ("网页", "网站", "链接", "页面", "博客", "新闻"):
+            out.append(Requirement("sources", "strict", n, None, "web", f"抓取至少 {n} 个{what}", m.group(0)))
+        else:
+            out.append(Requirement("sources", "generic", n, None, "any", f"检索至少 {n} 份互联网资料", m.group(0)))
+
+    # ---- 模糊：只收未被数字规则吃掉的片段 ----
+    for m in re.finditer(r"(内容要充实|写得详细(?:一点)?|详细一点|篇幅(?:要)?够|多找些资料|多检索|多下载|尽量多)", task):
+        if used.free(*m.span()):
+            out.append(Requirement("length", "vague", label=m.group(0), quote=m.group(0)))
+
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 度量：文件收集
+# ---------------------------------------------------------------------------
+
+
+def collect_files(artifact_dir: Path, workdir: Path, declared: Optional[list[str]]) -> list[Path]:
+    """计数对象：优先员工申报的交付文件；未申报则取产物目录下全部文件
+    （排除 ``tmp/`` 与 ``论文/``）。目录递归；不存在的申报路径忽略。"""
+    files: list[Path] = []
+    seen: set[Path] = set()
+
+    def _add(p: Path) -> None:
+        try:
+            rp = p.resolve()
+        except OSError:
+            return
+        if rp in seen or not rp.exists():
+            return
+        if rp.is_dir():
+            for q in sorted(rp.rglob("*")):
+                if q.is_file() and not any(part in EXCLUDED_SUBDIRS for part in q.relative_to(rp).parts):
+                    _add(q)
+            return
+        if not any(part in EXCLUDED_SUBDIRS for part in rp.parts):
+            seen.add(rp)
+            files.append(rp)
+
+    root = Path(artifact_root(artifact_dir, workdir))
+    for raw in declared or []:
+        p = Path(str(raw))
+        _add(p if p.is_absolute() else root / p)
+    if not files:
+        for q in sorted(Path(artifact_dir).rglob("*")):
+            if q.is_file():
+                rel_parts = q.relative_to(artifact_dir).parts
+                if len(rel_parts) > 1 and rel_parts[0] in EXCLUDED_SUBDIRS:
+                    continue
+                _add(q)
+    return files
+
+
+def artifact_root(artifact_dir: Path, workdir: Path) -> Path:
+    """申报路径的解析基准：申报是相对**知识库工作目录**的（与
+    ``validate_delivery_declaration`` 同口径），不是相对产物目录。"""
+    return Path(workdir)
+
+
+# ---------------------------------------------------------------------------
+# 度量：字数
+# ---------------------------------------------------------------------------
+
+# 剔除：frontmatter / 代码块 / HTML 注释 / 图片 / 链接（只留文字）/ 行内代码
+_STRIP_FRONTMATTER = re.compile(r"\A---\n.*?\n---\n", re.S)
+_STRIP_CODE = re.compile(r"```.*?```", re.S)
+_STRIP_HTML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_STRIP_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_LINK_TO_TEXT = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_INLINE_CODE = re.compile(r"`[^`\n]*`")
+_HEADING_MARK = re.compile(r"^\s{0,3}#{1,6}\s*", re.M)
+_LIST_MARK = re.compile(r"^(\s*)[-*+]\s+", re.M)
+_ORDERED_MARK = re.compile(r"^(\s*)\d+\.\s+", re.M)
+_QUOTE_MARK = re.compile(r"^(\s*)>\s?", re.M)
+_TABLE_SEP = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{0,}:?\s*\|?\s*$|^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?\s*$", re.M)
+_BOLD_ITALIC = re.compile(r"(\*\*|__|\*|_)(?=\S)|(?<=\S)(\*\*|__)", re.M)
+_CJK_CHAR = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\u3040-\u30ff\uac00-\ud7af\u3400-\u4dbf]")
+_PUNCT_OR_SYMBOL = re.compile(r"[\W_]+", re.U)
+
+
+def count_text(text: str) -> tuple[int, int]:
+    """(汉字数, 英文词数)——分开计、不互相折算。
+
+    汉字 / 假名 / 韩文每字计 1；其余文字按空白切分计词，标点不计。
+    """
+    cjk = len(_CJK_CHAR.findall(text))
+    rest = _CJK_CHAR.sub(" ", text)
+    words = 0
+    for tok in rest.split():
+        # 只含标点/符号的 token 不算词
+        if _PUNCT_OR_SYMBOL.sub("", tok):
+            words += 1
+    return cjk, words
+
+
+def markdown_to_plain(text: str) -> str:
+    """Markdown → 可计数纯文本：去 frontmatter、代码块、HTML 注释、图片、
+    行内代码、标题/列表/引用标记、表格分隔线；链接只留文字。"""
+    t = _STRIP_FRONTMATTER.sub("", text)
+    t = _STRIP_CODE.sub("", t)
+    t = _STRIP_HTML_COMMENT.sub("", t)
+    t = _STRIP_IMAGE.sub("", t)
+    t = _LINK_TO_TEXT.sub(r"\1", t)
+    t = _INLINE_CODE.sub("", t)
+    t = _HEADING_MARK.sub("", t)
+    t = _LIST_MARK.sub("", t)
+    t = _ORDERED_MARK.sub("", t)
+    t = _QUOTE_MARK.sub("", t)
+    t = _TABLE_SEP.sub("", t)
+    t = _BOLD_ITALIC.sub("", t)
+    # 表格竖线与残留的分隔线去掉，单元格里只留文字
+    t = t.replace("|", " ")
+    return re.sub(r"[ \t]+", " ", t)
+
+
+def _read_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def _read_via_parser(path: Path) -> Optional[str]:
+    """treesearch 解析器取纯文本（docx / pdf / html / pptx）。失败返回 None。"""
+    try:
+        from treesearch.parsers.registry import get_parser
+
+        parser = get_parser(path.suffix.lower())
+        if parser is None:
+            return None
+
+        def _nodes_text(nodes) -> str:
+            parts: list[str] = []
+            for node in nodes or []:
+                if node.get("title"):
+                    parts.append(str(node["title"]))
+                if node.get("text"):
+                    parts.append(str(node["text"]))
+                parts.append(_nodes_text(node.get("nodes") or []))
+            return "\n".join(p for p in parts if p)
+
+        import asyncio
+
+        raw = asyncio.run(parser(str(path)))
+        return _nodes_text(raw.get("structure") or [])
+    except Exception:  # noqa: BLE001 —— 度量失败跳过并注明（ADR-0072 §8）
+        return None
+
+
+def _arxiv_ids(inp: dict) -> list[str]:
+    ids: list[str] = []
+    if isinstance(inp.get("arxiv_id"), str) and inp["arxiv_id"]:
+        ids.append(re.sub(r"v\d+$", "", inp["arxiv_id"]))
+    for x in inp.get("arxiv_ids") or []:
+        if isinstance(x, str) and x:
+            ids.append(re.sub(r"v\d+$", "", x))
+    return ids
+
+
+def _web_key(inp: dict) -> Optional[str]:
+    url = inp.get("url") or inp.get("link") or inp.get("href")
+    if not isinstance(url, str) or not url:
+        return None
+    url = url.strip().rstrip("/")
+    return url.split("#", 1)[0] or None
+
+
+def count_sources(tool_calls: list[dict]) -> dict:
+    """从工具调用记录统计互联网检索量（按来源去重；出错的调用不算）。"""
+    arxiv: set[str] = set()
+    web: set[str] = set()
+    for tc in tool_calls or []:
+        if tc.get("is_error"):
+            continue
+        name = tc.get("name") or ""
+        inp = tc.get("input") if isinstance(tc.get("input"), dict) else {}
+        if name in ARXIV_DOWNLOAD_TOOLS:
+            arxiv.update(_arxiv_ids(inp))
+        elif name in WEB_FETCH_TOOLS:
+            k = _web_key(inp)
+            if k:
+                web.add(k)
+    return {"arxiv": len(arxiv), "web": len(web), "total": len(arxiv) + len(web),
+            "items": [{"kind": "arxiv", "ref": x} for x in sorted(arxiv)]
+                     + [{"kind": "web", "ref": x} for x in sorted(web)]}
+
+
+# ---------------------------------------------------------------------------
+# 度量：章节
+# ---------------------------------------------------------------------------
+
+
+def heading_tree(text: str) -> list[list]:
+    """Markdown 标题树：[[level, title, has_body], ...]（按出现顺序）。"""
+    lines = text.split("\n")
+    out: list[list] = []
+    in_code = False
+    heads: list[tuple[int, str, int]] = []
+    for i, ln in enumerate(lines):
+        if ln.lstrip().startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code:
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", ln)
+        if m:
+            heads.append((len(m.group(1)), m.group(2).strip(), i))
+    for idx, (lvl, title, line_no) in enumerate(heads):
+        end = heads[idx + 1][2] if idx + 1 < len(heads) else len(lines)
+        body = "\n".join(lines[line_no + 1:end]).strip()
+        out.append([lvl, title, bool(body)])
+    return out
+
+
+def _parser_headings(path: Path) -> list[list]:
+    try:
+        from treesearch.parsers.registry import get_parser
+
+        parser = get_parser(path.suffix.lower())
+        if parser is None:
+            return []
+        import asyncio
+
+        raw = asyncio.run(parser(str(path)))
+        out: list[list] = []
+
+        def _walk(nodes, level: int) -> None:
+            for node in nodes or []:
+                if node.get("title"):
+                    body = str(node.get("text") or node.get("summary") or "").strip()
+                    out.append([level, str(node["title"]), bool(body)])
+                    _walk(node.get("nodes") or [], level + 1)
+                else:
+                    _walk(node.get("nodes") or [], level)
+
+        _walk(raw.get("structure") or [], 1)
+        return out
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def section_counts(headings: list[list]) -> dict:
+    """章节的结构事实：各层计数、最高内容层、不含文档标题的总数（供封顶判定）。"""
+    levels: dict[str, int] = {}
+    for lvl, _t, has_body in headings:
+        if has_body:
+            levels[f"H{lvl}"] = levels.get(f"H{lvl}", 0) + 1
+    top = min((l for l, _t, has_body in headings if has_body), default=None)
+    # 「最高内容层」：文档标题（唯一的 H1）之下最高的一层；没有文档标题时就是最浅层
+    h1 = [h for h in headings if h[0] == 1 and h[2]]
+    others = [h for h in headings if h[0] > 1 and h[2]]
+    if len(h1) == 1 and others:
+        top_content = min(h[0] for h in others)
+    elif h1 and not others:
+        top_content = 1
+    else:
+        top_content = top
+    top_content_n = sum(1 for l, _t, has_body in headings if has_body and l == top_content) if top_content else 0
+    total_wo_title = len(others) if (len(h1) == 1 and others) else sum(1 for h in headings if h[2])
+    return {
+        "levels": dict(sorted(levels.items())),
+        "top_content_level": top_content,
+        "top_content_count": top_content_n,
+        "total_without_title": total_wo_title,
+        "headings": [list(h) for h in headings],
+    }
+
+
+def sections_unmet(counts: dict, need: int) -> Optional[bool]:
+    """封顶判定（ADR-0072 §5）：最高内容层 < N **且** 不含文档标题的总数 < N
+    才算不达标；口径有分歧时返回 None（交评审员）。空标题不计。"""
+    if not counts or not counts.get("headings"):
+        return True
+    top = counts.get("top_content_count", 0)
+    total = counts.get("total_without_title", 0)
+    if top >= need or total >= need:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# 度量：总入口
+# ---------------------------------------------------------------------------
+
+
+def measure(artifact_dir: Path, workdir: Path, requirements: list[Requirement],
+            declared: Optional[list[str]] = None,
+            tool_calls: list[dict] | None = None) -> Measures:
+    """评审前度量（在 worker 线程里跑）。度量失败的项跳过并注明，不抛。"""
+    m = Measures(requirements=list(requirements))
+    need_len = any(r.kind == "length" and r.tier in ("strict", "flex") for r in requirements)
+    need_sec = any(r.kind == "sections" for r in requirements)
+    need_src = any(r.kind == "sources" for r in requirements)
+    if not (need_len or need_sec or need_src):
+        return m
+
+    files: list[Path] = []
+    if need_len or need_sec:
+        try:
+            files = collect_files(Path(artifact_dir), Path(workdir), declared)
+        except Exception:  # noqa: BLE001
+            files = []
+
+    per_file: list[dict] = []
+    cjk = words = 0
+    headings: list[list] = []
+    for p in files:
+        ext = p.suffix.lower()
+        try:
+            if ext in TEXT_EXTS:
+                text = markdown_to_plain(_read_text(p))
+            elif ext in PARSER_EXTS:
+                raw = _read_via_parser(p)
+                if raw is None:
+                    per_file.append({"path": p.name, "skipped": "解析失败"})
+                    continue
+                text = markdown_to_plain(raw)
+            else:
+                per_file.append({"path": p.name, "skipped": "不可计数"})
+                continue
+        except Exception as e:  # noqa: BLE001
+            per_file.append({"path": p.name, "skipped": f"读取失败：{type(e).__name__}"})
+            continue
+        c, w = count_text(text)
+        cjk += c
+        words += w
+        per_file.append({"path": p.name, "cjk": c, "words": w})
+        if need_sec and ext in TEXT_EXTS:
+            try:
+                headings.extend(heading_tree(_read_text(p)))
+            except Exception:  # noqa: BLE001
+                pass
+        elif need_sec and ext in PARSER_EXTS and raw is not None:
+            headings.extend(_parser_headings(p))
+
+    if need_len:
+        m.length = {"cjk": cjk, "words": words, "files": per_file}
+        for r in requirements:
+            if r.kind != "length" or r.tier not in ("strict", "flex"):
+                continue
+            val = words if r.unit == "words" else cjk
+            lo, hi = (r.min or 0), (r.max or 10**12)
+            ok = lo <= val <= hi
+            if not ok and r.tier == "strict":
+                m.unmet.append(r.label)
+
+    if need_sec:
+        counts = section_counts(headings)
+        m.sections = counts
+        for r in requirements:
+            if r.kind != "sections":
+                continue
+            if sections_unmet(counts, r.min or 0) is True:
+                m.unmet.append(r.label)
+
+    if need_src:
+        m.sources = count_sources(tool_calls or [])
+        for r in requirements:
+            if r.kind != "sources":
+                continue
+            val = (m.sources["arxiv"] if r.unit == "arxiv"
+                   else m.sources["web"] if r.unit == "web" else m.sources["total"])
+            if r.tier == "strict" and val < (r.min or 0):
+                m.unmet.append(r.label)
+    return m

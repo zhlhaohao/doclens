@@ -99,6 +99,7 @@ import hardDriveIcon from "lucide-static/icons/hard-drive.svg?raw";
 import fileXIcon from "lucide-static/icons/file-x.svg?raw";
 import loaderIcon from "lucide-static/icons/loader.svg?raw";
 import cornerUpLeftIcon from "lucide-static/icons/corner-up-left.svg?raw";
+import calculatorIcon from "lucide-static/icons/calculator.svg?raw";
 
 const ICONS: Record<string, string> = {
   search: searchIcon,
@@ -174,6 +175,7 @@ const ICONS: Record<string, string> = {
   "copy-plus": copyPlusIcon,
   "circle-check": circleCheckIcon,
   "circle-x": circleXIcon,
+  calculator: calculatorIcon,
   heading: headingIcon,
   bold: boldIcon,
   italic: italicIcon,

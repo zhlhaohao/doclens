@@ -8,7 +8,7 @@
 import { LitElement, html, css } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { ChatMessage } from "../state/types";
-import type { ReviewEvent } from "../api/employees";
+import type { MeasuresEvent, ReviewEvent } from "../api/employees";
 import "../components/icon";
 
 @customElement("review-card")
@@ -41,6 +41,10 @@ export class ReviewCard extends LitElement {
       font-size: var(--cortex-fs-sm); font-weight: 600; color: var(--cortex-text);
     }
     .score .thr { color: var(--cortex-text-subtle); font-weight: 400; }
+    .score .capped {
+      margin-left: 6px; font-size: var(--cortex-fs-xs); font-weight: 500;
+      color: var(--cortex-warning);
+    }
     .verdict {
       font-size: var(--cortex-fs-xs); font-weight: 600; padding: 2px 8px;
       border-radius: var(--cortex-radius-pill);
@@ -53,7 +57,7 @@ export class ReviewCard extends LitElement {
     li { font-size: var(--cortex-fs-sm); color: var(--cortex-text); line-height: 1.6; margin: 2px 0; }
     .sug li { color: var(--cortex-text-muted); }
     .err { margin-top: var(--cortex-space-2); font-size: var(--cortex-fs-xs); color: var(--cortex-danger); }
-    .checks {
+    .checks, .measures {
       margin-top: var(--cortex-space-3); display: flex; flex-direction: column; gap: 2px;
       font-size: var(--cortex-fs-xs);
     }
@@ -63,6 +67,24 @@ export class ReviewCard extends LitElement {
     .check-row.bad doclens-icon { color: var(--cortex-danger); }
     .check-name { font-weight: 600; color: var(--cortex-text); flex-shrink: 0; }
     .check-val { font-family: var(--cortex-font-mono); overflow-wrap: anywhere; }
+    .measures {
+      padding: var(--cortex-space-2) var(--cortex-space-3);
+      background: var(--cortex-surface-muted); border-radius: var(--cortex-radius-md);
+    }
+    .measures-title {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: var(--cortex-fs-xs); font-weight: 600; color: var(--cortex-text-subtle);
+    }
+    .measures-title doclens-icon { font-size: 13px; }
+    .measure-row { display: flex; align-items: flex-start; gap: 6px; color: var(--cortex-text-muted); line-height: 1.5; }
+    .measure-row doclens-icon { font-size: 13px; flex-shrink: 0; margin-top: 2px; }
+    .measure-row.ok doclens-icon { color: var(--cortex-success-ink); }
+    .measure-row.unmet doclens-icon { color: var(--cortex-warning); }
+    .measure-row.info doclens-icon { color: var(--cortex-text-subtle); }
+    .measure-row.unmet .measure-name { color: var(--cortex-warning); }
+    .measure-name { font-weight: 600; color: var(--cortex-text); flex-shrink: 0; }
+    .measure-val { font-family: var(--cortex-font-mono); overflow-wrap: anywhere; }
+    .measure-detail { color: var(--cortex-text-subtle); font-family: var(--cortex-font-mono); overflow-wrap: anywhere; }
     details {
       margin-top: var(--cortex-space-3); font-size: var(--cortex-fs-xs);
     }
@@ -91,6 +113,50 @@ export class ReviewCard extends LitElement {
   @property({ attribute: false }) fixOrder: ChatMessage | null = null;
   @state() private _open = false;
 
+  /** 宿主度量区（ADR-0072）：独立于评审技能自报的 checks——机器量的，用计算器图标。 */
+  private _renderMeasures(m: MeasuresEvent | null) {
+    if (!m || !m.requirements?.length) return null;
+    const unmet = new Set(m.unmet ?? []);
+    const rows: unknown[] = [];
+    for (const q of m.requirements) {
+      if (q.tier === "vague") continue;
+      const isUnmet = unmet.has(q.label);
+      const cls = isUnmet ? "unmet" : q.tier === "strict" ? "ok" : "info";
+      const icon = isUnmet ? "alert-triangle" : q.tier === "strict" ? "circle-check" : "info";
+      let val = "";
+      let detail = "";
+      if (q.kind === "length" && m.length) {
+        const v = q.unit === "words" ? m.length.words : m.length.cjk;
+        val = `${v.toLocaleString()} ${q.unit === "words" ? "词" : "字"}`;
+        detail = (m.length.files ?? []).map((f) => "skipped" in f
+          ? `${f.path}（${f.skipped}）` : `${f.path} ${f.cjk}/${f.words}`).join("；");
+      } else if (q.kind === "sections" && m.sections) {
+        const lv = Object.entries(m.sections.levels ?? {}).map(([k, n]) => `${k} ${n}`).join(" / ") || "无标题";
+        val = `主要分节 ${m.sections.top_content_count} 个`;
+        detail = `${lv}；（章节怎么数由评审员判断）`;
+      } else if (q.kind === "sources" && m.sources) {
+        val = `论文 ${m.sources.arxiv} 篇、网页 ${m.sources.web} 个，合计 ${m.sources.total}`;
+      }
+      rows.push(html`
+        <div class="measure-row ${cls}">
+          <doclens-icon name=${icon}></doclens-icon>
+          <span class="measure-name">${q.label}</span>
+          ${val ? html`<span class="measure-val">${val}</span>` : null}
+          ${detail ? html`<span class="measure-detail">${detail}</span>` : null}
+        </div>`);
+    }
+    const vagueList = m.requirements.filter((q) => q.tier === "vague").map((q) => q.quote);
+    return html`
+      <div class="measures">
+        <span class="measures-title"><doclens-icon name="calculator"></doclens-icon>宿主度量</span>
+        ${rows}
+        ${m.error ? html`<div class="measure-row info"><doclens-icon name="circle-x"></doclens-icon><span>${m.error}</span></div>` : null}
+        ${vagueList.length
+          ? html`<div class="measure-row info"><doclens-icon name="info"></doclens-icon><span>未量化要求，由评审员判断：${vagueList.map((v) => html`「${v}」`)}</span></div>`
+          : null}
+      </div>`;
+  }
+
   render() {
     const r = this.review;
     const isPre = r.phase === "pre_review";
@@ -105,6 +171,9 @@ export class ReviewCard extends LitElement {
         : r.kind === "no_artifact" ? "无产物"
           : r.passed ? "达标" : "未达标";
     const title = isPre ? "预检" : `评审 · 第 ${r.iteration} 轮`;
+    const capped = r.raw_score !== null && r.raw_score !== undefined
+      && r.score !== null && r.raw_score !== r.score;
+    const m = r.measures ?? null;
     return html`
       <div class="card ${kindCls}">
         <div class="head">
@@ -112,7 +181,9 @@ export class ReviewCard extends LitElement {
           <span class="title">${title}</span>
           <span class="verdict">${verdict}</span>
           ${r.score !== null && r.score !== undefined
-            ? html`<span class="score">${r.score}${isPre ? "" : html`<span class="thr"> / ${r.threshold}</span>`}</span>`
+            ? html`<span class="score">${r.score}${isPre ? "" : html`<span class="thr"> / ${r.threshold}</span>`}${capped
+                  ? html`<span class="capped" title="评审员给出 ${r.raw_score} 分，但任务明示要求未达标，按阈值减一计">评审员 ${r.raw_score} · 明示要求未达标</span>`
+                  : null}</span>`
             : null}
         </div>
         ${r.summary ? html`<p class="summary">${r.summary}</p>` : null}
@@ -136,6 +207,7 @@ export class ReviewCard extends LitElement {
                 </div>`)}
             </div>`
           : null}
+        ${this._renderMeasures(m)}
         ${this.rework
           ? html`<details ?open=${false} @toggle=${(e: Event) => (this._open = (e.target as HTMLDetailsElement).open)}>
               <summary><doclens-icon name=${this._open ? "chevron-up" : "chevron-down"}></doclens-icon>查看发给员工的返工指令</summary>

@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from doclens.web_v2 import employee_requirements as reqs
 from doclens.web_v2.chat_interrupt import register_interrupt, request_stop, unregister_interrupt
 from doclens.web_v2.chat_runner import get_task, try_register
 from doclens.web_v2.round_finalizer import persist_round
@@ -153,6 +154,8 @@ class ReviewResult:
     error: str = ""
     phase: str = PHASE_REVIEW   # review | pre_review（ADR-0071）
     recovered_by_submission: bool = False  # 调查未交卷，经独立提交回合恢复
+    measures: Optional[dict] = None   # 宿主度量（ADR-0072）；None = 本次未度量
+    raw_score: Optional[int] = None   # 封顶前的模型原分；None = 未封顶
 
     def to_payload(self, iteration: int, threshold: int) -> dict:
         return {
@@ -168,6 +171,8 @@ class ReviewResult:
             "checks": list(self.checks),
             "error": self.error,
             "recovered_by_submission": self.recovered_by_submission,
+            "measures": self.measures,
+            "raw_score": self.raw_score,
         }
 
 
@@ -319,14 +324,23 @@ def build_fix_order(review: ReviewResult, artifact_dir: Path) -> str:
 
 
 def build_rework_order(review: ReviewResult, threshold: int, artifact_dir: Path) -> str:
-    """返工指令：以用户消息形态落库（带标签），包裹评审意见。"""
+    """返工指令：以用户消息形态落库（带标签），包裹评审意见。
+
+    宿主度量的未达标明确要求（ADR-0072）排在模型意见**之前**——它们是
+    确定性的、员工必须先补齐的；并带实测值，员工知道差多少。
+    """
     score_attr = "" if review.score is None else str(review.score)
     lines = [f'<{REWORK_TAG} score="{score_attr}" threshold="{threshold}">']
+    host_lines = rework_lines_from_measures(review.measures)
     if review.kind == "no_artifact":
         lines.append("评审未执行：产物目录为空（模板拷贝与 tmp/ 不计）。")
         lines.append(f"你的工作成果必须写入产物目录 `{artifact_dir.as_posix()}`，请把成果落盘。")
     else:
-        lines.append(f"评审意见（本次 {review.score} 分，需 {threshold} 分）：")
+        if review.raw_score is not None and review.score is not None and review.raw_score != review.score:
+            lines.append(f"评审意见（评审员给出 {review.raw_score} 分，但任务明示要求未达标，按 {review.score} 分计；需 {threshold} 分）：")
+        else:
+            lines.append(f"评审意见（本次 {review.score} 分，需 {threshold} 分）：")
+        lines.extend(host_lines)
         for i, issue in enumerate(review.issues, 1):
             lines.append(f"{i}. {issue}")
         if review.suggestions:
@@ -381,7 +395,8 @@ REVIEW_TOOL_SCHEMA = {
 def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
                        threshold: int, tool_rounds: int = 0,
                        phase: str = PHASE_REVIEW, review_scope: str = "",
-                       work_mode: str = MODE_WORK_FIRST) -> str:
+                       work_mode: str = MODE_WORK_FIRST,
+                       measures: Optional[dict] = None) -> str:
     """评审/预检指令（ADR-0065/0066）：以用户消息形态落库（带标签），驱动评审回合。
 
     ``tool_rounds`` > 0 时在指令里明示本回合的工具调用上限——让模型据此规划
@@ -393,12 +408,17 @@ def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
     （分数仅供参考），且给**审查范围 + 工作台双路径**；复审同形但带阈值与达标判定。
     复审文案只由员工配置的 ``work_mode`` 决定；``review_scope`` 是所有员工都有的
     审查范围，不能用来推断工作模式。
+
+    ``measures``（ADR-0072）：宿主对任务明示要求的度量结果，渲染成
+    ``<host-measures>`` 段附在指令末尾；空 / None 则不附（机制静默）。
     """
     cap = (
         f"工具调用上限：本评审回合最多 {tool_rounds} 次工具调用（达到即强制结束，"
         "届时未调用 submit_review 视为评审失败）——请把调用留给核实，**尽早调用 submit_review 提交结果**。\n"
         if tool_rounds else ""
     )
+    hm = format_measures(measures) if measures else ""
+    hm_block = (f"\n{hm}\n" if hm else "")
     if phase == PHASE_PRE_REVIEW:
         return (
             f"<{PRE_REVIEW_TAG} skill=\"{skill}\">\n"
@@ -447,8 +467,86 @@ def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
         "**这是抽查不是审计**：核实 2–4 处即可，不要逐条核对每个数字。\n"
         "分析完成后**调用 submit_review 提交结果**——这是评审回合唯一被接受的结束方式。\n"
         f"{cap}"
+        f"{hm_block}"
         f"</{REVIEW_ORDER_TAG}>"
     )
+
+
+def format_measures(measures: dict) -> str:
+    """宿主度量 → 评审指令里的「宿主度量」段（ADR-0072 §7）。
+
+    明确要求未达标 → 声明「不得判为达标」；弹性 / 泛称只报事实；模糊要求
+    原话转述。检索量多一句「你无法也无需核实，不要自己去下载」。
+    """
+    m = reqs.Measures.from_payload(measures)
+    if not m.requirements:
+        return ""
+    lines: list[str] = ["<host-measures>", "宿主度量（任务明示要求，代码统计，你无需重复核实）："]
+    vague: list[str] = []
+    for r in m.requirements:
+        if r.tier == "vague":
+            vague.append(r.quote)
+            continue
+        if r.kind == "length" and m.length:
+            val = m.length["words"] if r.unit == "words" else m.length["cjk"]
+            unit = "词" if r.unit == "words" else "字"
+            files = "；".join(
+                f"{f['path']} {f.get('cjk', 0)}/{f.get('words', 0)}"
+                if "skipped" not in f else f"{f['path']}（{f['skipped']}）"
+                for f in (m.length.get("files") or [])
+            )
+            line = f"- 字数：{val:,} {unit}（{files}）。要求：{r.label}。"
+        elif r.kind == "sections" and m.sections:
+            s = m.sections
+            lv = " / ".join(f"{k} {v}" for k, v in (s.get("levels") or {}).items()) or "无标题"
+            hs = "；".join(f"{'#' * h[0]} {h[1]}" for h in (s.get("headings") or [])[:40])
+            line = (f"- 章节：{lv}。标题清单：{hs}。要求：{r.label}。"
+                    "（章节怎么数由你判断：通常指文档标题之下的主要分节，"
+                    "来源 / 附录是否计入按任务语义定。）")
+        elif r.kind == "sources" and m.sources:
+            s = m.sources
+            line = (f"- 已下载互联网资料：论文 {s['arxiv']} 篇、网页 {s['web']} 个，合计 {s['total']}。"
+                    f"要求：{r.label}。此数由宿主根据工具调用记录统计，"
+                    "**你无法也无需核实，不要自己去下载资料**。")
+        else:
+            continue
+        if r.tier == "strict" and r.label in m.unmet:
+            line += "**未达标，不得判为达标。**"
+        lines.append(line)
+    if vague:
+        lines.append("任务里另有未量化的要求，请你自行判断：" + "；".join(f"「{v}」" for v in vague) + "。")
+    lines.append("</host-measures>")
+    return "\n".join(lines)
+
+
+def rework_lines_from_measures(measures: Optional[dict]) -> list[str]:
+    """返工指令里的宿主度量行：只列**未达标的明确要求**，带实测值与差值。"""
+    m = reqs.Measures.from_payload(measures)
+    if not m or not m.unmet:
+        return []
+    out: list[str] = []
+    for r in m.requirements:
+        if r.tier != "strict" or r.label not in m.unmet:
+            continue
+        if r.kind == "length" and m.length:
+            val = m.length["words"] if r.unit == "words" else m.length["cjk"]
+            unit = "词" if r.unit == "words" else "字"
+            if r.max is not None and val > r.max:
+                out.append(f"【任务要求】{r.label}：实测 {val:,} {unit}，超出 {val - r.max:,} {unit}，请删减。")
+            elif r.min is not None and val < r.min:
+                out.append(f"【任务要求】{r.label}：实测 {val:,} {unit}，还差 {r.min - val:,} {unit}，请补足。")
+        elif r.kind == "sections" and m.sections:
+            s = m.sections
+            lv = " / ".join(f"{k} {v}" for k, v in (s.get("levels") or {}).items()) or "无标题"
+            out.append(f"【任务要求】{r.label}：实测主要分节 {s.get('top_content_count', 0)} 个"
+                       f"（各层 {lv}），请补足章节。")
+        elif r.kind == "sources" and m.sources:
+            s = m.sources
+            val = s["arxiv"] if r.unit == "arxiv" else s["web"] if r.unit == "web" else s["total"]
+            what = "篇论文" if r.unit == "arxiv" else "个网页" if r.unit == "web" else "份互联网资料"
+            out.append(f"【任务要求】{r.label}：实测 {val} {what}，还差 {r.min - val} {what}，"
+                       f"请用下载 / 抓取工具补足后再申报。")
+    return out
 
 
 def build_budget_warning(used: int, budget: int) -> str:
@@ -886,14 +984,20 @@ def validate_delivery_declaration(workdir: Path, data: dict) -> dict:
 
 
 class _SubmitDeliveryCatcher:
-    def __init__(self, store, session_id: str, workdir: Path):
+    def __init__(self, store, session_id: str, workdir: Path, on_declare=None):
         self.store, self.session_id, self.workdir = store, session_id, workdir
+        self.on_declare = on_declare
         self.result: Optional[dict] = None
 
     def __call__(self, **kw):
         if self.result is None:
             self.result = validate_delivery_declaration(self.workdir, kw)
             self.store.append_event(self.session_id, KIND_DELIVERY, self.result)
+            if self.on_declare is not None:
+                try:
+                    self.on_declare([d.get("path") for d in self.result["deliverables"] if d.get("path")])
+                except Exception:  # noqa: BLE001
+                    pass
         return json.dumps(self.result, ensure_ascii=False)
 
 
@@ -960,6 +1064,12 @@ class _TurnRunner:
         self.review_scope = review_scope
         self.work_mode = work_mode
         self.spent = 0
+        # ADR-0072：任务明示要求（仅先做后评）与全派活累计的互联网检索记录
+        self.requirements: list[reqs.Requirement] = (
+            reqs.parse_requirements(task) if work_mode == MODE_WORK_FIRST else []
+        )
+        self.source_tool_calls: list[dict] = []
+        self.declared: Optional[list[str]] = None
 
     async def work(self, message: str, ensure: bool = True):
         """工作/修复回合。``ensure=False`` 用于首轮（首条消息已由 dispatch 落库）。"""
@@ -970,13 +1080,58 @@ class _TurnRunner:
             provider=self.provider, model=self.model,
             tools=self.tools + [DELIVERY_TOOL_SCHEMA],
             handlers={**self.handlers, "submit_deliverables": _SubmitDeliveryCatcher(
-                self.store, self.session_id, self.workdir)},
+                self.store, self.session_id, self.workdir, on_declare=self._remember_declared)},
             skills_loader=self.skills_loader, system_extra=self.system_extra,
             interrupt=self.interrupt, tracer=self.tracer, max_tool_rounds=self.max_rounds,
             keep_tools_on_force=("submit_deliverables",),
         )
         self.spent += sum_usage(emitter.usages)
+        self._collect_sources(emitter)
         return outcome, emitter
+
+    def _remember_declared(self, paths: list[str]) -> None:
+        """记住员工最近一次申报的交付路径（ADR-0072 计数对象优先取申报文件）。"""
+        if paths:
+            self.declared = list(paths)
+
+    def _collect_sources(self, emitter) -> None:
+        """累计本回合的互联网下载 / 抓取调用（ADR-0072 检索量证据）。"""
+        if self.requirements and any(r.kind == "sources" for r in self.requirements):
+            calls = getattr(emitter, "tool_calls", None) or []
+            self.source_tool_calls.extend(
+                c for c in calls if isinstance(c, dict)
+                and (c.get("name") in reqs.ARXIV_DOWNLOAD_TOOLS or c.get("name") in reqs.WEB_FETCH_TOOLS)
+            )
+
+    async def _measure(self) -> Optional[dict]:
+        """评审前度量（worker 线程）。没有可度量要求 → None（机制静默）；
+        度量本身抛错 → 记为失败、评审照常（ADR-0072 §8）。"""
+        if not self.requirements or not any(
+                r.tier in reqs.MEASURABLE_TIERS for r in self.requirements):
+            return None
+        try:
+            m = await asyncio.to_thread(
+                reqs.measure, self.artifact_dir, self.workdir, self.requirements,
+                self.declared, self.source_tool_calls,
+            )
+            return m.to_payload()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[%s] host measurement failed: %s", self.session_id, e)
+            return {"requirements": [r.__dict__ for r in self.requirements],
+                    "length": None, "sections": None, "sources": None,
+                    "unmet": [], "error": f"度量失败：{type(e).__name__}"}
+
+    def _cap_if_unmet(self, result: ReviewResult, measures: Optional[dict]) -> ReviewResult:
+        """封顶兜底（ADR-0072 §1）：明确要求未达标时分数按阈值−1 计，保留模型原分。"""
+        if result.kind == "failed" or result.score is None or not measures:
+            return result
+        m = reqs.Measures.from_payload(measures)
+        if not m.unmet or result.score < self.threshold:
+            return result
+        result.raw_score = result.score
+        result.score = max(0, self.threshold - 1)
+        result.passed = False
+        return result
 
     async def review(self, phase: str = PHASE_REVIEW, ensure: bool = True) -> ReviewResult:
         """评审/预检回合：构造指令 → 落库 → 跑 → 取 submit_review 结果。
@@ -991,10 +1146,11 @@ class _TurnRunner:
         tools = self.tools + [{"name": "submit_review",
                                "description": REVIEW_TOOL_SCHEMA["description"],
                                "input_schema": REVIEW_TOOL_SCHEMA["input_schema"]}]
+        measures = await self._measure() if phase == PHASE_REVIEW else None
         order = build_review_order(
             self.review_skill, self.artifact_dir, self.task, self.criteria, self.threshold,
             self.review_rounds, phase=phase, review_scope=self.review_scope,
-            work_mode=self.work_mode,
+            work_mode=self.work_mode, measures=measures,
         )
         if ensure:
             self.store.ensure_message_user(self.session_id, order)
@@ -1043,14 +1199,17 @@ class _TurnRunner:
             return ReviewResult(
                 score=None, passed=False, kind="failed", phase=phase,
                 error=(f"{label}回合未调用 submit_review 就结束。{('错误：' + outcome.error) if outcome.error else '员工最后说：' + (emitter.get_full_text() or '（无）')[:300]}"),
+                measures=measures,
             )
         try:
             r = _review_result_from_input(catcher.result, self.threshold)
             r.phase = phase
             r.recovered_by_submission = recovered
-            return r
+            r.measures = measures
+            return self._cap_if_unmet(r, measures)
         except ValueError as e:
-            return ReviewResult(score=None, passed=False, kind="failed", phase=phase, error=str(e))
+            return ReviewResult(score=None, passed=False, kind="failed", phase=phase, error=str(e),
+                                measures=measures)
 
 
 def _pick_review_provider(cfg: dict, depth: str, provider, model):
