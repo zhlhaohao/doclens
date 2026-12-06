@@ -468,7 +468,6 @@ def swap_workdir(target: str) -> dict:
         try:
             # 停全部后台组件（幂等）；在途生成/孤儿任务由强引用保活跑完
             stop_mcp_client()
-            stop_mcp_server()
             stop_git_sync()
             stop_diary_worker()
             stop_vision_worker()
