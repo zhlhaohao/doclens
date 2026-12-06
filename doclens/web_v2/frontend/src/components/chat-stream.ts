@@ -2,6 +2,10 @@ import { LitElement, html, css, nothing } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import type { TimelineNode } from "../views/chat-timeline";
 import { ScrollJumpController, scrollJumpFabStyles } from "../utils/scroll-jump";
+import {
+  ChatTurnHopController,
+  TURN_HOP_TOP_GAP,
+} from "../utils/chat-turn-hop-controller";
 import { traceStepsOf } from "./chat-tool-trace";
 import "./chat-message";
 import { emptyStateStyles } from "../styles/empty-state-styles";
@@ -261,6 +265,11 @@ export class ChatStream extends LitElement {
    *  文案——任一条收起 → 「展开全部」，全部已展开 → 「收起全部」。 */
   private _traceExpanded = new Map<string, boolean>();
 
+  /** 回合跳转（Turn Hop，2026-12-06）：手机端两指同向滑动在回合间步进。
+   *  手势判定/锁定全在 controller；本组件只负责「算锚点 + 瞬跳 + 脱离粘滞」。
+   *  在 firstUpdated 里 addController 挂载（无字段持有——controller 经
+   *  ReactiveControllerHost 生命周期自管）。 */
+
   /** 粘滞态只读出口（测试/调试观测用；写状态仅经 scroll 事件与 scrollToBottom）。 */
   get pinned(): boolean {
     return this._pinned;
@@ -278,6 +287,8 @@ export class ChatStream extends LitElement {
     }
     this.addEventListener("keydown", this._onScrollKey);
     this._scrollJump.attach(this);
+    // 回合跳转：两指手势监听（移动端闸门在 controller 内）
+    this.addController(new ChatTurnHopController(this, (dir) => this.hopTurn(dir)));
   }
 
   disconnectedCallback() {
@@ -429,6 +440,57 @@ export class ChatStream extends LitElement {
       this._forceTimer = undefined;
     }
   };
+
+  /** 活段回合锚点：shadow 根直接子级的 user 消息（死段消息在 .rewind-dead
+   *  内、非直接子级，天然排除——已回退的提问不作停站）。
+   *  用 children 遍历而非 `:scope >`（jsdom 对 ShadowRoot 上的 :scope 选择器
+   *  支持不稳）。 */
+  turnAnchors(): HTMLElement[] {
+    const out: HTMLElement[] = [];
+    for (const child of Array.from(this.renderRoot.children)) {
+      if (
+        child instanceof HTMLElement &&
+        child.tagName.toLowerCase() === "chat-message" &&
+        child.getAttribute("role") === "user"
+      ) {
+        out.push(child);
+      }
+    }
+    return out;
+  }
+
+  /** 回合跳转落位（TurnHopController 回调）。dir=+1 下一回合 / -1 上一回合。
+   *  「本回合」= 视口顶所在回合的用户消息；中途下滑先回本回合起点（再滑
+   *  才到上一回合）；到头无动作。瞬跳、脱离贴底粘滞。 */
+  hopTurn(dir: -1 | 1): void {
+    const anchors = this.turnAnchors();
+    if (anchors.length === 0) return;
+    // 跳转视同用户主动滚动：脱离贴底粘滞 + 强制回底窗口作废
+    this._cancelForceBottom();
+    this._pinned = false;
+    const top = this.getBoundingClientRect().top;
+    const gaps = anchors.map((a) => a.getBoundingClientRect().top - top);
+    // 本回合 = 视口顶所在回合：最后一个「锚点顶边 ≤ 视口顶 + 容差」者
+    const tolerance = TURN_HOP_TOP_GAP + 4;
+    let current = -1;
+    for (let i = 0; i < gaps.length; i++) {
+      if (gaps[i] <= tolerance) current = i;
+      else break;
+    }
+    // 视口顶在首回合锚点之前：本回合按第 0 回合计
+    if (current < 0) current = 0;
+    let target: number;
+    if (dir < 0) {
+      // 上一回合：视口顶不在本回合起点（锚点在视口上方）→ 先回本回合起点
+      const atStart = gaps[current] >= -1 && gaps[current] <= tolerance;
+      target = atStart ? current - 1 : current;
+    } else {
+      target = current + 1;
+    }
+    // 到头：无动作
+    if (target < 0 || target >= anchors.length) return;
+    this.scrollTop += gaps[target] - TURN_HOP_TOP_GAP;
+  }
 
   private _onForceTick = (): void => {
     this._forceTimer = undefined;
