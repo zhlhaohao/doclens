@@ -76,6 +76,39 @@ def test_session_enrichment_returns_extra_fields_without_mutating_model(tmp_path
     assert not hasattr(summary, "assignment")
 
 
+def _plan(store, sql, params=()):
+    with store._conn() as conn:
+        return " | ".join(r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + sql, params))
+
+
+def test_origin_lookup_queries_use_indexes_not_full_scan(tmp_path):
+    """派活归属反查走索引，不随 session_items 增长退化为全表扫描（ADR-0068）。
+
+    find_event_by_payload = 幂等查找（每次 dispatch）；sessions_with_open_event
+    = 未结束派活（每个主会话回合结束 / 停止 / 删会话 / 清空历史都调）。
+    守的是**查询计划**而非索引存在——SQL 改写或 schema 漂移让优化器放弃
+    索引时在此失败，而不是等库变大后变慢才被发现。
+    """
+    store = _store(tmp_path)
+    find_sql = (
+        "SELECT session_id FROM session_items WHERE kind = ? AND "
+        "json_extract(payload, '$.origin_scope') = ? AND "
+        "json_extract(payload, '$.request_id') = ? ORDER BY seq ASC LIMIT 1"
+    )
+    find_plan = _plan(store, find_sql, ("assignment_start", "session:s1", "r1"))
+    assert "SCAN session_items" not in find_plan, find_plan
+    assert "idx_items_origin" in find_plan, find_plan
+
+    open_sql = (
+        "SELECT DISTINCT s.session_id FROM session_items s WHERE s.kind = ? "
+        "AND NOT EXISTS (SELECT 1 FROM session_items e "
+        "WHERE e.session_id = s.session_id AND e.kind = ?)"
+    )
+    open_plan = _plan(store, open_sql, ("assignment_start", "assignment_end"))
+    assert "SCAN session_items" not in open_plan, open_plan
+    assert "idx_items_kind" in open_plan, open_plan
+
+
 def test_inactive_extension_finish_is_noop(tmp_path):
     extension = EmployeeChatExtension()
     ctx = TurnContext(session_id="s1", message="x", slash_skill=None, history=[], store=_store(tmp_path))

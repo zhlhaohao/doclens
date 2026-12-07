@@ -267,6 +267,15 @@ CREATE TABLE IF NOT EXISTS session_items (
     created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_items_session ON session_items(session_id, seq);
+-- 来源作用域反查（ADR-0067/0068 派活归属）：find_event_by_payload（幂等查找）
+-- 与 sessions_with_open_event（未结束派活）此前对 session_items 全表扫描 +
+-- 逐行 json_extract；本表是全库最大表，随使用时长线性增长。
+CREATE INDEX IF NOT EXISTS idx_items_origin
+    ON session_items(json_extract(payload, '$.origin_scope'), kind);
+-- 按事件类型定位（sessions_with_open_event / mark_interrupted_on_startup 找
+-- 「有 start 无 end」的派活）：idx_items_origin 首列是 origin_scope 表达式，
+-- 只按 kind 过滤时用不上首列，需单独的 kind 索引。
+CREATE INDEX IF NOT EXISTS idx_items_kind ON session_items(kind);
 
 CREATE TABLE IF NOT EXISTS rewind_snapshots (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
