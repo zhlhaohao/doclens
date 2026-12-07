@@ -38,6 +38,12 @@ employee_presets/
     skills/
       code-review/SKILL.md            # 评审技能（预检/复审共用；合并上游三技能方法论）
       code-fix/SKILL.md               # 修复技能（新写——上游 code-reviewer 不改代码）
+  paperbanana/
+    employee.json                     # 学术配图（方法示意图走即梦生图 / 统计图走 matplotlib）
+    skills/
+      method-diagram/SKILL.md         # 工作技能：写描述 → 即梦生图 → inspect_image 审图 → 出候选
+      matplotlib-charts/SKILL.md      # 工作技能：统计图（与 researcher 共用同一文件）
+      review-diagram/SKILL.md         # 评审技能：四维红线 + 分层聚合 + 文档一致性
 ```
 
 技能为**单层单语（zh）**，与内部技能库（`~/.doclens/employee_skills/<名>/SKILL.md`）同构，
@@ -55,6 +61,7 @@ copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各�
 | 不适合员工模型 | fullstack-dev（要改用户代码树）、personal-assistant（对话助手形态，todo-followup 依赖 Pi Bot 工具） | 方法论可拆作对话技能或评审技能骨架 |
 | 暂缓 | presentation-designer | 技能核心是 Office 工具操作流程，md-only 下无意义 |
 | 不迁 | plugin-builder（Pi Bot 产品绑定）、general-assistant（空壳）、default（团队兜底） | |
+| **非 Pi Bot 来源** | paperbanana | 2026-12-07 新建，**不来自 `planify/roles/` 迁移**——按论文 arXiv 2601.23265（PaperBanana）的方法自建：图种分流（方法示意图走即梦生图 / 统计图走 matplotlib）、提示词规避数学符号（即梦渲染不了花体/下标/⊕⊗，纯文本标签实测 19/19 正确）、`inspect_image` 看图通道（ADR-0073）。真机验收 8 项全过，未达标的根因是即梦画不了细粒度箭头方向 |
 
 ## 环境相关字段（模板不能直接导入）
 
