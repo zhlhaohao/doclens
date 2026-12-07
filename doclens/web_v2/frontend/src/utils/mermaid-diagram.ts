@@ -79,10 +79,18 @@ function ensureInit(): Promise<void> {
         startOnLoad: false,
         securityLevel: "strict",
         theme: "default",
-        // 气泡宽度有限：图随容器收缩，不撑破布局
-        // （mermaid.useMaxWidth 语义：svg width=100%，按 viewBox 等比缩放）
-        flowchart: { useMaxWidth: true },
-        sequence: { useMaxWidth: true },
+        // 字号：mermaid 默认 16px 是在「宽画布」上排的。手机气泡只有 ~300px，
+        // 等比缩小后图被撑到极高、字相对气泡巨大（2026-12-07 用户反馈）。
+        // 降到 13px + 按容器宽度重排（见 renderMermaidBlocks 传 width），
+        // 让图在窄屏上重新折行而不是整体缩放。
+        themeVariables: {
+          fontSize: "13px",
+          fontFamily: 'var(--cortex-font, "Microsoft YaHei", sans-serif)',
+        },
+        // useMaxWidth:false → svg 用绝对宽度而非 width=100%+viewBox 缩放，
+        // 配合下面的 width 参数让 mermaid 按真实容器宽度排版
+        flowchart: { useMaxWidth: false, nodeSpacing: 28, rankSpacing: 32, padding: 8 },
+        sequence: { useMaxWidth: false, messageMargin: 24, actorMargin: 24 },
         // 模型偶尔写超大图；超限报错走降级而不是卡死
         maxTextSize: 90000,
         maxEdges: 600,
@@ -121,10 +129,29 @@ export async function renderMermaidBlocks(root: ParentNode): Promise<MermaidRend
   for (const block of blocks) {
     if (block.querySelector("svg")) continue;
     const raw = block.getAttribute("data-mermaid") ?? block.textContent ?? "";
-    const src = autoFixMermaid(raw);
+    let src = autoFixMermaid(raw);
     if (src !== raw) block.setAttribute("data-mermaid-fixed", src);
+    // 按容器真实宽度排版：mermaid 用容器宽度决定节点折行/换行，窄屏上
+    // 图会纵向拉长而不是整体缩小（后者字相对气泡巨大、图高不可读）。
+    // 容器宽度取不到（未布局/隐藏）时回退 640。
+    const width = Math.max(240, Math.round(block.clientWidth || 640));
+    // 窄屏把横向 flowchart 改纵向：TD 布局在手机宽度上可读性远好于 LR。
+    if (width < 420) {
+      src = src.replace(/^(flowchart)\s+(LR|RL)\b/im, "$1 TD");
+    }
     try {
-      const { svg } = await mermaid.render(`mmd-${Date.now()}-${seq++}`, src);
+      // 离屏容器：mermaid.render 第三参是「在其中渲染的容器」，会清空它并
+      // 依赖它的宽度做布局/文本测量。传真实宽度让 mermaid 在窄屏上重新折行，
+      // 而不是按宽画布排完再整体缩放（后者字相对气泡巨大、图高不可读）。
+      const host = document.createElement("div");
+      host.style.cssText = `position:absolute;left:-99999px;top:0;width:${width}px;visibility:hidden;`;
+      document.body.appendChild(host);
+      let svg: string;
+      try {
+        ({ svg } = await mermaid.render(`mmd-${Date.now()}-${seq++}`, src, host));
+      } finally {
+        host.remove();
+      }
       if (!block.isConnected) continue;
       block.innerHTML = svg;
       block.classList.remove("mermaid-error");
