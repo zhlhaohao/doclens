@@ -3,7 +3,7 @@
 三件事：
 1. 变体文本：剔除对话助手专属段、保留工具使用规则与环境信息；
 2. 默认路径零变化：``base_prompt="default"`` 时系统提示词与头部注入与此前逐字相同；
-3. minimal 路径：头部不注技能清单 / agent.md，临时文件目录随 ``scratch_dir``。
+3. minimal 路径：头部不注技能清单 / AGENTS.md，临时文件目录随 ``scratch_dir``。
 """
 
 import copy
@@ -143,7 +143,7 @@ def test_default_head_context_still_has_skills_and_default_tmp(tmp_path: Path):
 
 # ---------- 3. minimal 路径 ----------
 
-def test_minimal_agent_uses_minimal_prompt_and_skips_agent_md(tmp_path: Path):
+def test_minimal_agent_uses_minimal_prompt_and_skips_agents_md(tmp_path: Path):
     import asyncio
 
     provider = _TextProvider()
@@ -160,7 +160,7 @@ def test_minimal_agent_uses_minimal_prompt_and_skips_agent_md(tmp_path: Path):
     assert "TaskCreate" not in sys_prompt and "ask_user_question" not in sys_prompt
     assert "EMPLOYEE_RULES" in sys_prompt and "load_skill" in sys_prompt
 
-    # 头部注入：技能清单在、agent.md 段不在、临时目录指引在
+    # 头部注入：技能清单在、AGENTS.md 段不在、临时目录指引在
     ctx = next(m["content"] for m in history if CONTEXT_MARKER in str(m.get("content", "")))
     assert "demo-skill" in ctx
     assert "following context" not in ctx

@@ -343,7 +343,7 @@ class StreamingAgent:
             base_prompt: 基础提示词变体（``prompts.BASE_PROMPT_VARIANTS``）。
                 ``"default"`` = 现状；``"minimal"`` = 面向无人值守工作代理的
                 精简变体（剔除任务管理/技能加载/向人提问引导；头部注入同步
-                精简——不注技能清单与 agent.md）。未知值回落 default。
+                精简——不注技能清单与全局 AGENTS.md）。未知值回落 default。
             scratch_dir: 临时文件目录（可选，相对工作目录的路径）。指定后
                 头部注入的「临时文件」指引指向该目录而非默认的
                 ``<数据目录>/tmp/<session_id>/``——供宿主把工作代理的临时
@@ -467,13 +467,13 @@ class StreamingAgent:
 
         每轮 run_stream 开头调用；auto compact 把历史整体替换后也重新
         调用（压缩吃掉头部注入，本轮后续循环需要 KB 指导在场）。
-        内容三部分（均稳定部分）：skills 描述清单 + agent.md + 临时文件
+        内容三部分（均稳定部分）：skills 描述清单 + 全局 AGENTS.md + 临时文件
         工作区指引——已加载 skill body 不放这里（见
         _inject_loaded_skill_bodies）。
         """
         context_parts: List[str] = []
 
-        # 精简变体（无人值守工作代理）：不注 agent.md（交互式对话助手的用户
+        # 精简变体（无人值守工作代理）：不注 AGENTS.md（交互式对话助手的用户
         # 上下文）；技能清单仍注入——技能按需加载，清单是代理感知可用技能的
         # 唯一渠道（清单内容由宿主的 skills_loader 决定，宿主可按白名单过滤）。
         minimal = self.base_prompt == "minimal"
@@ -490,33 +490,29 @@ class StreamingAgent:
                     "</system-reminder>"
                 )
 
-        # 2. agent.md 内容（精简变体跳过：无人值守代理不需要用户级对话上下文）
-        agent_md_content = ""
+        # 2. 全局 AGENTS.md 内容（精简变体跳过：无人值守代理不需要用户级对话上下文）
+        # 只读家目录 ~/.{数据目录}/AGENTS.md（跨知识库通用的用户级指导）；
+        # 不读 {workdir}/.{数据目录}/ 下的同名文件——知识库级指导走宿主注入的
+        # CLAUDE.md/AGENTS.md（见 doclens.agent_prompt.kb_root_guidance）。
+        agents_md_content = ""
         if minimal:
             pass
         elif self.runtime and self.runtime.config.assets_dir:
-            agent_md_path = self.runtime.config.assets_dir / "agent.md"
-            if agent_md_path.exists():
-                agent_md_content = agent_md_path.read_text(encoding="utf-8")
+            # 框架 legacy REPL 装配（RuntimeManager）显式指定 assets 目录时，
+            # 只读该目录下的 AGENTS.md（doclens 官方装配根不传 assets_dir，不走此支）
+            agents_md_path = self.runtime.config.assets_dir / "AGENTS.md"
+            if agents_md_path.exists():
+                agents_md_content = agents_md_path.read_text(encoding="utf-8")
         else:
-            global_agent_md = Path.home() / data_dirname() / "agent.md"
-            workdir = "."
-            if self.config:
-                workdir = getattr(self.config, "workdir", ".")
-            local_agent_md = Path(workdir) / data_dirname() / "agent.md"
-            md_parts = []
-            if global_agent_md.exists():
-                md_parts.append(global_agent_md.read_text(encoding="utf-8"))
-            if local_agent_md.exists():
-                md_parts.append(local_agent_md.read_text(encoding="utf-8"))
-            if md_parts:
-                agent_md_content = "\n\n".join(md_parts)
+            global_agents_md = Path.home() / data_dirname() / "AGENTS.md"
+            if global_agents_md.exists():
+                agents_md_content = global_agents_md.read_text(encoding="utf-8")
 
-        if agent_md_content:
+        if agents_md_content:
             context_parts.append(
                 "<system-reminder>\n"
                 "As you answer the user's questions, you can use the following context:\n"
-                f"{agent_md_content}\n"
+                f"{agents_md_content}\n"
                 "</system-reminder>"
             )
 
@@ -652,7 +648,7 @@ class StreamingAgent:
         self._inject_head_context(messages, session_id)
         self._inject_loaded_skill_bodies(messages, session_id)
 
-        # 添加用户 query（纯文本，不含 skills/agent.md）。带图时构造为
+        # 添加用户 query（纯文本，不含 skills/AGENTS.md）。带图时构造为
         # Anthropic 块数组（image block 原生 / OpenAI-compat 由 provider 翻译）
         if images:
             blocks: List[Dict] = [
@@ -1349,7 +1345,7 @@ class StreamingAgent:
         清理消息历史，只保留 user 和 assistant 消息，过滤 tool 链。
 
         规则：
-        - user 消息：content 是字符串（系统注入的 skills/agent.md）保留，列表（tool_result）跳过
+        - user 消息：content 是字符串（系统注入的 skills/AGENTS.md）保留，列表（tool_result）跳过
         - assistant 消息：content 是字符串（纯文本回复）保留；
           列表为空（中断残留）跳过；列表中有 tool_use block 则跳过
 
@@ -1369,7 +1365,7 @@ class StreamingAgent:
             content = msg.get("content")
 
             if role == "user":
-                # user 消息：content 是字符串（系统注入的 skills/agent.md）保留
+                # user 消息：content 是字符串（系统注入的 skills/AGENTS.md）保留
                 if isinstance(content, str):
                     cleaned.append(msg)
                 elif isinstance(content, list) and not any(

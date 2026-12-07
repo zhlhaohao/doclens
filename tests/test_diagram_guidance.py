@@ -18,7 +18,7 @@ def _ctx(history: list) -> str:
 
 
 def test_default_variant_injects_diagram_guidance(tmp_path: Path):
-    """借 test_minimal_base_prompt 的最小装配：无技能/无 agent.md 也能跑通。"""
+    """借 test_minimal_base_prompt 的最小装配：无技能/无 AGENTS.md 也能跑通。"""
     import sys
     sys.path.insert(0, str(Path(__file__).parent))
     from test_minimal_base_prompt import _TextProvider, _agent  # noqa: F401

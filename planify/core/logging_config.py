@@ -47,7 +47,7 @@ _data_dirname: str = ".planify"
 def register_data_dirname(name: str) -> None:
     """宿主注入数据目录名（宿主在装配期调用，传 ".cortex"/".doclens"）。
 
-    必须在首次 data_dirname() 调用前完成（日志/agent.md/临时目录定位都依赖
+    必须在首次 data_dirname() 调用前完成（日志/AGENTS.md/临时目录定位都依赖
     它）；重复调用以最后一次为准（测试 monkeypatch 场景）。
     """
     global _data_dirname

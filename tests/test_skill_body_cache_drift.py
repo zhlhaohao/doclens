@@ -120,7 +120,7 @@ class FakeSkills:
 def _make_runtime(tmp_path):
     config = SimpleNamespace(
         workdir=tmp_path,
-        assets_dir=tmp_path / "assets",  # 不存在 → 不读 agent.md，环境隔离
+        assets_dir=tmp_path / "assets",  # 不存在 → 不读 AGENTS.md，环境隔离
     )
     return SimpleNamespace(
         config=config,
