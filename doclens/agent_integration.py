@@ -432,15 +432,10 @@ class CortexAgent:
         )
         register_external_tools(grep_tools, grep_handlers)
 
-        # --- 视觉审图工具注册（ADR-0073）---
-        # Agent 的 tool_result 通道只走字符串，图像进不了对话上下文；本工具在
-        # 宿主侧完成「图 → 文字」，让 Agent 能核实自己产出的图片。
-        from doclens.vision_tools import build_vision_tools
-
-        vision_tools, vision_handlers = build_vision_tools(
-            self.workdir, asm.kb_config
-        )
-        register_external_tools(vision_tools, vision_handlers)
+        # 视觉审图工具 inspect_image **不在这里注册**（ADR-0073 修订）：它只给
+        # 数字员工用，普通对话不需要也不应看到——主对话的模型本来就能直接
+        # 看图（用户上传的图片走 image block），绕道视觉模型反而多一次调用、
+        # 且拿到的是二手转述。员工侧注入见 employee_runner._build_vision_handlers。
 
         asm.run_subagent = self._make_run_subagent(asm)
 

@@ -332,6 +332,44 @@ def test_sum_usage_counts_only_new_input_output():
     assert er.sum_usage([]) == 0 and er.sum_usage([{"junk": 1}, "x"]) == 0
 
 
+def test_inspect_image_is_employee_only():
+    """inspect_image 只给数字员工，普通对话拿不到。
+
+    它不在全局工具注册（agent_integration 只注册 KB / grep 工具）——主对话
+    的模型本来就能直接看图（用户上传的图片走 image block），绕道视觉模型
+    反而多一次调用、且拿到的是二手转述。故只在员工 tools_allow 显式列出
+    时注入。
+    """
+    runtime_tools = [{"name": n} for n in (
+        "read_file", "grep", "glob", "write_file", "bash", "load_skill",
+        "search_kb", "read_document", "file_info", "kb_grep",
+    )]
+    wd = Path("/k")
+    art = Path("/k/wb")
+
+    # 白名单含它 → 注入 schema + handler
+    allow = set(er.resolve_tools(runtime_tools, ["read_file", "inspect_image"], []))
+    assert "inspect_image" in allow, "白名单显式要的工具即使全局未注册也要保留"
+    tools, handlers = er.build_vision_injection(allow, wd, art)
+    assert [t["name"] for t in tools] == ["inspect_image"]
+    assert list(handlers) == ["inspect_image"]
+
+    # 白名单不含 → 拿不到
+    other = set(er.resolve_tools(runtime_tools, ["read_file", "write_file"], []))
+    assert "inspect_image" not in other
+    assert er.build_vision_injection(other, wd, art) == ([], {})
+
+    # 白名单为空（= 全部工具）也不应意外拿到——它不在 runtime.tools 里
+    empty = set(er.resolve_tools(runtime_tools, [], []))
+    assert "inspect_image" not in empty
+    assert er.build_vision_injection(empty, wd, art) == ([], {})
+
+    # 黑名单能禁掉注入型工具
+    denied = set(er.resolve_tools(runtime_tools, ["inspect_image"], ["inspect_image"]))
+    assert "inspect_image" not in denied
+    assert er.build_vision_injection(denied, wd, art) == ([], {})
+
+
 def test_review_result_from_input():
     r = er._review_result_from_input({"score": 93.4, "issues": ["a", " "], "suggestions": ["s"],
                                       "checks": [{"name": "结构", "value": "齐全", "pass": True}, "bad"]}, 90)
