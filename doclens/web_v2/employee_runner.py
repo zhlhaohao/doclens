@@ -620,12 +620,22 @@ def build_budget_warning(used: int, budget: int) -> str:
 
 
 def sum_usage(usages: list[dict]) -> int:
-    """一次回合的 token 消耗（四字段全算不加权，与 usage 归一契约同口径）。"""
+    """一次回合的 token 消耗：**只算新消耗的 input + output**。
+
+    缓存字段（``cache_read_input_tokens`` / ``cache_creation_input_tokens``）
+    **不计入**——它们是同一段上下文被反复读取，不代表「在做新的贵的事」。
+    旧口径四字段全算会把缓存读取全额计入，虚假撑爆预算与结局卡数字
+    （2026-12-07 真机：实际新消耗 100 万，四字段口径报 1620 万）。
+
+    预算的目的是防失控，而失控的信号是新消耗的 token；cache_read 量再大
+    也不代表在做新的贵的事，用它当基准会误拦正常任务。``context_window``
+    占用仍按四字段（那是上下文长度语义，与消耗不同）。
+    """
     total = 0
     for u in usages or []:
         if not isinstance(u, dict):
             continue
-        for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"):
+        for k in ("input_tokens", "output_tokens"):
             v = u.get(k)
             if isinstance(v, (int, float)):
                 total += int(v)

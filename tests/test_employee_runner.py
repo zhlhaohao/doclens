@@ -319,9 +319,16 @@ def test_build_system_extra_names_work_skills():
     assert "首轮就按要求数量写够" not in rf
 
 
-def test_sum_usage_four_fields_unweighted():
+def test_sum_usage_counts_only_new_input_output():
+    """只算 input + output；缓存读取/写入不计入消耗。
+
+    2026-12-07 真机：PaperBanana 派活实际新消耗 100 万 token，四字段全算报
+    1620 万（cache_read 1520 万被全额计入），会把预算与结局卡数字虚假撑爆。
+    """
     assert er.sum_usage([{"input_tokens": 10, "cache_read_input_tokens": 5,
-                          "cache_creation_input_tokens": 2, "output_tokens": 3}]) == 20
+                          "cache_creation_input_tokens": 2, "output_tokens": 3}]) == 13
+    # 纯缓存读取不产生消耗
+    assert er.sum_usage([{"cache_read_input_tokens": 1_500_000}]) == 0
     assert er.sum_usage([]) == 0 and er.sum_usage([{"junk": 1}, "x"]) == 0
 
 

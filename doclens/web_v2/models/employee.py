@@ -36,7 +36,7 @@ DEFAULT_TOOL_ALLOWLIST: tuple[str, ...] = (
 
 DEFAULT_SCORE_THRESHOLD = 90
 DEFAULT_MAX_ITERATIONS = 5
-#: 消耗预算：一次派活的 token 上限（四字段全算）；0 = 不限
+#: 消耗预算：一次派活的 token 上限（只算 input + output 新消耗，缓存读取不计）；0 = 不限
 DEFAULT_TOKEN_BUDGET = 2_000_000
 #: 单回合工具调用上限（防一个回合内死循环）
 DEFAULT_MAX_TOOL_ROUNDS = 40
