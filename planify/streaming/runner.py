@@ -74,6 +74,29 @@ _IDENTICAL_ROUNDS_LIMIT = 3
 # StreamingConfig.parallel_safe_tools 注入；主循环不得按具体业务工具名特判。
 _PARALLEL_SAFE_TOOLS = frozenset({"read_file", "grep", "glob"})
 
+# 画图指引（2026-12-07）：头部注入，紧跟临时文件指引。两条出图路线——
+# 结构/关系图走 mermaid 围栏（宿主前端渲染成图，不落盘）；数据/统计图走
+# 脚本出 PNG 到会话临时目录，回答里用相对路径引用（宿主前端内联显示）。
+# 措辞中性：不假定具体宿主，不出现宿主名；图型白名单与 label 加引号是
+# 前端容错的「防」层——mermaid 没有执行环境，报错只能在前端，源头少错
+# 比事后送回模型修便宜得多。
+DIAGRAM_GUIDANCE = (
+    "<system-reminder>\n"
+    "# Diagrams\n\n"
+    "回答需要配图时按内容选路线：\n"
+    "- 结构 / 流程 / 时序 / 依赖关系 → 用 ```mermaid 围栏直接写在回答里"
+    "（前端会渲染成图）。只允许三种图型：flowchart、sequenceDiagram、mindmap。"
+    "节点 id 用英文或数字，显示文字用中文；文字含括号、逗号、冒号、引号等"
+    "特殊字符时**必须**用双引号包住，如 `A[\"检索 (FTS5)\"]`。不要写 `graph TD`，"
+    "用 `flowchart TD`。结构简单（少于 5 个节点）时直接用列表或表格，不必画图。\n"
+    "- 数据 / 函数 / 统计图（折线、柱状、散点、饼、热力图等）→ 写 python 脚本"
+    "到临时目录并用 matplotlib（`matplotlib.use(\"Agg\")`）出 PNG，保存在同一"
+    "临时目录；中文需设 `plt.rcParams[\"font.sans-serif\"] = [\"Microsoft YaHei\", "
+    "\"SimHei\"]` 防方块。回答里用 markdown 图片语法引用该 PNG 的**相对工作目录"
+    "路径**（即上面的临时目录路径），前端会直接内联显示；不要用绝对路径。\n"
+    "</system-reminder>"
+)
+
 
 def _poll_backoff_s(consecutive_polls: int, initial_s: float, max_s: float) -> float:
     """第 consecutive_polls 次连续纯轮询后的等待秒数（指数退避封顶 max_s）。
@@ -447,6 +470,10 @@ class StreamingAgent:
         # 该目录由宿主应用负责从索引/监控中排除并定期清理。
         if session_id:
             context_parts.append(self._scratch_files_guidance(session_id))
+            # 画图指引（2026-12-07）：交互式对话默认变体才注；minimal（无人值守
+            # 工作代理）有自己的出图规则，不叠加。
+            if not minimal:
+                context_parts.append(DIAGRAM_GUIDANCE)
 
         if context_parts:
             combined = "\n\n".join(context_parts)

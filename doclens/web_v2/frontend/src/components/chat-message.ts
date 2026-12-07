@@ -1,7 +1,9 @@
 import { LitElement, html, css, unsafeCSS } from "lit";
+import type { PropertyValues } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { sanitizeHtml } from "../utils/sanitize";
 import { createMathMarked } from "../utils/marked-math";
+import { renderMermaidBlocks } from "../utils/mermaid-diagram";
 // shadow DOM 隔离全局样式，KaTeX CSS 必须内联注入组件 styles（同 md-viewer）
 import katexStyles from "katex/dist/katex.min.css?inline";
 import type { ChatMessage, ToolStep } from "../state/types";
@@ -31,33 +33,13 @@ export function formatMsgTime(iso: string | undefined, now = new Date()): string
   return `${M}-${D} ${hh}:${mm}:${ss}`;
 }
 
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  })[c]!);
-}
-
 /** AI 气泡专用 marked 实例（模块级单例）。不能用全局 marked：
  *  其 KaTeX 扩展注册在 md-viewer.ensureMdConfigured()，只在打开过
  *  文档预览后才生效，聊天页不能依赖那个时序。 */
-const chatMarked = createMathMarked();
-/** 代码块复制钮（2026-11-25）：AI 气泡的围栏代码块右上角注入按钮，点击
- *  走 _onClick 事件委托（innerHTML 内容无法用 @click 模板绑定）。仅处理
- *  块级 code（indented / fenced），输出与 marked 默认 renderer 同构（转义
- *  口径一致）；inline code 走默认 renderer 不受影响。
- *  外包一层 .code-block 作定位锚：pre 自身 overflow-x 横向滚动，按钮若直接
- *  挂在 pre 内会随长行横向滚走。 */
-chatMarked.use({
-  renderer: {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    code(token: any) {
-      const lang = String(token.lang ?? "").match(/^\S+/)?.[0] ?? "";
-      const langAttr = lang ? ` class="language-${escapeHtml(lang)}"` : "";
-      const code = escapeHtml(String(token.text ?? "").replace(/\n$/, "")) + "\n";
-      return `<div class="code-block"><button class="code-copy" type="button" title="复制代码" aria-label="复制代码">复制</button><pre><code${langAttr}>${code}</code></pre></div>\n`;
-    },
-  },
-});
+const chatMarked = createMathMarked({ codeCopyBtn: true });
+/** 代码块复制钮（2026-11-25）：renderer 本体在 marked-math.makeCodeRenderer
+ *  （单源，含 mermaid 围栏分流）；这里只负责事件委托（innerHTML 内容无法用
+ *  @click 模板绑定）。 */
 
 @customElement("chat-message")
 export class ChatMessageEl extends LitElement {
@@ -218,6 +200,37 @@ export class ChatMessageEl extends LitElement {
       background: var(--cortex-surface-muted);
       padding: 0 3px;
       border-radius: var(--cortex-radius-sm);
+    }
+    /* mermaid 围栏（2026-12-07）：占位期显示源码（等宽小字），渲染后换成 svg。
+     * svg 由 mermaid 以 width=100% + viewBox 输出，随气泡等比缩放；超高时
+     * 纵向可滚，不撑破消息流。失败态保留源码 + title 带错误，红边提示。 */
+    .md-body .mermaid-block {
+      margin: 8px 0;
+      padding: 6px;
+      border-radius: var(--cortex-radius-md);
+      background: var(--cortex-surface-muted);
+      border: 1px solid var(--cortex-border-muted);
+      text-align: center;
+      overflow-x: auto;
+      max-height: 480px;
+    }
+    .md-body .mermaid-block svg {
+      max-width: 100%;
+      height: auto;
+      display: block;
+      margin: 0 auto;
+    }
+    .md-body .mermaid-block .mermaid-src {
+      margin: 0;
+      padding: 0;
+      background: transparent;
+      border: none;
+      text-align: left;
+      font-size: var(--cortex-fs-xs);
+      color: var(--cortex-text-muted);
+    }
+    .md-body .mermaid-block.mermaid-error {
+      border-color: var(--cortex-danger);
     }
     .md-body blockquote {
       border-left: 3px solid var(--cortex-primary);
@@ -451,9 +464,15 @@ export class ChatMessageEl extends LitElement {
     this.addEventListener("mouseleave", this._onHoverChange);
   }
 
-  updated() {
+  updated(changed: PropertyValues) {
     // 纯生成期秒表（P2 反馈）：占位期间计时，正文首 token / 生成结束即停
     this._syncElapsedTimer(this.generating);
+    // mermaid 围栏渲染：气泡 innerHTML 重建（content 流式增量 / 换消息）后
+    // 占位块的 svg 被冲掉，需重渲；renderMermaidBlocks 内部按「源码未变且
+    // 已有 svg」跳过，无围栏时零开销（一次 querySelector）。
+    if (changed.has("message") || changed.has("role")) {
+      void this._renderMermaid();
+    }
     // 图片预览 dialog：showModal 进 top-layer（center + backdrop + ESC 关闭）。
     // open 状态由 _imgPreview 驱动：非 null 且尚未 open 时唤起；close 事件回落。
     const dlg = this.renderRoot.querySelector<HTMLDialogElement>("dialog.img-preview-dialog");
@@ -479,6 +498,13 @@ export class ChatMessageEl extends LitElement {
     this.removeEventListener("mouseenter", this._onHoverChange);
     this.removeEventListener("mouseleave", this._onHoverChange);
     this._copiedFlash.dispose();
+  }
+
+  private _renderMermaid(): void {
+    // 高度变化不用额外通知：chat-stream 的窗口内定时贴底已覆盖「子组件
+    // 异步长高」场景（见其 updated 注释）。在途回填前校验块仍 isConnected
+    // （在 renderMermaidBlocks 内），组件卸载后自然丢弃。
+    void renderMermaidBlocks(this.renderRoot);
   }
 
   private _onHoverChange = (e: MouseEvent): void => {

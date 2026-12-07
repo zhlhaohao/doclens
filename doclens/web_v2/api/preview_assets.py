@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import FileResponse
 
+from doclens.config import data_dirname
 from doclens.index_manager import IndexManager
 from doclens.web_v2.api.errors import CortexAPIError
 from doclens.web_v2.api.files_browse import (
@@ -127,6 +128,38 @@ def preview_raw(
     if ext not in IMAGE_EXTENSIONS:
         raise CortexAPIError(400, "NOT_AN_IMAGE", f"非图像文件: {path}")
     if not full.exists() or not full.is_file():
+        raise CortexAPIError(404, ERR_FILE_NOT_FOUND, f"文件不存在: {path}")
+    media_type = EXT_TO_MEDIA.get(ext.lstrip("."), "application/octet-stream")
+    return FileResponse(path=str(full), media_type=media_type)
+
+
+@router.get("/preview/tmp")
+def preview_tmp(
+    path: str = Query(..., description="会话临时目录内的图像相对路径"),
+    idx: IndexManager = Depends(get_index_manager),
+):
+    """返回 AI 会话临时工作区（``<数据目录>/tmp/``）内图像文件的字节流。
+
+    背景：AI 写脚本出图（matplotlib 等）落在会话临时目录，气泡用 markdown
+    图片语法引用。该目录在数据目录下，被点文件保护与 raw 端点的常规解析
+    双重拦截——本端点开一条**范围锁死**的侧门，而不是放宽 raw。
+
+    安全面（比 raw 更窄）：
+    - 解析后必须落在 ``<数据目录>/tmp/`` 子树内（safe_resolve + relative_to
+      双重校验，防 ``..`` 穿越到 index.db / sessions.db）；
+    - 仅图像扩展名白名单（IMAGE_EXTENSIONS），其余 400；
+    - 只读 GET，不提供写入口。
+    """
+    tmp_root = safe_resolve(Path(idx.search_path), f"{data_dirname()}/tmp")
+    full = safe_resolve(tmp_root, path)
+    try:
+        full.relative_to(tmp_root)
+    except ValueError:
+        raise CortexAPIError(404, ERR_FILE_NOT_FOUND, "路径越权")
+    ext = full.suffix.lower()
+    if ext not in IMAGE_EXTENSIONS:
+        raise CortexAPIError(400, "NOT_AN_IMAGE", f"非图像文件: {path}")
+    if not (full.exists() and full.is_file()):
         raise CortexAPIError(404, ERR_FILE_NOT_FOUND, f"文件不存在: {path}")
     media_type = EXT_TO_MEDIA.get(ext.lstrip("."), "application/octet-stream")
     return FileResponse(path=str(full), media_type=media_type)
