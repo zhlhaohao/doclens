@@ -1,0 +1,50 @@
+# 数字员工看图能力：新增宿主工具 `inspect_image`（而非改 planify 核心循环）
+
+数字员工需要「看」自己产出的图片（方法示意图、图表）。新增宿主工具 `inspect_image(path, question)`：在宿主侧把图片交给已配置的视觉模型，把**文字评价**返回给员工。**不改** planify 的 `tool_result` 通道。
+
+## 背景：为什么员工看不见图
+
+`planify/streaming/runner.py` 的工具结果只走字符串通道：
+
+```python
+results.append({
+    "type": "tool_result",
+    "tool_use_id": tool_use_id,
+    "content": output_str,          # ← 永远 str
+    "is_error": is_error,
+})
+```
+
+其上方注释明确这是**有意约束**：`is_error` 与 web 端 DB 回放块同形同序，跨轮请求逐字节一致，**prompt 前缀缓存不被回放差异打断**。
+
+宿主的视觉能力存在于别处：`doclens/vision_client.py`（OpenAI-compat / Anthropic 双协议统一入口，供 `vision_worker` 文档转写与 `diary_worker` 照片描述使用）+ `config.py` 的 `vision_protocol` / `vision_api_key` / `vision_model` / `vision_base_url`。**这些通道不经过对话运行时**。
+
+结果：图片能落盘成产物（PNG 是既有能力，结局卡已渲染缩略图墙），但员工与评审员都**读不到图里的内容**——`read_file` 读 PNG 只吐二进制垃圾。论文一（PaperBanana）的 Critic 闭环、四维评测全部建立在「看图」上，此路不通则方法示意图的员工形态不成立。
+
+## 决策
+
+新增 `doclens/vision_tools.py`，与 `kb_tools.py` / `grep_tools.py` 同构（`build_vision_tools` 返回 `(tools, handlers)`，`agent_integration.py` 注册）。工具内部：读文件 → `vision_client.encode_image` → `vision_client.call_vision` → 返回文字评价。
+
+不变量：
+
+- **只读**：不写任何文件，不进 `is_writing_tool` 的写入语义（员工写入边界不因此扩大）。
+- **路径边界**：相对路径先按 workdir、再按 artifact_dir 解析（与 `validate_delivery_declaration` 同口径），解析后必须在 workdir 之内，越界一律拒绝；扩展名白名单（`.png/.jpg/.jpeg/.webp/.gif/.bmp`）。
+- **失败不静默**：视觉端点失败返回可读文本并明示「不要据此判断图片质量」；`vision_api_key` 未配置返回配置指引——**绝不把「调用失败」伪装成「图没问题」**。
+- **返回带出处与免责**：标注评价来自视觉模型转述，不是员工自己看到的画面。
+- **rubric 不焊进工具**：工具只做「图 → 文字」，评什么由调用者的 `question` 决定；四维标准写在员工 `review_criteria` 与评审技能里（配置级可改，不动代码）。
+
+## Considered Options（被否方案）
+
+- **改 planify 让 `tool_result` 支持图像块**：真正的视觉闭环，但动的是核心循环。代价：① 需给工具加「返回图像」的能力标识并限定生效范围；② content 从 `str` 变为 `str | list[dict]`，要重新审视「跨轮请求逐字节一致」的 prefix cache 约束；③ 风险外溢到**所有会话**（不只是数字员工）。收益集中在一个新员工，不划算。
+- **员工用 bash 直接调视觉 API**：员工自管 key / base64 / 错误重试，是给自驱循环增加失败面；且绕开宿主已封装好的双协议分流。
+- **不给员工看图能力，退到 generate-and-select**：论文作者的实际用法（「we generated multiple candidates and manually selected the best one」），可作兜底，但员工价值降为「出候选 + 人工挑」，且评审无法对图像质量把关。
+- **把 rubric 固化进工具（专用评审工具）**：本轮实测已证明评价重点会变（即梦文字渲染短板导致「变量必须花体斜体」这条标准要删），工具越薄改动越省。
+- **塞进 `kb_tools.py`**：`inspect_image` 不查索引、不属知识库职责，混进去污染模块边界。
+
+## Consequences
+
+- 新增 `doclens/vision_tools.py`（`INSPECT_IMAGE_TOOL` schema + `build_vision_tools` + `handle_inspect_image`）；`agent_integration.py` 在 grep 工具注册后追加注册。
+- 员工配置 `tools_allow` 加 `inspect_image`；评审技能用它看图，工作技能用它自筛候选。
+- **视觉模型成为数字员工的依赖**：`vision_*` 未配置时工具返回配置指引，员工与评审须如实报告「未经视觉核验」（写进技能铁律），不得凭「调用成功」交付。
+- 员工拿到的是**二手描述**，判断精度取决于视觉模型——链路形态与论文的 Critic（看图后输出文字批评）一致，但精度上限受限于视觉模型。
+- 实测（2026-12-07，GLM-5.4-Pro 视觉预设）：结构化示意图 6 项全准；第二轮能读出花体变量、$\oplus$/$\otimes$、逐条箭头起止方向、图标题画进图里、框内词数（11 词判定准确），并**主动指出未被询问的设计缺陷**（红色箭头配色不一致、运算符悬空无含义、黄框孤立无连线）。
