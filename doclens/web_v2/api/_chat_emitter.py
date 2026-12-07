@@ -34,6 +34,7 @@ from ._chat_events import (
     fallback_event,
     interject_ack_event,
     interject_report_event,
+    progress_event,
     thinking_event,
     toast_event,
     tool_call_event,
@@ -105,13 +106,19 @@ class ChatEventEmitter(EventEmitter):
     THINKING_TAIL_CHARS = 4096
 
     #: 缓存失效判定阈值（仅当轮 SSE 标记用，不落库）。
-    #: - 基线下限：上一轮末尾总输入低于此值时前缀太短，缓存命中与否都无
-    #:   统计意义（GLM 官方建议重复前缀 ≥500 token 才可能命中），不判定。
-    CACHE_BASELINE_MIN = 2000
-    #: - 命中率上限：本轮首次调用的 cache_read 占比低于此值即判失效。
-    #:   留出余量——厂家异步生效（GLM）与前缀单元机制（DeepSeek）会给出
-    #:   偏低但非零的命中，阈值取 10% 而非 0。
-    CACHE_HIT_RATIO_MAX = 0.10
+    #: - 命中率上限：本轮首次调用的 cache_read 占比**不高于**此值即判失效。
+    #:   2026-12-07 按全会话库 442 个轮首样本的分布定 15%：真失效的残留命中
+    #:   （GLM 公共前缀片段）上界实测 15.5%，而下一个大簇是 49.5–50.0%
+    #:   （上下文 >128K 的「半命中」形态，**不是失效**，不得标记），
+    #:   15% 与之留 34 个百分点安全边际。
+    CACHE_HIT_RATIO_MAX = 0.15
+    #: - 基线下限：上一轮末尾总输入低于此值不判定。四家真机探针
+    #:   （2026-12-07）：同长 ~3.5K 前缀立即重发，Kimi/DeepSeek/MiniMax 命中
+    #:   95–99.7%，**GLM 仍 0%**（缓存异步生效，短前缀来不及落盘）；DB 里
+    #:   GLM 95%+ 命中样本全是 8 万–10 万 token 长前缀。各家最小命中门槛
+    #:   不同，取 GLM 实测下限 8 万——短会话一律不判，消除「短前缀 GLM
+    #:   被误标为缓存已冷」的已知偏差。
+    CACHE_BASELINE_MIN = 80_000
 
     def _maybe_judge_cache_miss(self, usage_ev: dict) -> None:
         """本轮首次调用的 usage 到达后判定前缀缓存是否失效，失效则推 cache_miss。
@@ -121,11 +128,13 @@ class ChatEventEmitter(EventEmitter):
         2. 有基线（上一轮末尾总输入）且 ≥ CACHE_BASELINE_MIN；
         3. 本轮未自己改过前缀（压缩/回退/技能体注入或改写）——那类 miss 与
            厂家 TTL 无关，标记会误导成「缓存过期」；
-        4. 首次调用总输入 > 0。
+        4. 首次调用总输入 > 0，且命中率 ≤ CACHE_HIT_RATIO_MAX。
 
-        厂家未上报缓存字段（三项 cache 相关全为 0 且 input 占比近 100%）时
-        无法区分「缓存全冷」与「端点不支持」，按 no_cache_field 标记——
-        前端据此显示「端点未上报缓存字段」而非断言失效。
+        **不做「端点未上报缓存字段」推断**：曾按 read==0 ∧ creation==0 判为
+        no_cache_field，2026-12-07 实测误判——GLM /anthropic 端 creation 恒 0
+        （无写缓存计数），首次调用零命中时两字段全 0 与「没字段」形态相同，
+        而同轮第二次调用立刻命中 98%，证明端点完全支持缓存。单次调用无法
+        区分二者，一律按 expired 标记；reason 字段保留供前端文案分支。
         """
         if self._cache_judged:
             return
@@ -142,17 +151,15 @@ class ChatEventEmitter(EventEmitter):
         if total <= 0:
             return
         ratio = cache_read / total
-        if ratio >= self.CACHE_HIT_RATIO_MAX:
+        if ratio > self.CACHE_HIT_RATIO_MAX:
             return
-        # 三项 cache 字段全 0：端点可能根本没实现缓存（或代理不透传字段）
-        reason = "no_cache_field" if (cache_read == 0 and creation == 0) else "expired"
         self._push(
             cache_miss_event(
                 hit_ratio=ratio,
                 cache_read=cache_read,
                 total_input=total,
                 baseline_input=baseline,
-                reason=reason,
+                reason="expired",
             )
         )
 
@@ -325,6 +332,17 @@ class ChatEventEmitter(EventEmitter):
                         dropped = self._thinking_buf.pop(0)
                         self._thinking_chars -= len(dropped)
                 self._push(thinking_event(delta))
+
+        elif event.event_type == StreamEventType.PROGRESS:
+            # 生成进度心跳（2026-12-07）：长生成期间按时间节流直推 SSE，
+            # 纯展示层存活信号——不积累不落库（刷新后消失）。
+            self._push(
+                progress_event(
+                    tokens=int(event.data.get("tokens", 0) or 0),
+                    elapsed_sec=float(event.data.get("elapsed_sec", 0.0) or 0.0),
+                    phase=str(event.data.get("phase", "generating") or "generating"),
+                )
+            )
 
     # ---- EventEmitter 协议定制（其余便捷方法用协议默认实现） ----
 

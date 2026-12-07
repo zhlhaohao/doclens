@@ -34,6 +34,9 @@ class StreamEventType(Enum):
     NOTICE = "notice"
     # 思考流增量（模型内部推理文字，被动接收非对话事实，宿主流式展示用）
     THINKING = "thinking"
+    # 生成进度心跳（长思考/长生成期间的存活信号，宿主流式占位展示用；
+    # 携带累计估算 token 数与阶段，避免长静默看起来像卡死）
+    PROGRESS = "progress"
 
 
 @dataclass
@@ -278,6 +281,37 @@ class EventEmitter(Protocol):
         """
         await self.emit(
             StreamEvent(event_type=StreamEventType.THINKING, data={"delta": delta})
+        )
+
+    async def emit_progress(
+        self, tokens: int, elapsed_sec: float, phase: str = "generating"
+    ) -> None:
+        """发射生成进度心跳（长思考/长生成期间的存活信号）。
+
+        动机（2026-12-07 事故）：一次调用生成了 7.7 万 token（几乎全是
+        thinking），耗时十几分钟，而 thinking 增量在多数端点不透传（Anthropic
+        协议 thinking 块仅偶发），正文又缓冲到 done 才推——用户界面十几分钟
+        近乎静止，误判为系统挂起。本事件按时间节流发射，携带**累计估算**
+        token 数，让宿主能显示「已生成 N tokens · M 秒」。
+
+        不是对话事实，不进任何落库通道；宿主仅流式期间展示。
+
+        Args:
+            tokens: 本次调用已生成的累计估算 token 数（output_tokens 实测或
+                增量估算，见 runner 的 _ProgressTicker）
+            elapsed_sec: 本次调用已耗时（秒）
+            phase: "generating"（生成中）/ "thinking"（推理中，仅当端点透传
+                thinking 时区分；默认 generating）
+        """
+        await self.emit(
+            StreamEvent(
+                event_type=StreamEventType.PROGRESS,
+                data={
+                    "tokens": int(tokens),
+                    "elapsed_sec": round(float(elapsed_sec), 1),
+                    "phase": phase,
+                },
+            )
         )
 
     async def emit_notice(

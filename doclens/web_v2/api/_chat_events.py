@@ -116,15 +116,32 @@ class InterjectReportEvent(TypedDict):
 class CacheMissEvent(TypedDict):
     """本轮首次 LLM 调用判定「前缀缓存已失效」（仅当轮 SSE，不落库）。
 
-    判定源 = 厂家返回的 usage：本轮首次调用的 cache_read 占比远低于预期，
+    判定源 = 厂家返回的 usage：本轮首次调用的 cache_read 占比极低，
     且上一轮末尾总输入足够大（缓存本该命中）。排除「我们自己改了前缀」
-    的场景（压缩 / 回退 / 技能体注入或改写），那类 miss 与厂家 TTL 无关。"""
+    的场景（压缩 / 回退 / 技能体注入或改写），那类 miss 与厂家 TTL 无关。
+    reason 目前恒为 "expired"（曾按 cache 字段全零推断 no_cache_field，
+    GLM 实测误判后移除；字段保留供前端文案分支）。"""
     type: str  # "cache_miss"
     hit_ratio: float  # 本轮首次调用的 cache_read ÷ 总输入
     cache_read: int
     total_input: int
     baseline_input: int  # 上一轮末尾总输入（判定基线）
-    reason: str  # "expired" | "no_cache_field"（厂家未上报缓存字段）
+    reason: str  # "expired"（"no_cache_field" 已废弃，不再产生）
+
+
+class ProgressEvent(TypedDict):
+    """生成进度心跳（2026-12-07）：长思考/长生成期间的存活信号，仅当轮 SSE。
+
+    事故背景：一次调用生成 7.7 万 token（几乎全是 thinking）耗时十几分钟，
+    而多数端点不透传 thinking 增量、正文又缓冲到 done 才推——界面近乎静止，
+    用户误判系统挂起并插话。本事件按时间节流（runner 默认 3s）发射。
+
+    tokens 是**估算**（已收增量字符数 ÷4），真实 output_tokens 调用结束才由
+    usage 给出——但足以传达「在动、动了多少」。"""
+    type: str  # "progress"
+    tokens: int
+    elapsed_sec: float
+    phase: str  # "generating" | "thinking"
 
 
 class FallbackEvent(TypedDict, total=False):
@@ -143,14 +160,14 @@ class FallbackEvent(TypedDict, total=False):
 ChatQueueEvent = Union[
     TokenEvent, ToolCallEvent, ToolResultEvent, AskEvent, ToastEvent, ErrorEvent,
     UsageEvent, DoneEvent, ThinkingEvent, InterjectAckEvent, InterjectReportEvent,
-    UserSeqEvent, FallbackEvent, CacheMissEvent,
+    UserSeqEvent, FallbackEvent, CacheMissEvent, ProgressEvent,
 ]
 
 #: 消费侧已知的全部事件类型（未知类型应记 warning，不得静默丢弃）
 KNOWN_EVENT_TYPES = frozenset(
     {"token", "tool_call", "tool_result", "ask", "toast", "compact", "error", "usage",
      "done", "thinking", "interject_ack", "interject_report", "user_seq", "fallback",
-     "cache_miss"}
+     "cache_miss", "progress"}
 )
 
 
@@ -255,6 +272,16 @@ def cache_miss_event(
         "total_input": int(total_input),
         "baseline_input": int(baseline_input),
         "reason": reason,
+    }
+
+
+def progress_event(tokens: int, elapsed_sec: float, phase: str = "generating") -> ProgressEvent:
+    """生成进度心跳（仅当轮 SSE，不落库——长生成期间给界面存活信号）。"""
+    return {
+        "type": "progress",
+        "tokens": int(tokens),
+        "elapsed_sec": round(float(elapsed_sec), 1),
+        "phase": phase,
     }
 
 

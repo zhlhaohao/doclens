@@ -90,6 +90,14 @@ export function applyStreamEvent(messages: ChatMessage[], ev: ChatStreamEvent): 
     if (last.content !== "") return messages;
     return [...head, { ...last, thinking: (last.thinking ?? "") + ev.delta }];
   }
+  if (ev.type === "progress") {
+    // 生成进度心跳（2026-12-07）：长生成期间给占位气泡存活信号。
+    // 正文已开始即不再更新（同 thinking 的撤下语义）。
+    if (last.content !== "") return messages;
+    return [...head, { ...last, progress: {
+      tokens: ev.tokens, elapsed_sec: ev.elapsed_sec, phase: ev.phase,
+    } }];
+  }
   if (ev.type === "tool_call") {
     const step: ToolStep = { tool_use_id: ev.tool_use_id, name: ev.name, input: ev.input, status: "running" };
     return [...head, { ...last, tool_steps: [...(last.tool_steps ?? []), step] }];

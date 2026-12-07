@@ -32,6 +32,7 @@ export type ChatStreamEvent =
     }
   | { type: "user_seq"; seq: number }
   | { type: "cache_miss"; hit_ratio: number; cache_read: number; total_input: number; baseline_input: number; reason: "expired" | "no_cache_field" }
+  | { type: "progress"; tokens: number; elapsed_sec: number; phase: "generating" | "thinking" }
   | { type: "done"; reason?: string }
   | { type: "error"; detail: string };
 
@@ -190,6 +191,17 @@ export async function* chatStream(
           total_input: Number(d.total_input ?? 0),
           baseline_input: Number(d.baseline_input ?? 0),
           reason: d.reason === "no_cache_field" ? "no_cache_field" : "expired",
+        };
+      }
+    } else if (ev.event === "progress") {
+      // 生成进度心跳（2026-12-07）：长生成期间给占位气泡存活信号
+      const d = parseData("progress", ev.data);
+      if (d) {
+        yield {
+          type: "progress",
+          tokens: Number(d.tokens ?? 0),
+          elapsed_sec: Number(d.elapsed_sec ?? 0),
+          phase: d.phase === "thinking" ? "thinking" : "generating",
         };
       }
     } else if (ev.event === "done") {

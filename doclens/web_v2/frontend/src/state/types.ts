@@ -72,6 +72,10 @@ export interface ChatMessage {
    *  仅「思考中」占位阶段展示（双行尾部滑窗），正文首 token 到达即
    *  停止更新并随占位撤下；不落库，刷新后不存在。 */
   thinking?: string;
+  /** 生成进度心跳（2026-12-07）：长思考/长生成期间的存活信号——ephemeral，
+   *  仅占位阶段展示「已生成 N tokens · M 秒」，正文首 token 到达即撤；
+   *  不落库，刷新后不存在。tokens 是估算值（增量字符数 ÷4）。 */
+  progress?: { tokens: number; elapsed_sec: number; phase: "generating" | "thinking" };
   /** 对话图片（ADR-0034）：user 消息的 images 平级数组（后端 payload 原样），
    *  渲染为气泡内缩略图行；无图消息无此字段（旧数据零兼容负担）。 */
   images?: { data: string; media_type: string }[];

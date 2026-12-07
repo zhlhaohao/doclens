@@ -13,6 +13,7 @@ import enum
 import json
 import logging
 import threading
+import time
 import uuid
 from contextlib import aclosing
 from pathlib import Path
@@ -225,6 +226,60 @@ def _refresh_or_insert_context(
             return
     messages.insert(0, {"role": "user", "content": new_content})
     messages.insert(1, {"role": "assistant", "content": "Noted."})
+
+
+class ProgressTicker:
+    """生成进度心跳（2026-12-07）：长生成期间按时间节流发 progress 事件。
+
+    公共类（模块级非下划线）：测试与宿主可复用，见 CLAUDE.md 规则 2。
+
+    事故背景：一次调用生成 7.7 万 token（几乎全是 thinking）耗时十几分钟，
+    而多数端点不透传 thinking 增量、正文又缓冲到 done 才推——界面近乎静止，
+    用户误判系统挂起并插话。本 ticker 让宿主能显示「已生成 N tokens · M 秒」。
+
+    口径说明：
+    - tokens 是**估算**（已收增量字符数 ÷4，ASCII 口径，与 estimate_tokens
+      同量级），真实 output_tokens 调用结束才由 usage 给出——但足以传达
+      「在动、动了多少」的存活信号；
+    - **时间节流**（默认 3s）：只在「距上次发射 ≥ interval」时发，事件量与
+      生成长度无关，长生成也不会刷爆 SSE；
+    - emitter 无 emit_progress（旧宿主/鸭子类型）时静默跳过；
+    - 首个事件不立即发（避免短调用白推一条）——只有累计到 interval 才发。
+    """
+
+    __slots__ = ("_emitter", "_interval", "_chars", "_t0", "_last", "_phase")
+
+    def __init__(self, emitter: Any, interval: float = 3.0) -> None:
+        self._emitter = emitter
+        self._interval = interval
+        self._chars = 0
+        self._t0 = time.monotonic()
+        self._last = self._t0
+        self._phase = "generating"
+
+    async def feed(self, n_chars: int, phase: str = "generating") -> None:
+        """累加增量字符数；达到节流间隔则发一次 progress。"""
+        if n_chars <= 0:
+            return
+        self._chars += n_chars
+        if phase != self._phase:
+            self._phase = phase
+        now = time.monotonic()
+        if now - self._last < self._interval:
+            return
+        self._last = now
+        emit = getattr(self._emitter, "emit_progress", None)
+        if emit is None:
+            return
+        try:
+            await emit(
+                tokens=max(1, self._chars // 4),
+                elapsed_sec=now - self._t0,
+                phase=self._phase,
+            )
+        except Exception:  # noqa: BLE001
+            # 进度心跳是纯展示层信号，绝不能因宿主实现问题中断主流程
+            pass
 
 
 class StreamingAgent:
@@ -1422,6 +1477,11 @@ class StreamingAgent:
         cur_stop_reason = "end_turn"
         cur_text = ""
         self._streamed_text = ""
+        # 生成进度心跳（2026-12-07）：长思考/长生成期间按时间节流发 progress，
+        # 避免「十几分钟无任何事件 → 用户误判系统挂起」。估算 token 数 =
+        # 已收 text/thinking/tool 参数增量长度 ÷4（ASCII 口径，与 estimate_tokens
+        # 同量级）；真实 output_tokens 在调用结束才由 usage 给出。
+        progress_ticker = ProgressTicker(self.emitter, interval=3.0)
         async with aclosing(
             self.provider.astream(
                 messages=messages,
@@ -1477,6 +1537,7 @@ class StreamingAgent:
                         block_text_parts.setdefault(index, []).append(text)
                         # 发射文本事件
                         await self.emitter.emit_text(text, is_end=False)
+                        await progress_ticker.feed(len(text))
                     elif event.thinking_delta:
                         # 思考流增量（2026-10-05）：getattr 防御鸭子类型 emitter
                         # （旧宿主未实现 emit_thinking 时静默跳过，协议默认
@@ -1484,11 +1545,13 @@ class StreamingAgent:
                         emit_thinking = getattr(self.emitter, "emit_thinking", None)
                         if emit_thinking is not None:
                             await emit_thinking(event.thinking_delta)
+                        await progress_ticker.feed(len(event.thinking_delta), phase="thinking")
                     elif event.input_json_delta:
                         # 工具参数增量
                         if index in self._tool_call_states:
                             state = self._tool_call_states[index]
                             state.append_chunk(event.input_json_delta)
+                        await progress_ticker.feed(len(event.input_json_delta))
 
                 elif event_type == "content_block_stop":
                     index = event.block_index

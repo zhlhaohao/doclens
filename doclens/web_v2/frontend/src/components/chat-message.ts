@@ -10,6 +10,7 @@ import type { ChatMessage, ToolStep } from "../state/types";
 import { isCoarsePointer } from "../utils/device";
 import { copyText, createCopiedFlash, COPY_FEEDBACK_MS } from "../utils/clipboard";
 import { traceStepsOf } from "./chat-tool-trace";
+import { formatTokens } from "../utils/format";
 import { assignmentCardsOf } from "../utils/assignment-cards";
 import "./ask-card";
 import "./assignment-card";
@@ -202,8 +203,11 @@ export class ChatMessageEl extends LitElement {
       border-radius: var(--cortex-radius-sm);
     }
     /* mermaid 围栏（2026-12-07）：占位期显示源码（等宽小字），渲染后换成 svg。
-     * svg 由 mermaid 以 width=100% + viewBox 输出，随气泡等比缩放；超高时
-     * 纵向可滚，不撑破消息流。失败态保留源码 + title 带错误，红边提示。 */
+     * 2026-12-07 用户反馈「字体太大无法看全」：mermaid 默认在宽画布上按 16px
+     * 字号排版再整体等比缩放，手机气泡（~300px）上字相对气泡巨大、图被撑到
+     * 极高。现改为 useMaxWidth:false + 离屏容器传真实宽度重排（见
+     * mermaid-diagram.ts），字号降到 13px；故这里放开 max-height——图已按容器
+     * 折行，纵向滚动反而遮住内容。svg 仍保留 max-width:100% 兜底防溢出。 */
     .md-body .mermaid-block {
       margin: 8px 0;
       padding: 6px;
@@ -212,13 +216,13 @@ export class ChatMessageEl extends LitElement {
       border: 1px solid var(--cortex-border-muted);
       text-align: center;
       overflow-x: auto;
-      max-height: 480px;
     }
     .md-body .mermaid-block svg {
       max-width: 100%;
       height: auto;
       display: block;
       margin: 0 auto;
+      font-size: 13px;
     }
     .md-body .mermaid-block .mermaid-src {
       margin: 0;
@@ -300,6 +304,15 @@ export class ChatMessageEl extends LitElement {
       font-variant-numeric: tabular-nums;
       font-style: normal;
       margin-left: 4px;
+    }
+    /* 生成进度（2026-12-07）：后端时间节流推 progress——长生成期间显示
+       「已生成约 N tokens」，与秒表同行为视觉补充（秒表只说"在走"，
+       token 数说"走了多少"）。 */
+    .thinking .progress {
+      font-variant-numeric: tabular-nums;
+      font-style: normal;
+      margin-left: 8px;
+      color: var(--cortex-text-subtle);
     }
     /* 思考流双行尾部滑窗（2026-10-05 二修）：可滚动容器 + JS 锚定尾部
        （updated() 里 scrollTop=scrollHeight）——超高时显示最后两行，
@@ -699,9 +712,17 @@ export class ChatMessageEl extends LitElement {
       // 思考流（2026-10-05）：占位期间以双行尾部滑窗展示被动接收的推理增量；
       // 无思考流（服务端不发）退化为静态「思考中...」占位。
       // 耗时计数（P2 反馈）：秒表随 generating 走——长静默有进展感。
+      // 生成进度（2026-12-07）：后端按时间节流推 progress——长思考/长生成
+      // （实测单次 7.7 万 token 耗时十几分钟）期间显示「已生成 N tokens」，
+      // 否则界面近乎静止、误判为挂起。tokens 是估算值（增量字符数 ÷4）。
+      const prog = this.message?.progress;
       return html`
         <div class="thinking">${prefix}${stream ? "" : "..."}${this._elapsedTimer !== undefined
           ? html`<span class="elapsed">${this._elapsedSec}s</span>`
+          : null}${prog
+          ? html`<span class="progress">${
+              prog.phase === "thinking" ? "推理中" : "生成中"
+            } · 已生成约 ${formatTokens(prog.tokens)} tokens</span>`
           : null}</div>
         ${stream
           ? html`<div class="thinking-stream"><span>${stream}</span></div>`
@@ -742,18 +763,18 @@ export class ChatMessageEl extends LitElement {
   }
 
   /** 前缀缓存失效徽标（仅当轮 SSE 标记，不落库——刷新后消失）。
-   *  reason="no_cache_field" 时端点可能根本没实现缓存/代理不透传字段，
-   *  不能断言失效，文案如实说明。 */
+   *  后端已不再产生 no_cache_field（GLM 实测误判后移除）；分支保留只为
+   *  兼容旧后端发来的该 reason，文案如实说明。 */
   private _renderCacheMiss() {
     const cm = this.message?.cacheMiss;
     if (!cm) return null;
     const pct = (cm.hit_ratio * 100).toFixed(1);
     const tip =
       cm.reason === "no_cache_field"
-        ? `本轮首次调用未收到缓存字段（cache_read=0）。可能是端点未实现缓存或代理未透传字段，无法断言缓存已失效。上一轮末尾总输入 ${cm.baseline_input} tokens。`
+        ? `本轮首次调用未收到缓存字段（cache_read=0）。上一轮末尾总输入 ${cm.baseline_input} tokens。`
         : `本轮首次调用仅命中 ${cm.cache_read} / ${cm.total_input} tokens（${pct}%），上一轮末尾总输入 ${cm.baseline_input} tokens——前缀缓存已冷，本轮输入按全价重算。`;
     return html`<div class="cache-miss" title=${tip}><doclens-icon name="zap-off"></doclens-icon>${
-      cm.reason === "no_cache_field" ? "端点未上报缓存字段" : `缓存未命中（${pct}%）`
+      cm.reason === "no_cache_field" ? "缓存未命中（0%）" : `缓存未命中（${pct}%）`
     }</div>`;
   }
 
