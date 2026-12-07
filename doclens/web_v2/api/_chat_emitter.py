@@ -28,6 +28,7 @@ from planify.streaming.types import EventEmitter, StreamEvent, StreamEventType
 
 from ._chat_events import (
     ask_event,
+    cache_miss_event,
     compact_event,
     done_event,
     fallback_event,
@@ -55,11 +56,27 @@ class ChatEventEmitter(EventEmitter):
     ask_event）、emit_ask_user（legacy 告警）。
     """
 
-    def __init__(self, queue: Optional[Any] = None, context_window: int = 0):
+    def __init__(
+        self,
+        queue: Optional[Any] = None,
+        context_window: int = 0,
+        *,
+        cache_baseline: Optional[int] = None,
+        prefix_changed: bool = False,
+    ):
         # queue: asyncio.Queue，属主与 emit 调用方同为 ASGI 主 loop
         self.queue = queue
         # 宿主配置注入：usage 事件/落库条目携带，供前端算占用百分比
         self.context_window = context_window
+        # 缓存失效判定基线（上一轮末尾总输入 token）与「本轮我们是否自己
+        # 改过前缀」标记——两者都由 chat.py 在轮首从会话库读出注入。
+        # prefix_changed=True（压缩/回退/技能体注入或改写）时不做判定：
+        # 那类 miss 是我们自己打废的，与厂家 TTL 无关，标记会误导。
+        self.cache_baseline = cache_baseline
+        self.prefix_changed = prefix_changed
+        # 判定只对**本轮首次** LLM 调用有意义（后续调用前缀已含本轮增量，
+        # miss 属正常），消费后置 True 不再判定。
+        self._cache_judged = False
         self.text_parts: list[str] = []
         self.tool_calls: list[dict] = []
         self.done: bool = False
@@ -86,6 +103,58 @@ class ChatEventEmitter(EventEmitter):
 
     #: 思考流尾部缓冲上限（字符）——前端滑窗只展示末尾两行，4K 足够
     THINKING_TAIL_CHARS = 4096
+
+    #: 缓存失效判定阈值（仅当轮 SSE 标记用，不落库）。
+    #: - 基线下限：上一轮末尾总输入低于此值时前缀太短，缓存命中与否都无
+    #:   统计意义（GLM 官方建议重复前缀 ≥500 token 才可能命中），不判定。
+    CACHE_BASELINE_MIN = 2000
+    #: - 命中率上限：本轮首次调用的 cache_read 占比低于此值即判失效。
+    #:   留出余量——厂家异步生效（GLM）与前缀单元机制（DeepSeek）会给出
+    #:   偏低但非零的命中，阈值取 10% 而非 0。
+    CACHE_HIT_RATIO_MAX = 0.10
+
+    def _maybe_judge_cache_miss(self, usage_ev: dict) -> None:
+        """本轮首次调用的 usage 到达后判定前缀缓存是否失效，失效则推 cache_miss。
+
+        仅当轮 SSE 标记（不落库）：刷新/切会话后消失。判定条件全部满足才推：
+        1. 只判本轮**首次** LLM 调用——后续调用前缀已含本轮增量，miss 属正常；
+        2. 有基线（上一轮末尾总输入）且 ≥ CACHE_BASELINE_MIN；
+        3. 本轮未自己改过前缀（压缩/回退/技能体注入或改写）——那类 miss 与
+           厂家 TTL 无关，标记会误导成「缓存过期」；
+        4. 首次调用总输入 > 0。
+
+        厂家未上报缓存字段（三项 cache 相关全为 0 且 input 占比近 100%）时
+        无法区分「缓存全冷」与「端点不支持」，按 no_cache_field 标记——
+        前端据此显示「端点未上报缓存字段」而非断言失效。
+        """
+        if self._cache_judged:
+            return
+        self._cache_judged = True
+        baseline = self.cache_baseline
+        if not baseline or baseline < self.CACHE_BASELINE_MIN:
+            return
+        if self.prefix_changed:
+            return
+        cache_read = int(usage_ev.get("cache_read_input_tokens", 0) or 0)
+        creation = int(usage_ev.get("cache_creation_input_tokens", 0) or 0)
+        input_tokens = int(usage_ev.get("input_tokens", 0) or 0)
+        total = input_tokens + cache_read + creation
+        if total <= 0:
+            return
+        ratio = cache_read / total
+        if ratio >= self.CACHE_HIT_RATIO_MAX:
+            return
+        # 三项 cache 字段全 0：端点可能根本没实现缓存（或代理不透传字段）
+        reason = "no_cache_field" if (cache_read == 0 and creation == 0) else "expired"
+        self._push(
+            cache_miss_event(
+                hit_ratio=ratio,
+                cache_read=cache_read,
+                total_input=total,
+                baseline_input=baseline,
+                reason=reason,
+            )
+        )
 
     def _push(self, ev: dict) -> None:
         """事件直达 SSE 队列（emit 处同步入队，顺序与发生顺序一致）。"""
@@ -209,6 +278,7 @@ class ChatEventEmitter(EventEmitter):
             ev = usage_event(event.data, self.context_window)
             self.usages.append({k: v for k, v in ev.items() if k != "type"})
             self._push(ev)
+            self._maybe_judge_cache_miss(ev)
 
         elif event.event_type == StreamEventType.NOTICE:
             # 兜底切换进度（ADR-0061）：带 fallback_phase 的 notice 转专用

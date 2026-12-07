@@ -100,6 +100,7 @@ import fileXIcon from "lucide-static/icons/file-x.svg?raw";
 import loaderIcon from "lucide-static/icons/loader.svg?raw";
 import cornerUpLeftIcon from "lucide-static/icons/corner-up-left.svg?raw";
 import calculatorIcon from "lucide-static/icons/calculator.svg?raw";
+import zapOffIcon from "lucide-static/icons/zap-off.svg?raw";
 
 const ICONS: Record<string, string> = {
   search: searchIcon,
@@ -170,6 +171,7 @@ const ICONS: Record<string, string> = {
   "badge-check": badgeCheckIcon,
   "user-check": userCheckIcon,
   gauge: gaugeIcon,
+  "zap-off": zapOffIcon,
   "minimize-2": minimize2Icon,
   language: languagesIcon,
   "copy-plus": copyPlusIcon,

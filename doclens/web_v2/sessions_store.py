@@ -1566,6 +1566,51 @@ class SessionsStore(_StorePart):
 
         return [it for it in items if not _dead(it.seq)]
 
+    def last_usage_total_input(self, session_id: str) -> Optional[int]:
+        """最后一条 usage 条目的总输入（input + cache_read + cache_creation）。
+
+        供「前缀缓存是否失效」判定取基线：上一轮末尾的总输入是本轮前缀的
+        规模参照——若本轮首次调用几乎零命中而基线很大，即可推断缓存已冷。
+        无 usage 条目 / 坏 payload / 全零时返回 None（调用方视为无基线）。
+        """
+        rows = self.get_events(session_id, "usage")
+        if not rows:
+            return None
+        try:
+            p = json.loads(rows[-1].payload)
+        except (json.JSONDecodeError, TypeError):
+            return None
+        if not isinstance(p, dict):
+            return None
+        try:
+            total = (
+                int(p.get("input_tokens", 0) or 0)
+                + int(p.get("cache_read_input_tokens", 0) or 0)
+                + int(p.get("cache_creation_input_tokens", 0) or 0)
+            )
+        except (TypeError, ValueError):
+            return None
+        return total or None
+
+    def prefix_changed_since_last_usage(self, session_id: str) -> bool:
+        """上一条 usage 之后是否发生过「我们自己改了前缀」的事件。
+
+        三个来源（都会让本轮 miss 属必然，与厂家 TTL 无关，标记应抑制）：
+        - ``compacted``：auto compact 整体替换历史；
+        - ``rewound``：回退剔除死段，改变回放投影；
+        - ``skill_context``：技能体新增注入或内容原地改写（中段突变）。
+        本轮自身落库的条目此时尚未写入（调用方在轮首读），故只看已落库部分。
+        """
+        rows = self.get_events(session_id, "usage")
+        if not rows:
+            return False
+        last_seq = rows[-1].seq
+        for kind in ("compacted", "rewound", "skill_context"):
+            for it in self.get_events(session_id, kind):
+                if it.seq > last_seq:
+                    return True
+        return False
+
     def upsert_skill_contexts(
         self,
         session_id: str,

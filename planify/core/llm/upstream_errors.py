@@ -441,6 +441,45 @@ def is_retryable_upstream_error(
     return False
 
 
+def is_known_non_retryable_error(
+    exc: BaseException,
+    *,
+    provider: Optional[str] = None,
+) -> bool:
+    """错误是否**显式命中**任一已知不可重试清单。
+
+    与 :func:`is_retryable_upstream_error` 返回 ``False`` 的区别：后者
+    既可能是「命中已知清单」，也可能是「四类判据全漏、掉到末尾默认
+    False」——两者在布尔返回值上无法区分。本函数只认前者，供
+    ``retry_policy.is_unclassified_llm_error`` 把「漏网错误」挑出来给
+    最后机会重试，而让鉴权 / 参数 / 内容审查 / 模型下线 / 额度耗尽
+    维持立即失败。
+
+    判据（与 :func:`is_retryable_upstream_error` 的前三道 + 状态码
+    否定分支一一对应，两处须同步改）：
+
+    1. ``error.type`` ∈ :data:`NON_RETRYABLE_ERROR_TYPES`
+       ∪ :data:`QUOTA_EXHAUSTED_ERROR_TYPES`；
+    2. 业务码 ∈ 已识别 provider 的 ``quota_exhausted`` / ``non_retryable`` 档；
+    3. HTTP 状态码 ∈ 401/402/403/404/409/413/422（重试无用的 4xx）。
+
+    注意 **HTTP 400 不在第 3 条**：GLM 参数错误有专属业务码（1210 等）
+    走第 2 条；裸 400（无 type、无业务码）正是 2026-12-07 事故形态——
+    上游瞬时拒绝，重试合理，故有意留作未识别。
+    """
+    info = extract_upstream_error_info(exc, provider=provider)
+    etype = info["error_type"]
+    if etype in NON_RETRYABLE_ERROR_TYPES or etype in QUOTA_EXHAUSTED_ERROR_TYPES:
+        return True
+    code = info["business_code"]
+    if code is not None:
+        table = _PROVIDER_TABLES.get(info["provider"], _PROVIDER_TABLES[PROVIDER_GENERIC])
+        if code in table["quota_exhausted"] or code in table["non_retryable"]:
+            return True
+    status = info["http_status"]
+    return isinstance(status, int) and status in (401, 402, 403, 404, 409, 413, 422)
+
+
 def is_quota_exhausted_error(
     exc: BaseException,
     *,

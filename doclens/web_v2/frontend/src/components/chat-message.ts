@@ -328,6 +328,22 @@ export class ChatMessageEl extends LitElement {
       border-top: 1px dashed var(--cortex-border);
       margin: 8px 0;
     }
+    /* 缓存失效徽标（仅当轮 SSE，不落库）：提示本轮前缀缓存未命中——
+       本轮输入按全价重算。不做危险色（不是错误），用中性弱提示。 */
+    .cache-miss {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-top: 6px;
+      padding: 2px 8px;
+      border: 1px solid var(--cortex-border);
+      border-radius: var(--cortex-radius-sm);
+      background: var(--cortex-surface-muted);
+      color: var(--cortex-text-subtle);
+      font-size: var(--cortex-fs-xs);
+      line-height: 1.6;
+      font-variant-numeric: tabular-nums;
+    }
     /* 消息操作钮见下方 .actions/.reask/.rewind/.export/.delete/.copy —— 时间戳与按钮同一行浮现 */
     .reask, .rewind, .export, .delete, .copy {
       display: inline-flex;
@@ -725,6 +741,22 @@ export class ChatMessageEl extends LitElement {
     return html`<button class="copy" type="button" aria-label=${this._copied ? "已复制" : "复制"} title=${this._copied ? "已复制" : "复制"} @click=${this._onCopy}><doclens-icon name=${this._copied ? "check" : "copy"}></doclens-icon></button>`;
   }
 
+  /** 前缀缓存失效徽标（仅当轮 SSE 标记，不落库——刷新后消失）。
+   *  reason="no_cache_field" 时端点可能根本没实现缓存/代理不透传字段，
+   *  不能断言失效，文案如实说明。 */
+  private _renderCacheMiss() {
+    const cm = this.message?.cacheMiss;
+    if (!cm) return null;
+    const pct = (cm.hit_ratio * 100).toFixed(1);
+    const tip =
+      cm.reason === "no_cache_field"
+        ? `本轮首次调用未收到缓存字段（cache_read=0）。可能是端点未实现缓存或代理未透传字段，无法断言缓存已失效。上一轮末尾总输入 ${cm.baseline_input} tokens。`
+        : `本轮首次调用仅命中 ${cm.cache_read} / ${cm.total_input} tokens（${pct}%），上一轮末尾总输入 ${cm.baseline_input} tokens——前缀缓存已冷，本轮输入按全价重算。`;
+    return html`<div class="cache-miss" title=${tip}><doclens-icon name="zap-off"></doclens-icon>${
+      cm.reason === "no_cache_field" ? "端点未上报缓存字段" : `缓存未命中（${pct}%）`
+    }</div>`;
+  }
+
   render() {
     if (!this.message) return null;
     const steps = this.message.tool_steps;
@@ -769,6 +801,7 @@ export class ChatMessageEl extends LitElement {
         ${askStep ? this._renderAskSummary(askStep) : null}
         ${assignmentCards.map((info) => html`<assignment-card .info=${info} ?stopping=${this.assignmentStopping.has(info.assignment_id)}></assignment-card>`)}
         ${this.renderBubble(this.message.content)}
+        ${this._renderCacheMiss()}
       </div>
       ${canCopy || tsAi
         ? html`<div class="actions">${tsAi ? html`<span class="ts">${tsAi}</span>` : null}${canCopy

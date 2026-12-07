@@ -113,6 +113,20 @@ class InterjectReportEvent(TypedDict):
     text: str
 
 
+class CacheMissEvent(TypedDict):
+    """本轮首次 LLM 调用判定「前缀缓存已失效」（仅当轮 SSE，不落库）。
+
+    判定源 = 厂家返回的 usage：本轮首次调用的 cache_read 占比远低于预期，
+    且上一轮末尾总输入足够大（缓存本该命中）。排除「我们自己改了前缀」
+    的场景（压缩 / 回退 / 技能体注入或改写），那类 miss 与厂家 TTL 无关。"""
+    type: str  # "cache_miss"
+    hit_ratio: float  # 本轮首次调用的 cache_read ÷ 总输入
+    cache_read: int
+    total_input: int
+    baseline_input: int  # 上一轮末尾总输入（判定基线）
+    reason: str  # "expired" | "no_cache_field"（厂家未上报缓存字段）
+
+
 class FallbackEvent(TypedDict, total=False):
     """兜底模型切换进度（ADR-0061）：phase = searching（进时间线「正在
     寻找」）/ switched（已切换，含 from→to）/ failed（全部不可用，含各
@@ -129,13 +143,14 @@ class FallbackEvent(TypedDict, total=False):
 ChatQueueEvent = Union[
     TokenEvent, ToolCallEvent, ToolResultEvent, AskEvent, ToastEvent, ErrorEvent,
     UsageEvent, DoneEvent, ThinkingEvent, InterjectAckEvent, InterjectReportEvent,
-    UserSeqEvent, FallbackEvent,
+    UserSeqEvent, FallbackEvent, CacheMissEvent,
 ]
 
 #: 消费侧已知的全部事件类型（未知类型应记 warning，不得静默丢弃）
 KNOWN_EVENT_TYPES = frozenset(
     {"token", "tool_call", "tool_result", "ask", "toast", "compact", "error", "usage",
-     "done", "thinking", "interject_ack", "interject_report", "user_seq", "fallback"}
+     "done", "thinking", "interject_ack", "interject_report", "user_seq", "fallback",
+     "cache_miss"}
 )
 
 
@@ -223,6 +238,24 @@ def thinking_event(delta: str) -> ThinkingEvent:
 def user_seq_event(seq: int) -> UserSeqEvent:
     """本轮 message_user 落库 seq（回退锚点即时绑定，ADR-0027 补口）。"""
     return {"type": "user_seq", "seq": seq}
+
+
+def cache_miss_event(
+    hit_ratio: float,
+    cache_read: int,
+    total_input: int,
+    baseline_input: int,
+    reason: str = "expired",
+) -> CacheMissEvent:
+    """前缀缓存失效标记（仅当轮 SSE，不落库——刷新/切会话后消失）。"""
+    return {
+        "type": "cache_miss",
+        "hit_ratio": round(float(hit_ratio), 4),
+        "cache_read": int(cache_read),
+        "total_input": int(total_input),
+        "baseline_input": int(baseline_input),
+        "reason": reason,
+    }
 
 
 def done_event(reason: str) -> DoneEvent:

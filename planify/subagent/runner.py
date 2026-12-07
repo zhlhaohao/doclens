@@ -87,6 +87,8 @@ def _chat_with_retry(
       _RETRY_MAX_ATTEMPTS 次；全部耗尽返回 None（调用方以失败收场）。
       多子代理并发下 429 是常态而非异常（2026-10-03 实测：21 并发 → 网关
       限流，SDK 内建 2 次重试耗尽后子代理整体报废）。
+    - 未识别错误（既不可重试、也不在已知不可重试清单的上游错误，如 GLM
+      偶发 400 api_error，2026-12-07）：额外给一次最后机会，再失败即收场。
     - 不可重试（认证/上下文超限/参数错误）：立即失败——保留全栈日志供排查。
 
     判定口径复用 :mod:`planify.core.llm.retry_policy`（与主代理同源，
@@ -97,9 +99,16 @@ def _chat_with_retry(
     """
     import time
 
-    from ..core.llm.retry_policy import is_retryable_llm_error
+    from ..core.llm.retry_policy import (
+        is_retryable_llm_error,
+        is_unclassified_llm_error,
+    )
 
-    for attempt in range(1, _RETRY_MAX_ATTEMPTS + 1):
+    # 「未识别错误」最后机会（2026-12-07，与主代理 _stream_llm_call 同构）：
+    # 既不可重试、也不在已知不可重试清单的上游错误额外给一次机会。
+    unclassified_attempted = False
+    attempt = 1
+    while True:
         try:
             return client.chat(
                 messages=messages,
@@ -110,6 +119,19 @@ def _chat_with_retry(
             )
         except Exception as e:
             retryable = is_retryable_llm_error(e)
+            if (
+                not retryable
+                and not unclassified_attempted
+                and is_unclassified_llm_error(e)
+            ):
+                unclassified_attempted = True
+                logger.warning(
+                    "[subagent] LLM 调用未识别错误，最后机会重试 1 次 "
+                    "(agent_type=%s, 轮=%d): %s",
+                    agent_type, round_no, e,
+                )
+                time.sleep(_RETRY_BASE_DELAY_S)
+                continue
             if not retryable or attempt == _RETRY_MAX_ATTEMPTS:
                 logger.exception(
                     "子代理 LLM 调用失败 (agent_type=%s, max_tokens=%d, "
@@ -125,6 +147,7 @@ def _chat_with_retry(
                 delay, agent_type, round_no, attempt, _RETRY_MAX_ATTEMPTS, e,
             )
             time.sleep(delay)
+            attempt += 1
     return None
 
 

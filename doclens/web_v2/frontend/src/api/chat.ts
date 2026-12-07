@@ -31,6 +31,7 @@ export type ChatStreamEvent =
       report: { label: string; reason: string }[];
     }
   | { type: "user_seq"; seq: number }
+  | { type: "cache_miss"; hit_ratio: number; cache_read: number; total_input: number; baseline_input: number; reason: "expired" | "no_cache_field" }
   | { type: "done"; reason?: string }
   | { type: "error"; detail: string };
 
@@ -177,6 +178,19 @@ export async function* chatStream(
       const d = parseData("user_seq", ev.data);
       if (d && typeof d.seq === "number") {
         yield { type: "user_seq", seq: d.seq };
+      }
+    } else if (ev.event === "cache_miss") {
+      // 前缀缓存失效标记（仅当轮 SSE，不落库——刷新/切会话后消失）
+      const d = parseData("cache_miss", ev.data);
+      if (d) {
+        yield {
+          type: "cache_miss",
+          hit_ratio: Number(d.hit_ratio ?? 0),
+          cache_read: Number(d.cache_read ?? 0),
+          total_input: Number(d.total_input ?? 0),
+          baseline_input: Number(d.baseline_input ?? 0),
+          reason: d.reason === "no_cache_field" ? "no_cache_field" : "expired",
+        };
       }
     } else if (ev.event === "done") {
       // reason 仅对话式提问（ADR-0033）终止时携带（waiting_user）；

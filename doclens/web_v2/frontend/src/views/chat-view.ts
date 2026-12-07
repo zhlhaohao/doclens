@@ -1509,6 +1509,20 @@ export class ChatView extends LitElement {
               break;
             }
           }
+        } else if (ev.type === "cache_miss") {
+          // 前缀缓存失效标记（仅当轮 SSE，不落库）：挂到本轮 AI 气泡上，
+          // 刷新/切会话后消失——判定只对当轮首次调用有意义。
+          const last = messages[messages.length - 1];
+          if (last?.role === "assistant") {
+            messages = [...messages.slice(0, -1), { ...last, cacheMiss: {
+              hit_ratio: ev.hit_ratio,
+              cache_read: ev.cache_read,
+              total_input: ev.total_input,
+              baseline_input: ev.baseline_input,
+              reason: ev.reason,
+            } }];
+            actions.setChatState({ messages });
+          }
         } else if (ev.type !== "done") {
           messages = applyStreamEvent(messages, ev);
           actions.setChatState({ messages });

@@ -589,3 +589,226 @@ class TestMainAgentRetriesUpstreamError:
         assert emitter.errors
         assert "unknown error" not in emitter.errors[0]
         assert "715" not in emitter.errors[0] and "1000" not in emitter.errors[0]
+
+
+def _glm_incident_400():
+    """复刻 2026-12-07 11:19:45 事故现场（debug_20261207.log:2322）。
+
+    GLM ``/anthropic`` 循环 #4 首次调用、尚未出 token 即被拒::
+
+        HTTP 400 {"type":"api_error","code":"400",
+                  "message":"[400][API 调用参数有误，请检查文档。]"}
+
+    四类判据全漏：``api_error`` 不在不可重试 type 表、非额度、业务码 400
+    不在 GLM 任何码表、HTTP 400 不在状态码元组。
+    """
+    body = {
+        "type": "error",
+        "error": {
+            "type": "api_error",
+            "code": "400",
+            "message": "[400][API 调用参数有误，请检查文档。]",
+        },
+    }
+    return _mark(
+        _FakeAPIStatusError(json.dumps(body), body=body, status_code=400),
+        PROVIDER_GLM,
+    )
+
+
+def _glm_known_param_error():
+    """GLM 1210（参数有误）——在已知不可重试码表里。"""
+    body = {"error": {"type": "api_error", "code": "1210", "message": "参数有误"}}
+    return _mark(
+        _FakeAPIStatusError(json.dumps(body), body=body, status_code=400),
+        PROVIDER_GLM,
+    )
+
+
+def _fake_auth_error():
+    """仿 anthropic.AuthenticationError（SDK 类名判别路径）。"""
+    class _Auth(Exception):
+        pass
+
+    _Auth.__name__ = "AuthenticationError"
+    return _Auth("invalid api key")
+
+
+class TestUnclassifiedErrorClassification:
+    """「未识别错误」判定：四类判据全漏的上游错误才给最后机会。
+
+    已知不可重试清单（鉴权 / 参数 / 内容审查 / 模型下线 / 额度耗尽）
+    维持立即失败——它们重试确定无用，且鉴权类静默重试会掩盖配置问题。
+    """
+
+    def test_incident_glm_400_api_error_is_unclassified(self):
+        from planify.core.llm.retry_policy import (
+            is_retryable_llm_error,
+            is_unclassified_llm_error,
+        )
+
+        e = _glm_incident_400()
+        assert not is_retryable_llm_error(e), "事故形态本就不属瞬时"
+        assert is_unclassified_llm_error(e), "四类全漏应判未识别"
+
+    def test_bare_400_without_body_is_unclassified(self):
+        """SDK 原生 BadRequestError：无 error.type、无业务码——同属未识别。"""
+        from planify.core.llm.retry_policy import is_unclassified_llm_error
+
+        e = _FakeAPIStatusError("Bad Request", status_code=400)
+        assert is_unclassified_llm_error(e)
+
+    def test_glm_known_param_error_1210_not_unclassified(self):
+        from planify.core.llm.retry_policy import is_unclassified_llm_error
+
+        assert not is_unclassified_llm_error(_glm_known_param_error())
+
+    def test_auth_error_not_unclassified(self):
+        from planify.core.llm.retry_policy import is_unclassified_llm_error
+
+        body = {"error": {"type": "authentication_error", "message": "invalid key"}}
+        e = _FakeAPIStatusError(json.dumps(body), body=body, status_code=401)
+        assert not is_unclassified_llm_error(e)
+
+    def test_glm_quota_exhausted_not_unclassified(self):
+        """额度耗尽归兜底切换（ADR-0061），不得被最后机会拦胡。"""
+        from planify.core.llm.retry_policy import is_unclassified_llm_error
+
+        body = {"error": {"type": "rate_limit_error", "code": "1308", "message": "上限"}}
+        e = _mark(
+            _FakeAPIStatusError(json.dumps(body), body=body, status_code=429),
+            PROVIDER_GLM,
+        )
+        assert not is_unclassified_llm_error(e)
+
+    def test_invalid_request_error_type_not_unclassified(self):
+        from planify.core.llm.retry_policy import is_unclassified_llm_error
+
+        body = {"error": {"type": "invalid_request_error", "message": "max_tokens"}}
+        e = _FakeAPIStatusError(json.dumps(body), body=body, status_code=400)
+        assert not is_unclassified_llm_error(e)
+
+    def test_transient_errors_not_unclassified(self):
+        """瞬时错误走 4 次退避，不属「未识别」——两条路径互斥。"""
+        from planify.core.llm.retry_policy import is_unclassified_llm_error
+
+        e = _FakeAPIStatusError("overloaded", status_code=503)
+        assert not is_unclassified_llm_error(e)
+
+    def test_local_exception_without_status_code_not_unclassified(self):
+        """本地异常（解析失败等）无 status_code——重试无用，不给机会。"""
+        from planify.core.llm.retry_policy import is_unclassified_llm_error
+
+        assert not is_unclassified_llm_error(ValueError("解析失败：共 3 个文件 (400)"))
+
+
+class TestMainAgentLastChanceRetry:
+    """主代理遇未识别上游错误 → 最后机会重试 1 次（事故形态复现）。"""
+
+    def _provider(self, script):
+        return TestMainAgentRetriesUpstreamError()._provider(script)
+
+    def _agent(self, provider):
+        return TestMainAgentRetriesUpstreamError()._agent(provider)
+
+    def test_unclassified_retried_once_then_success(self, monkeypatch):
+        async def _instant_sleep(s):
+            return None
+
+        monkeypatch.setattr(asyncio, "sleep", _instant_sleep)
+        provider = self._provider([{"fail": _glm_incident_400()}, {"text": "成功了"}])
+        agent, emitter = self._agent(provider)
+        asyncio.run(agent.run_stream([], "问题", "sid"))
+        assert provider.calls == 2, "未识别错误应最后机会重试一次"
+        assert "".join(emitter.texts).startswith("成功了")
+        assert not emitter.errors
+
+    def test_unclassified_retried_only_once(self, monkeypatch):
+        """持续失败：首次 + 最后机会 1 次 = 2 次即收场（不是 4 次）。"""
+        async def _instant_sleep(s):
+            return None
+
+        monkeypatch.setattr(asyncio, "sleep", _instant_sleep)
+        provider = self._provider([{"fail": _glm_incident_400()}])
+        agent, emitter = self._agent(provider)
+        asyncio.run(agent.run_stream([], "问题", "sid"))
+        assert provider.calls == 2, f"未识别错误只应重试 1 次，实际 {provider.calls} 次"
+        assert emitter.errors, "持续失败应 emit_error 收场"
+
+    def test_known_non_retryable_still_fails_immediately(self, monkeypatch):
+        """已知不可重试（GLM 1210）维持立即失败——既有契约不变。"""
+        async def _instant_sleep(s):
+            return None
+
+        monkeypatch.setattr(asyncio, "sleep", _instant_sleep)
+        provider = self._provider([{"fail": _glm_known_param_error()}])
+        agent, emitter = self._agent(provider)
+        asyncio.run(agent.run_stream([], "问题", "sid"))
+        assert provider.calls == 1, "已知不可重试不应重试"
+        assert emitter.errors
+
+
+class TestSubagentLastChanceRetry:
+    """子代理 _chat_with_retry 与主代理同构（同一判定口径）。"""
+
+    def _run(self, client):
+        from planify.subagent.runner import _chat_with_retry
+
+        import time as _time
+
+        orig_sleep = _time.sleep
+        _time.sleep = lambda s: None
+        try:
+            return _chat_with_retry(
+                client, [], "sys", [], 100, None,
+                agent_type="general-purpose", round_no=1,
+            )
+        finally:
+            _time.sleep = orig_sleep
+
+    def test_unclassified_retried_once_then_success(self):
+        calls = {"n": 0}
+
+        class _Client:
+            def chat(self, **kw):
+                calls["n"] += 1
+                if calls["n"] < 2:
+                    raise _glm_incident_400()
+                return "ok"
+
+        assert self._run(_Client()) == "ok"
+        assert calls["n"] == 2, "未识别错误应最后机会重试一次"
+
+    def test_unclassified_retried_only_once(self):
+        calls = {"n": 0}
+
+        class _Client:
+            def chat(self, **kw):
+                calls["n"] += 1
+                raise _glm_incident_400()
+
+        assert self._run(_Client()) is None
+        assert calls["n"] == 2, f"只应重试 1 次，实际 {calls['n']} 次"
+
+    def test_known_non_retryable_still_fails_immediately(self):
+        calls = {"n": 0}
+
+        class _Client:
+            def chat(self, **kw):
+                calls["n"] += 1
+                raise _fake_auth_error()
+
+        assert self._run(_Client()) is None
+        assert calls["n"] == 1, "鉴权失败不应重试"
+
+    def test_transient_still_uses_backoff_attempts(self):
+        """瞬时错误仍走 4 次退避——改造未破坏既有重试次数。"""
+        calls = {"n": 0}
+
+        class _Client:
+            def chat(self, **kw):
+                calls["n"] += 1
+                raise _minimax_sse_error()
+
+        assert self._run(_Client()) is None
+        assert calls["n"] == 4, "瞬时错误维持 4 次尝试"

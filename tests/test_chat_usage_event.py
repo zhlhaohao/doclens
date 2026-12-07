@@ -124,3 +124,111 @@ def test_chat_emitter_compact_notice_becomes_compact_event():
     assert ev2["type"] == "compact" and ev2["phase"] == "done"
     assert ev2["pre_tokens"] == 160_000 and ev2["post_tokens"] == 25_000
     assert "compact" in KNOWN_EVENT_TYPES
+
+
+# === 前缀缓存失效标记（cache_miss，仅当轮 SSE，不落库）===
+
+
+def _drain(q: asyncio.Queue) -> list[dict]:
+    out = []
+    while not q.empty():
+        out.append(q.get_nowait())
+    return out
+
+
+def _emit_usage(em: ChatEventEmitter, **usage) -> None:
+    async def go():
+        await em.emit_usage(usage)
+    asyncio.run(go())
+
+
+def test_cache_miss_marked_on_cold_first_call():
+    """有基线 + 本轮首次调用命中率极低 → 推 cache_miss（reason=expired）。"""
+    q: asyncio.Queue = asyncio.Queue()
+    em = ChatEventEmitter(q, context_window=200000, cache_baseline=50_000)
+    # 命中 500 / 48500 ≈ 1.03% < 10% 阈值，且 cache 字段非全零 → expired
+    _emit_usage(em, input_tokens=48_000, output_tokens=10,
+                cache_creation_input_tokens=0, cache_read_input_tokens=500)
+    events = _drain(q)
+    miss = [e for e in events if e["type"] == "cache_miss"]
+    assert len(miss) == 1
+    assert miss[0]["reason"] == "expired"
+    assert miss[0]["cache_read"] == 500
+    assert miss[0]["total_input"] == 48_500
+    assert miss[0]["baseline_input"] == 50_000
+    assert miss[0]["hit_ratio"] == round(500 / 48_500, 4)
+    assert "cache_miss" in KNOWN_EVENT_TYPES
+
+
+def test_cache_miss_not_marked_when_cache_hits():
+    """首次调用命中率高 → 不标记。"""
+    q: asyncio.Queue = asyncio.Queue()
+    em = ChatEventEmitter(q, context_window=200000, cache_baseline=50_000)
+    _emit_usage(em, input_tokens=2_000, output_tokens=10,
+                cache_creation_input_tokens=0, cache_read_input_tokens=48_000)
+    assert not [e for e in _drain(q) if e["type"] == "cache_miss"]
+
+
+def test_cache_miss_judged_only_on_first_call():
+    """只判本轮首次调用：后续调用前缀已含本轮增量，miss 属正常。"""
+    q: asyncio.Queue = asyncio.Queue()
+    em = ChatEventEmitter(q, context_window=200000, cache_baseline=50_000)
+    _emit_usage(em, input_tokens=2_000, output_tokens=10,
+                cache_creation_input_tokens=0, cache_read_input_tokens=48_000)
+    _emit_usage(em, input_tokens=9_000, output_tokens=10,
+                cache_creation_input_tokens=0, cache_read_input_tokens=0)
+    assert not [e for e in _drain(q) if e["type"] == "cache_miss"]
+
+
+def test_cache_miss_suppressed_when_prefix_changed_by_us():
+    """本轮我们自己改过前缀（压缩/回退/技能体注入）→ 抑制标记：
+    那类 miss 与厂家 TTL 无关，标记会误导成「缓存过期」。"""
+    q: asyncio.Queue = asyncio.Queue()
+    em = ChatEventEmitter(q, context_window=200000,
+                          cache_baseline=50_000, prefix_changed=True)
+    _emit_usage(em, input_tokens=48_000, output_tokens=10,
+                cache_creation_input_tokens=0, cache_read_input_tokens=0)
+    assert not [e for e in _drain(q) if e["type"] == "cache_miss"]
+
+
+def test_cache_miss_skipped_without_sufficient_baseline():
+    """无基线或基线太小（前缀太短，命中与否无统计意义）→ 不判定。"""
+    for baseline in (None, 0, 500):
+        q: asyncio.Queue = asyncio.Queue()
+        em = ChatEventEmitter(q, context_window=200000, cache_baseline=baseline)
+        _emit_usage(em, input_tokens=400, output_tokens=10,
+                    cache_creation_input_tokens=0, cache_read_input_tokens=0)
+        assert not [e for e in _drain(q) if e["type"] == "cache_miss"]
+
+
+def test_cache_miss_reason_no_cache_field():
+    """三项 cache 字段全 0 → 端点可能未实现缓存/代理不透传字段，
+    标 no_cache_field（前端不据此断言失效）。"""
+    q: asyncio.Queue = asyncio.Queue()
+    em = ChatEventEmitter(q, context_window=200000, cache_baseline=50_000)
+    _emit_usage(em, input_tokens=48_000, output_tokens=10,
+                cache_creation_input_tokens=0, cache_read_input_tokens=0)
+    miss = [e for e in _drain(q) if e["type"] == "cache_miss"]
+    assert miss and miss[0]["reason"] == "no_cache_field"
+
+
+def test_cache_miss_expired_when_creation_present():
+    """有 cache_creation（写缓存）但零命中 → expired 而非 no_cache_field
+    （端点确实上报了缓存字段，只是没命中）。"""
+    q: asyncio.Queue = asyncio.Queue()
+    em = ChatEventEmitter(q, context_window=200000, cache_baseline=50_000)
+    _emit_usage(em, input_tokens=40_000, output_tokens=10,
+                cache_creation_input_tokens=8_000, cache_read_input_tokens=0)
+    miss = [e for e in _drain(q) if e["type"] == "cache_miss"]
+    assert miss and miss[0]["reason"] == "expired"
+    assert miss[0]["total_input"] == 48_000
+
+
+def test_cache_miss_not_persisted():
+    """标记只走 SSE 队列：不进 usages（落库通道），刷新后消失。"""
+    q: asyncio.Queue = asyncio.Queue()
+    em = ChatEventEmitter(q, context_window=200000, cache_baseline=50_000)
+    _emit_usage(em, input_tokens=48_000, output_tokens=10,
+                cache_creation_input_tokens=0, cache_read_input_tokens=0)
+    assert len(em.usages) == 1
+    assert all(u.get("type") != "cache_miss" for u in em.usages)

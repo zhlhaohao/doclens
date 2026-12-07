@@ -1605,6 +1605,11 @@ class StreamingAgent:
             base_delay = 3.0
             switch_reason: Optional[str] = None
             last_error: Optional[BaseException] = None
+            # 「未识别错误」最后机会（2026-12-07）：既不可重试、也不在已知
+            # 不可重试清单的上游错误（如 GLM 偶发 400 api_error）额外给
+            # 一次机会。与瞬时退避互斥：重试计数与上限各算各的。
+            from ..core.llm.retry_policy import is_unclassified_llm_error
+            unclassified_attempted = False
             for attempt in range(1, max_attempts + 1):
                 try:
                     stop_reason, current_text = await self._astream_once(
@@ -1620,6 +1625,25 @@ class StreamingAgent:
                 except Exception as e:
                     emitted = bool(current_text or assistant_content)
                     retryable = is_retryable_llm_error(e)
+                    if (
+                        not retryable
+                        and not unclassified_attempted
+                        and not emitted
+                        and not (self._interrupt_event and self._interrupt_event.is_set())
+                        and is_unclassified_llm_error(e)
+                    ):
+                        unclassified_attempted = True
+                        self.logger.warning(
+                            "[StreamingAgent] LLM 调用未识别错误（%s），最后机会重试 1 次: %s",
+                            type(e).__name__, e,
+                        )
+                        assistant_content.clear()
+                        block_text_parts.clear()
+                        block_tool_states.clear()
+                        self._tool_call_states.clear()
+                        await asyncio.sleep(base_delay)
+                        continue
+
                     if (
                         retryable
                         and attempt < max_attempts

@@ -62,6 +62,61 @@ def is_retryable_llm_error(e: BaseException) -> bool:
     return False
 
 
+#: 「未识别错误」最后机会重试的次数上限（含首次调用）。事故形态见
+#: :func:`is_unclassified_llm_error` 的 docstring。
+UNCLASSIFIED_ERROR_MAX_ATTEMPTS = 2
+
+
+def is_unclassified_llm_error(e: BaseException) -> bool:
+    """错误是否属「未识别上游错误」——值得给一次最后机会重试。
+
+    事故形态（``.doclens/logs/debug_20261207.log:2322``，2026-12-07
+    11:19:45）：GLM ``/anthropic`` 端点在循环 #4 首次调用、尚未出任何
+    token 时返回::
+
+        HTTP 400 {"type":"api_error","code":"400",
+                  "message":"[400][API 调用参数有误，请检查文档。]"}
+
+    该错误四类判据全部未命中：``api_error`` 不在不可重试 type 表、
+    不是额度耗尽 type、业务码 ``400`` 不在 GLM 任何码表（GLM 参数错误
+    是 1210，它却回了 400）、HTTP 400 也不在状态码元组里——
+    :func:`is_retryable_upstream_error` 掉到末尾默认 ``False``，主代理
+    一次都不重试，整轮直接报废。事后用库里的真实消息体 + 等价体量 +
+    缓存命中路径原样重放 4 次全部 200，近 12 天日志里同类 400 仅此
+    1 次——典型上游瞬时拒绝，却被归进了「重试无用」。
+
+    判定口径：**是上游 HTTP 错误**（``status_code`` 为整数）、**不属于
+    瞬时错误**、且**未显式命中任何已知不可重试清单**。
+
+    「未命中已知清单」必须用 :func:`is_known_non_retryable_error` 显式
+    判，而不能读 :func:`is_retryable_upstream_error` 的返回值——后者
+    对「命中清单」与「四类全漏」都返回 ``False``，布尔值上无法区分。
+
+    安全边界：只认 ``status_code`` 属性为整数的异常（SDK 原生
+    ``APIStatusError`` 及同形），本地异常（解析失败、工具超时等）
+    ``status_code`` 为 None，一律不算——它们重试无用且不属于上游抖动。
+    """
+    from .provider_context import provider_of
+    from .upstream_errors import (
+        is_known_non_retryable_error,
+        is_retryable_upstream_error,
+    )
+
+    status = getattr(e, "status_code", None)
+    if not isinstance(status, int):
+        return False
+    try:
+        provider = provider_of(e)
+        if is_retryable_upstream_error(e, provider=provider):
+            return False
+        if is_known_non_retryable_error(e, provider=provider):
+            return False
+    except Exception:  # noqa: BLE001 — 分类器自身异常不得阻断判定
+        logger.debug("未识别错误分类失败，按不给最后机会处理", exc_info=True)
+        return False
+    return True
+
+
 def is_quota_exhausted_llm_error(e: BaseException) -> bool:
     """LLM 调用失败是否属「额度耗尽」（套餐窗口上限 / 余额不足，ADR-0061）。
 

@@ -162,8 +162,22 @@ async def _stream_agent_response(
         history.append({"role": "assistant", "content": "Noted."})
 
     queue: asyncio.Queue = asyncio.Queue()
+    # 缓存失效判定的两个输入（轮首从会话库读，此时本轮条目尚未落库）：
+    # 基线 = 上一轮末尾总输入；prefix_changed = 上轮之后我们自己改过前缀
+    # （压缩/回退/技能体注入或改写）——那类 miss 与厂家 TTL 无关，标记会误导。
+    cache_baseline: Optional[int] = None
+    prefix_changed = False
+    if session_id:
+        try:
+            cache_baseline = store.last_usage_total_input(session_id)
+            prefix_changed = store.prefix_changed_since_last_usage(session_id)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("cache baseline read failed for %s: %s", session_id, e)
     emitter = ChatEventEmitter(
-        queue, context_window=runtime.config.planify_context_window
+        queue,
+        context_window=runtime.config.planify_context_window,
+        cache_baseline=cache_baseline,
+        prefix_changed=prefix_changed,
     )
     # 锚点 seq 补推（ADR-0027 补口）：ensure_message_user 新写入时先于
     # queue 创建拿到 seq，此处第一时间进队（早于一切 token/thinking）。

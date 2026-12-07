@@ -84,6 +84,16 @@ export interface ChatMessage {
   /** 消息时刻（ISO8601，后端 created_at 权威；流式中本地打戳，刷新归正）。
    *  hover/点击浮现于操作行（今天 HH:MM，非今天 MM-DD HH:MM）。 */
   created_at?: string;
+  /** 前缀缓存失效标记（仅当轮 SSE，不落库）：本轮首次 LLM 调用几乎零命中
+   *  而上一轮末尾输入很大 → 推断缓存已冷（TTL 到期等）。刷新后消失。
+   *  reason="no_cache_field" = 端点未上报缓存字段，无法断言失效。 */
+  cacheMiss?: {
+    hit_ratio: number;
+    cache_read: number;
+    total_input: number;
+    baseline_input: number;
+    reason: "expired" | "no_cache_field";
+  };
 }
 
 /** ask_user_question 悬置问题（SSE ask 事件 → store → ask-card 组件） */
