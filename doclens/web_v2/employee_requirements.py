@@ -285,7 +285,12 @@ def parse_requirements(task: str) -> list[Requirement]:
         unit = "words" if m.group(3) == "词" else "chars"
         a, b = m.start(), m.end()
         before = task[max(0, a - 6):a]
-        flex = re.match(_FLEX_AFTER, task[b:]) is not None
+        # 弹性词在**数字之前**也算弹性：「约 3000 字」「大约 5.0 万字符」是估算陈述，
+        # 不是硬下限（2026-12-08 真机：主会话 task 写「正文估算约 5.0 万字符」被解析成
+        # 「不少于 50000 字」→ 论文执笔人三轮原始分 90→92→97 全被封顶到 84，耗尽）。
+        # 英文词数规则已有此检查，字数规则此前漏了。
+        flex = re.match(_FLEX_AFTER, task[b:]) is not None or re.search(
+            r"(?:大约|大概|约|差不多|预计|估算)\s*$", before) is not None
         if flex:
             d = int(n * FLEX_TOLERANCE)
             lo, hi, tier = max(0, n - d), n + d, "flex"

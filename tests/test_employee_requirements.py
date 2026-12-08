@@ -623,3 +623,25 @@ def test_descriptive_figure_count_not_a_requirement():
     # 真要求不受影响
     rs = rq.parse_requirements("至少 3 张图")
     assert len(rs) == 1 and rs[0].kind == "figures" and rs[0].min == 3
+
+
+def test_prefix_flex_words_on_length():
+    """「约 3000 字」「估算约 5.0 万字符」是估算陈述，不是硬下限。
+
+    真机事故：主会话 task 写「正文估算约 5.0 万字符」，被解析成「不少于 50000 字」
+    → 论文执笔人三轮原始分 90→92→97 全被封顶到 84，3 轮耗尽 512,151 token。
+    英文词数规则早有此前置检查，字数规则此前漏了。
+    """
+    rs = rq.parse_requirements("正文估算约 5.0 万字符，双栏")
+    assert len(rs) == 1 and rs[0].tier == "flex"
+    assert rs[0].min == 45000 and rs[0].max == 55000
+
+    for text in ("约 3000 字", "大约 5000 字", "预计 8000 字"):
+        rs = rq.parse_requirements(text)
+        assert len(rs) == 1 and rs[0].tier == "flex", text
+
+    # 后置弹性词不受影响
+    assert rq.parse_requirements("3000 字左右")[0].tier == "flex"
+    # 硬下限仍为 strict
+    assert rq.parse_requirements("不少于 5000 字")[0].tier == "strict"
+    assert rq.parse_requirements("5000 字")[0].tier == "strict"
