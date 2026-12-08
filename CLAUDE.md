@@ -36,20 +36,87 @@ python -m playwright install chromium --only-shell   # webfetch 二级降级需�
 
 ## 项目结构
 
+仓库根 = monorepo：三个可独立发版的 Python 包（各带 `pyproject.toml`，平铺布局——模块文件直接在包根目录下，没有嵌套的 `treesearch/treesearch/`）＋ Rust 引擎 ＋ 文档/测试/脚本。
+
 ```
-doclens/                    # 业务宿主：config / index_manager / kb_tools / scoring(+pipeline) / ripgrep / grep_tools / agent_integration(+agent_prompt) / file_watcher / event_bus / memory / diary(+worker) / git_sync / mcp_client / mcp_server / skills_{config,deploy,installer} / tui/
-├── web_v2/                 # Web UI：app.py + deps.py + api/（search/preview/grep/chat SSE/sessions/status/config/presets/auth/diary/git/mcp/skills/vision/translate/workdir…）+ sessions_store + session_backup + rewind_tracker + chat_runner + references/refs_* + auth_*（闸门/限流/凭据）+ config_store + presets_store + mcp_servers_store + workdir_store + watch_broker + runtime_vitals + frontend/（Lit+Vite）+ static/（构建产物）
-treesearch/                 # 索引引擎：fts.py（FTS5）/ indexer / search / tokenizer / tree / tree_searcher / heuristics / ghost / ripgrep + parsers/（pdf/docx/excel/html/mhtml/markitdown/anydoc/pst/email/ast/treesitter/image_* + registry）
-planify/                    # AI 框架：bootstrap / streaming/（runner 主循环）/ core/（config/runtime/runtime_manager/llm Provider 抽象 + timeouts/trace）/ tools/（registry+内置工具）/ managers/（task/background/teammate/todo）/ skills/ / subagent/ / messaging/ / context/（compact 压缩）/ agent/（旧 REPL）——详见 planify/docs/ARCHITECTURE.md
+1125-1/
+├── doclens/                      # 业务宿主（PyPI 包）——详见下文
+├── treesearch/                   # 索引引擎（PyPI 包，独立 CLI）——详见下文
+├── planify/                      # AI 框架（PyPI 包，独立 CLI）——详见下文
+├── rust/                         # Rust 原生引擎（Cargo.toml + src/：engine / parser / scorer / tokenizer / output）
+├── tests/                        # pytest 主目录（168 个 test_*.py + e2e/ 测试方案 + fixtures/ 语料）
+├── docs/                         # 项目文档：adr/（ADR-00xx）、db_schema.md、doclens-config-parameters.md、memory-how-it-works.md、jsbridge/、claude-code-skill-frontmatter.md
+├── scripts/                      # 仓库级维护脚本（trace_hit_rate.py）
+├── tools/                        # 外置小工具（pst-extract）
+├── test_work_dir/                # demo 数据（供测试用，不是 GUI 知识库）
+├── build/ · dist/                # 构建/打包产物（生成物，勿手改）
+├── .github/workflows/            # CI：ubuntu.yml（测试）/ release.yml（发版）
+├── pyproject.toml                # doclens 打包配置 + dev 依赖组
+├── publish-pypi.ps1 · publish_pypi.py   # 逐包发包脚本（release 技能使用）
+├── start-app.ps1                 # 启动脚本（gui / tui / search / read_document / ai / index）
+├── CLAUDE.md · CONTEXT.md · PRODUCT.md · README.md(.en.md) · LICENSE
+└── 员工产物/ · 周报/ · 论文/      # 知识库内容（非代码）
 ```
 
-前端 `doclens/web_v2/frontend/src/` 的两层新结构（2026-11 反模式审计批处理建立）：
+### 三个 Python 包的内部结构
 
-- **`utils/*-controller.ts`** — ReactiveController 外迁层：视图组件的职责域（会话操作/历史/技能、预览交互/阅读/外观、文件模式、书签、滚动记忆…）从组件本体迁到独立 controller，由组件 `new XxxController(this)` 注册。**组件只留视图与装配**。既有：chat-history / chat-session-ops / chat-skills / files-modes / bookmarks / preview-{appearance,interactions,reading} / probe / scroll-memory / pull-to-refresh / pinch-gesture / side-drawer / toast。
-- **`styles/*.ts`** — 样式层公共块（Lit `static styles = [公共块, css`…`]` 数组组合，后者覆盖前者）：button-styles / dialog-frame / settings-section-styles / chat-view-styles / shared-styles。**弹窗一律原生 `<dialog>` + `showModal()`**，样式走公共块而非逐字复制。
+```
+doclens/                          # 业务宿主：分层见「模块边界」
+├── web_v2/                       # Web UI
+│   ├── app.py · deps.py          # FastAPI 应用与依赖注入
+│   ├── api/                      # 路由：search / preview(+assets/mutations/synth/common) / grep / chat / sessions / status / config / presets / auth / diary / git / mcp / skills / vision / translate / workdir / files(+browse) / employees(+internal_employees) / ask / pst / reindex / watch / image_compress / probe_jimeng；_chat_* / _grouping / _pathutil / _auto_rotate 为内部模块
+│   ├── models/                   # Pydantic 请求/响应模型（ask/auth/chat/config/diary/employee/files/git/mcp_server/preset/preview/pst/search/session/skill/vision）
+│   ├── references.py · refs_{curator,parser,retry}.py   # 引用解析
+│   ├── auth_{gate,middleware,challenge,credentials,password,rate_limit}.py · swap_middleware.py
+│   ├── sessions_store.py · session_backup.py · rewind_tracker.py · conversation_turn.py · turn_extensions.py · chat_runner.py · chat_interrupt.py · round_finalizer.py
+│   ├── employee_{service,runner,tools,chat_extension,requirements}.py · employees_store.py   # 数字员工
+│   ├── config_store.py · config_validator.py · presets_store.py · mcp_servers_store.py · workdir_store.py
+│   ├── watch_broker.py · runtime_vitals.py · preview_synthesizer.py · fallback_resolver.py · path_safety.py · skill_refs.py · syntax_tokens.py · tmp_workspace.py
+│   ├── quota_probe.py · probe_vision.py · probe_max_tokens.py
+│   ├── frontend/                 # Lit + Vite 源码（见下文「前端」）
+│   └── static/                   # Vite 构建产物
+├── tui/                          # 终端界面（Textual）：app.py · commands.py · command_registry.py · theme.py · renderers/ · widgets/——**已过时不再维护**；其中搜索与对话功能已过时不再维护
+├── skills/                       # 内置技能源（anti-patterns / ask-files / book-to-skill / code-explain / deep-read / employee-orchestrator / gen-readme / ignore_rules / knowledge_base / memory-audit / open-window / plan / rag-bench / release / repo-wiki / slides-gen / wiki-maintain …）
+├── employee_presets/             # 数字员工预置：researcher / code-fixer / paperbanana / social-media（各含 employee.json + skills/）
+├── employees/                    # 员工独立入口（server.py · __main__.py）
+├── arxiv/ · jimeng/ · mailer/ · vendor_pdf2zh/   # MCP 服务与内置第三方（arXiv 下载 / 即梦生图 / SMTP 发信 / PDF 翻译）
+├── config.py · cortex_cli.py · __main__.py · runtime_info.py · worker_lifecycle.py   # cortex_cli 的离线子命令（`search` / `read_document` / `ai` / `index`）**均已过时不再维护**，只有 `gui` 仍在用
+├── index_manager.py · index_probe.py · file_watcher.py · event_bus.py · events.py · search_targets.py · formatting.py
+├── scoring.py · scoring_pipeline.py · ripgrep.py · grep_tools.py
+├── kb_tools.py · agent_integration.py · agent_prompt.py · vision_tools.py · vision_client.py · vision_worker.py · translate_service.py · image_orienter.py
+├── memory.py · diary.py · diary_worker.py
+├── git_sync.py · git_command.py · mcp_client.py
+└── skills_config.py · skills_deploy.py · skills_installer.py · word_window.py
 
-- 核心组件：CortexApp（TUI）、IndexManager（封装 TreeSearch）、CortexAgent（封装 Planify）、FileWatcher＋EventBus（增量索引）、Scoring、Ripgrep 降级。
-- 数据流：输入 → 命令路由 → 搜索（FTS5→Scoring→Formatting）/ AI（Planify→LLM）/ 索引；文件变化 → FileWatcher → EventBus → 增量 reindex。
+treesearch/                       # 索引引擎（平铺包，只认 TREESEARCH_*）
+├── cli.py · __main__.py · config.py · pathutil.py · watch.py · py.typed
+├── fts.py（FTS5）· tokenizer.py · tree.py · tree_searcher.py · heuristics.py · ghost.py · ripgrep.py · treesearch.py
+├── indexer.py · search.py
+├── parsers/                      # pdf / docx / excel / html / mhtml / markitdown / anydoc / pst(+pst_attachment_store) / email_html_md / md_table / ast / treesitter / image_{parser,metadata,store} + registry.py
+└── _bin/                         # 预编译二进制（pst-extract.exe）
+
+planify/                          # AI 框架（平铺包，只认 PLANIFY_*）——详见 planify/docs/ARCHITECTURE.md
+├── bootstrap.py · main.py · cli.py · cli_history.py · prompts.py
+├── streaming/                    # runner（主循环）· emitter · interjection · waiter · types
+├── core/                         # config · runtime · runtime_manager · llm/（Provider 抽象）· client · encoding · logging_*
+├── tools/                        # registry · basic · guard · process_guard · protocols · grep · glob_tool · file_tasks · team_tools · user_interaction · webfetch · baidu_weather · weather_tool · lunar
+├── managers/                     # task · background · teammate · todo
+├── skills/                       # skill_loader · access_state
+├── subagent/ · messaging/（message_bus）· context/（compact 压缩）· agent/（旧 REPL）
+└── docs/                         # ARCHITECTURE.md · DESIGN-async-refactor.md
+```
+
+### 前端 src/ 分层
+
+`doclens/web_v2/frontend/src/`（Lit + Vite）分五层，2026-11 反模式审计批处理建立：
+
+- **`views/`** — 页面级视图（9 文件）：search / chat / files / settings / diary / login 五个 `*-view.ts`，加 chat 的 `chat-dialogs.ts`（`render*Dialog` 模板函数）、`chat-timeline.ts`（时间线构建）、`settings-fields.ts`。视图只做装配：注册 controller、组合 `components/`，不写业务逻辑。
+- **`components/`** — 85 个自定义元素（`<cortex-*>`）：32 个 `*dialog.ts`、7 个 `*section.ts`（设置分区）、其余 46 个为消息/文件/预览/输入等部件。`icon.ts` 内联 lucide-static，弹窗一律原生 `<dialog>` + `showModal()`，样式只走 `styles/` 公共块。
+- **`utils/`** — 57 文件，两类：`*-controller.ts`（ReactiveController，9 个：chat-history / chat-session-ops / chat-skills / chat-employees / chat-turn-hop / files-modes / preview / bookmarks / probe）外迁视图职责域，由组件 `new XxxController(this)` 注册；其余为无 DOM 的纯函数/浏览器适配（sanitize / marked-math / mermaid-diagram / jsbridge / pdf-compat / cm-core·cm-langs / scroll-jump / file-sort·file-type 等）。**组件只留视图与装配**，职责域外迁时新建 controller，不往 `utils/` 加散函数。
+- **`styles/`** — `tokens.css`（约 200 个 `--cortex-*` 变量，z-index 五档在此）、`global.css`、`breakpoints.css` 三个 CSS 文件；Lit 样式公共块 `*-styles.ts`（button / chat-view / confirm / empty-state / form / settings-section / shared / spinner / badge）加 `dialog-frame.ts`。组件 `static styles = [公共块, css`…`]` 数组组合，后者覆盖前者。
+- **`api/` · `router/` · `state/`** — `api/` 一个后端路由域一个客户端（search / preview / chat / sessions / employees …）；`router/`（route-map + router）与 `state/`（store + types + session-persistence + recent-skills）；`app.ts` 为根元素装配 activity-bar / tab-bar / history-list / input-box / preview-pane 与各 view。
+
+设计标尺 `docs/DESIGN.md`（META 设计系统）；z-index 五档与 >1000 行红线见「前端 · 构建为交付标准」一节。
 
 ## 工作目录（跨 worktree）
 
@@ -61,9 +128,9 @@ planify/                    # AI 框架：bootstrap / streaming/（runner 主循
 
 改 `doclens/skills/` 下任意技能后立即同步全局：`cp -r doclens/skills/<技能名> ~/.cortex/skills/`（SkillLoader 从全局读，改源文件不自动生效）。同步后下一轮对话自动生效（惰性热重载，无需重启）。
 
-## 前端改动 · 构建为完工标准
+## 前端 · 构建为交付标准
 
-改 `doclens/web_v2/frontend/src/**` 后必须 `npm run build` 成功（= `tsc --noEmit && vite build`）才算交付；Vite 产物在 `doclens/web_v2/static/`，不构建则后端服务旧静态文件。
+`doclens/web_v2/frontend/src/**` 的改动以 `npm run build` 成功（= `tsc --noEmit && vite build`）为交付标准；Vite 产物在 `doclens/web_v2/static/`，不构建则后端服务旧静态文件。
 
 前端设计标尺：`doclens/web_v2/frontend/docs/DESIGN.md`（META 设计系统）。弹窗用原生 `<dialog>` + `showModal()`；样式只用 tokens.css 已有 CSS 变量（`--cortex-accent` 不存在，主按钮用 `--cortex-btn-primary-*`）。
 
@@ -86,11 +153,37 @@ planify/                    # AI 框架：bootstrap / streaming/（runner 主循
 | treesearch 引擎（`treesearch/**`） | `pytest tests/test_lazy_search.py tests/test_search_preset_params.py tests/test_grep_corpus_bypass.py -q` |
 | treesearch 解析器（`parsers/**`） | 对应格式测试：`pytest tests/test_docx_parser.py tests/test_anydoc_parser.py tests/test_pdf_native_preview_api.py tests/test_pst_parser.py -q` |
 | planify LLM/流式/压缩（`streaming/`、`context/`、`core/llm/`） | `pytest tests/test_stream_usage.py tests/test_thinking_stream.py tests/test_compact.py tests/test_anthropic_provider.py -q` |
-| planify 工具层（`tools/**`） | `pytest tests/test_grep_tool.py tests/test_glob_tool.py tests/test_basic_read_edit.py tests/test_guard.py tests/test_guard_pipeline.py -q` |
-| 会话/对话（`sessions_store.py`、`api/{chat,sessions}.py`） | `pytest tests/test_chat_disconnect.py tests/test_session_export_import.py tests/test_sessions_store_history.py tests/test_rewind.py -q` |
-| Web 静态资源 / 中间件（`web_v2/app.py`） | `pytest tests/test_web_gzip.py tests/test_middleware_order.py -q` |
-| 索引/监控（`file_watcher.py`、增量链路） | `pytest tests/test_change_detection.py tests/test_file_watcher_exclude.py tests/test_index_chunking.py -q` |
-| 技能系统（`doclens/skills/`、`planify/skills/`） | `pytest tests/test_skill_hot_reload.py tests/test_skills_config.py tests/test_slash_skill_invoke.py -q` |
+| planify 工具层（`tools/**`） | `pytest tests/test_grep_tool.py tests/test_glob_tool.py tests/test_basic_read_edit.py tests/test_guard.py tests/test_guard_pipeline.py tests/test_process_guard.py tests/test_tool_blacklist.py tests/test_tool_whitelist.py tests/test_tool_translator.py tests/test_tool_round_budget.py tests/test_tool_duplicate_names.py tests/test_file_tasks_update_guard.py -q` |
+| planify 流式互斥/子代理/后台（`streaming/interjection`、`subagent/`、`managers/`、`tools/baidu_weather`） | `pytest tests/test_interjection.py tests/test_subagent_tools.py tests/test_subagent_round_budget.py tests/test_teammate_manager.py tests/test_background_tree_kill.py tests/test_shell_tree_kill.py tests/test_shell_timeout.py tests/test_ask_user_question.py -q` |
+| planify LLM 健壮性（`core/llm/` 重试/超时/trace、`core/logging_*`） | `pytest tests/test_llm_retry.py tests/test_llm_timeouts.py tests/test_llm_trace.py tests/test_anthropic_stream_close.py tests/test_logging_capture.py tests/test_cleanup_messages.py tests/test_readback_loop.py -q` |
+| 数字员工（`employee_*`、`employees_store.py`、`api/{employees,internal_employees}.py`、`employees/server.py`） | `pytest tests/test_employee_runner.py tests/test_employee_orchestration.py tests/test_employee_requirements.py tests/test_employees_api.py tests/test_employees_stdio_mcp.py -q` |
+| 会话/对话（`sessions_store.py`、`api/{chat,sessions}.py`） | `pytest tests/test_chat_disconnect.py tests/test_session_export_import.py tests/test_sessions_store_history.py tests/test_rewind.py tests/test_sessions_conn_lifecycle.py tests/test_sessions_ts_normalization.py tests/test_session_search.py tests/test_session_duplicate.py tests/test_session_detail_window.py tests/test_session_append_api.py tests/test_session_delete_stops_agent.py tests/test_manual_compact_api.py tests/test_turn_extensions.py tests/test_session_backup.py tests/test_chat_usage_event.py -q` |
+| 技能引文/引用解析（`skill_refs.py`、`references.py`、`refs_*.py`） | `pytest tests/test_skill_refs.py tests/test_refs_curator.py -q` |
+| 兜底模型（`fallback_resolver.py`、`api/_chat_*`） | `pytest tests/test_fallback_resolver.py tests/test_fallback_switch.py -q` |
+| Web 静态资源 / 中间件 / 错误契约（`web_v2/app.py`、`api/errors.py`） | `pytest tests/test_web_gzip.py tests/test_middleware_order.py tests/test_web_favicon.py tests/test_api_errors.py -q` |
+| 登录认证（`auth_*.py`） | `pytest tests/test_auth_challenge.py -q` |
+| 配置存储（`config_store.py`、`config_validator.py`、`presets_store.py`、`workdir_store.py`、`config.py`） | `pytest tests/test_config_store_env.py tests/test_presets_store.py tests/test_workdir_store.py tests/test_workdir_config.py -q` |
+| 日记/记忆（`diary*.py`、`memory.py`） | `pytest tests/test_diary.py tests/test_diary_atomic_write.py tests/test_diary_enable_gate.py tests/test_diary_worker.py tests/test_memory.py -q` |
+| Git 同步（`git_sync.py`、`git_command.py`） | `pytest tests/test_git_sync_ignore.py tests/test_git_command.py -q` |
+| MCP（`mcp_client.py`、`mcp_servers_store.py`、内置 MCP server） | `pytest tests/test_mcp_client.py tests/test_mcp_client_e2e.py tests/test_builtin_mcp_toggle.py -q` |
+| 内置 MCP 服务（`arxiv/`、`jimeng/`、`mailer/`） | 各自单元 + stdio e2e：`pytest tests/test_arxiv.py tests/test_arxiv_stdio_e2e.py tests/test_jimeng.py tests/test_jimeng_stdio_e2e.py tests/test_mailer.py -q` |
+| 配置探测（`quota_probe.py`、`probe_vision.py`、`probe_max_tokens.py`、`api/probe_jimeng.py`） | `pytest tests/test_quota_probe.py tests/test_probe_vision.py tests/test_probe_max_tokens.py tests/test_probe_jimeng.py tests/test_ark_balance.py -q` |
+| 预览端点（`api/preview*.py`、`preview_synthesizer.py`） | `pytest tests/test_web_preview_formats.py tests/test_web_preview_tmp.py tests/test_preview_binary_guard.py tests/test_preview_rotate.py tests/test_reindex_sse.py -q` |
+| 文件浏览（`api/files*.py`） | `pytest tests/test_web_files_browse.py tests/test_web_files_documents.py tests/test_max_dir_files.py -q` |
+| 图像链路（`image_orienter.py`、`vision_*`、`api/image_compress.py`、`parsers/image_*`） | `pytest tests/test_image_orienter.py tests/test_image_metadata.py tests/test_image_fingerprint_injection.py tests/test_image_extensions_shrunk.py tests/test_png_support.py tests/test_webp_support.py tests/test_upload_image_compress.py tests/test_vision_manual_note.py -q` |
+| 翻译（`translate_service.py`、`api/translate.py`） | `pytest tests/test_translate_service_preset.py -q` |
+| 监听/节流（`watch_broker.py`、`api/watch.py`） | `pytest tests/test_watch_broker_throttle.py -q` |
+| 索引/监控（`file_watcher.py`、增量链路） | `pytest tests/test_change_detection.py tests/test_file_watcher_exclude.py tests/test_file_watcher_robustness.py tests/test_index_chunking.py tests/test_index_availability.py tests/test_index_reload_race.py tests/test_indexer_subprogress.py tests/test_force_reindex_out_of_scope.py -q` |
+| FTS/搜索内部（`treesearch/fts.py`、`search.py`、`search_targets.py`、`scoring*`） | `pytest tests/test_fts_concurrent_connection.py tests/test_fts_search_batch_meta.py tests/test_search_candidate_pool.py tests/test_search_targets.py tests/test_grep_regex_snippet.py tests/test_rg_engine_status.py -q` |
+| 技能系统（`doclens/skills/`、`planify/skills/`） | `pytest tests/test_skill_hot_reload.py tests/test_skills_config.py tests/test_slash_skill_invoke.py tests/test_skill_base_dir.py tests/test_skill_body_cache_drift.py tests/test_skill_symlink_registration.py tests/test_skill_user_invocable.py tests/test_skill_vendor_dirs.py tests/test_book_skill_routing.py -q` |
+| GUI 工具表/提示词（`agent_integration.py`、`agent_prompt.py`、`kb_tools.py`） | `pytest tests/test_gui_tool_filter.py tests/test_agent_init_lifecycle.py tests/test_agent_prompt_guidance.py tests/test_minimal_base_prompt.py tests/test_prompts_guard_copy.py tests/test_required_terminal_tool.py tests/test_diagram_guidance.py tests/test_kb_tools_async_parser.py tests/test_kb_tools_index_errors.py tests/test_file_info.py -q` |
+| 注入/压缩产物（`planify` 提示注入、`api/chat.py` 压缩） | `pytest tests/test_planify_injection.py tests/test_injection_ack.py tests/test_compact_transcript_dir.py tests/test_writeback_observability.py -q` |
+| 进程/运行时（`worker_lifecycle.py`、`runtime_info.py`、`deps.py`、`tmp_workspace.py`、`path_safety.py`、`syntax_tokens.py`、`word_window.py`） | `pytest tests/test_worker_lifecycle.py tests/test_runtime_info.py tests/test_deps_locks.py tests/test_tmp_workspace.py tests/test_syntax_tokens.py tests/test_word_window.py -q` |
+| 版本探测（`runtime_info.py` 版本检查） | `pytest tests/test_version_check.py -q` |
+| treesearch 其他（`pathutil.py`、`scripts/trace_hit_rate.py`） | `pytest tests/test_pathutil_source_type.py tests/test_trace_hit_rate_script.py -q` |
+| 前端 API 层（`api/*.ts`） | `npm run test -- tests/api.spec.ts tests/api-auth.spec.ts tests/api-client-sse-signal.spec.ts tests/api-diary.spec.ts tests/api-documents.spec.ts tests/api-files.spec.ts tests/api-preview.spec.ts tests/api-status.spec.ts tests/config-api.spec.ts tests/client-401.spec.ts`（cwd=frontend） |
+| 前端状态/路由（`state/`、`router/`） | `npm run test -- tests/router.spec.ts tests/store-*.spec.ts tests/session-persistence.spec.ts tests/session-memory.spec.ts tests/recent-skills.spec.ts`（cwd=frontend） |
+| 前端 controller 层扩展（chat-employees / chat-turn-hop / probe / bookmarks） | 同名 spec 有则跑同名：`tests/chat-turn-hop-controller.spec.ts`、`tests/bookmarks.unit.spec.ts`；chat-employees 与 probe 无同名 spec，跑其视图 spec：`tests/chat-view-session.spec.ts`、`tests/employee-timeline.spec.ts`、`tests/settings-view.spec.ts` |
 | 前端搜索 UI（search-view / md-viewer / file-card / preview-pane / pdf-viewer / api） | `npm run test -- tests/search-highlight-units.spec.ts tests/md-viewer.spec.ts tests/file-card.spec.ts tests/preview-pane.spec.ts`（cwd=frontend）＋ `npm run build` |
 | 前端流程级测试（对话/搜索/文件三视图旅程） | `npm run test -- tests/chat-flow.spec.ts tests/search-flow.spec.ts tests/files-flow.spec.ts`（cwd=frontend）——**动 chat-view/search-view/files-view 之前先跑**，是 controller 外迁的安全网 |
 | 前端 controller 层（utils/*-controller.ts） | 同名 spec：`tests/chat-history-controller.spec.ts` / `chat-session-ops-controller.spec.ts` / `chat-skills-controller.spec.ts` / `files-modes-controller.spec.ts` / `preview-controller.spec.ts` |
@@ -116,7 +209,7 @@ CORTEX_NO_BROWSER=1 pwsh -NoProfile -Command "Start-Process -FilePath pwsh -Argu
 - **探测协议**：`sleep 10` 首探 `curl -s http://127.0.0.1:<端口>/api/status`；每 10s 重试，最多 6 次（~60s）。仍不通不算失败——提醒用户可能仍在索引构建，看 `<数据目录>/logs/` 日志，不无限轮询。
 - **回报**：启动成功必须报「端口 + 工作目录」（均取 `/api/status` 实测值，端口报算出来的那个）。健康检查核对 `/api/health` 的 `started_at`/`dev` 与监听 PID，防打到旧实例。
 - 工作目录：默认读 global `CORTEX_WORKDIR`；命令行子命令 `-C` 写在子命令后。
-- 三种模式：无参/`gui` = Web UI（默认）；`tui` = 终端界面；`search`/`read_document`/`ai`/`index [--force]` = 离线命令。
+- 三种模式：无参/`gui` = Web UI（默认）；`tui` = 终端界面；`search`/`read_document`/`ai`/`index [--force]` = 离线命令。**只用 `gui`**；`tui` 与 CLI 的 `search`/`read_document`/`ai`/`index` 均已过时不再维护。
 
 ## 代码改动后重启（由模型自行判断）
 
