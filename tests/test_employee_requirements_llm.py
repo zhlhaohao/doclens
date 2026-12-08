@@ -180,3 +180,25 @@ def test_force_skips_suspicious_check():
 def test_empty_task_returns_none():
     assert llm.parse_requirements_llm("") is None
     assert llm.parse_requirements_llm("   ", call_llm=_stub({})) is None
+
+
+def test_chinese_numeral_triggers_llm():
+    """口语化中文数字必须触发 LLM 复核（正则归一化覆盖不到）。
+
+    真机实测（DeepSeek-Flash，25 条自然语言）：
+    - `字数别少于五千` → 正则（无），LLM 补出 strict 5000 字
+    - `图至少得有三张` → 正则（无），LLM 补出 strict 3 图
+    `_normalize_cn_numerals` 只转**紧跟单位词**的中文数字，`少于五千` / `有三张`
+    这类口语表述转不了；判据此前只看阿拉伯数字，故漏触发。
+    """
+    for t in ("字数别少于五千", "图至少得有三张", "至少五篇论文", "来三张图"):
+        assert llm.needs_llm_review(t, rq.parse_requirements(t)) is True, t
+
+    # 归一化能覆盖的（数字紧跟单位词）正则已能提取，但仍触发 LLM 复核——
+    # 中文数字语境多变（`五千字` 可能是「约五千字」的前半段），复核成本可接受
+    assert rq.parse_requirements("五千字")          # 正则能提
+    assert llm.needs_llm_review("五千字", rq.parse_requirements("五千字")) is True
+
+    # 纯阿拉伯数字的明确要求不触发（快路径零成本）
+    assert llm.needs_llm_review("报告不少于 5000 字",
+                                 rq.parse_requirements("报告不少于 5000 字")) is False
