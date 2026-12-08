@@ -102,6 +102,10 @@ planify 侧代码不再出现 `CORTEX_*`——规则 3 真正落地，而用户�
   兜住（探测能拿到目录名，但拿不到宿主 loader）。已改为先 import
   `doclens.config` 触发注册。
 
+  > **2026-12-08 注**：`doclens/tui/` 已整体废弃不再维护（TUI 与 CLI 的
+  > `search`/`read_document`/`ai`/`index` 子命令均已过时）。本条仅作历史
+  > 记录——现行入口为 `start-app.ps1 gui`（Web UI），启动序要求不变。
+
 ## 后果
 
 - **红线 1 真正闭合**：`planify` 现在对 `doclens` 零静态依赖、零动态依赖、

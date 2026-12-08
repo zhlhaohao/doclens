@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """独立图像文件 parser —— 占位节点，真正的视觉解析由后台 Vision Worker 完成。
 
-架构（见 docs/adr/0001-vision-image-indexing.md）：
+架构（见 docs/adr/0085-vision-image-indexing.md）：
 视觉识别耗时长，不能拖慢主索引。本 parser 不调任何视觉 API，只产出
 「占位节点」树（标题=文件名，保证文件名立即可搜索），并通过
 ``result["vision_pending"]`` 标记通知 indexer 把文件写入 vision_queue 表；

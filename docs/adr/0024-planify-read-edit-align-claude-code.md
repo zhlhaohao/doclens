@@ -1,4 +1,7 @@
 # ADR-0024: planify read/edit 工具对齐 Claude Code（废词序号切片）
+- 状态：已接受
+- 日期：2026-09-17
+
 
 planify 的 `read_file`/`edit_file` 与 Claude Code 的 FileReadTool/FileEditTool 存在三处断裂：① 输出无行号，而 `prompts.py` 早已要求模型用 `file_path:line_number` 引用代码——模型看不到行号却要产出行号；② 分块寻址用自造词序号（CJK 每字一词），与主流编码助手的行口径不一致；③ `edit_file` 静默替换**第一个**匹配，多处重复文本时会改错位置。本决议把 planify 两工具对齐 Claude Code 方案；doclens 侧 `read_document` 的词体系**不动**。2026-09-17 决议。
 

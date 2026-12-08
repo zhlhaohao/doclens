@@ -1,8 +1,10 @@
-# 白名单外文本文件登记（ghost 行）
+# ADR-0054: 白名单外文本文件登记（ghost 行）
+- 关联决议：ADR-0087（`:ghost1` 指纹盐）、ADR-0092（force 补齐与 prune 分工）、ADR-0093（parser 注册表——ghost 用其已知扩展名集合）
 
 # Ghost Registration for Unlisted Text Files
 
-Status: accepted
+- 状态：已接受
+- 日期：2026-10-05
 
 > 2026-11-19 重编号：原为 ADR-0034，与「对话输入框图像支持」同号（两篇创建于同日，先后相隔 2.5 小时）。按「先创建者保留原号」原则，本篇（后创建）迁至 ADR-0054，原 ADR-0034 仍指对话输入框图像支持。
 

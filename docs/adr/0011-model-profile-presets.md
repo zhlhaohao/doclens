@@ -1,4 +1,7 @@
 # ADR-0011: 模型预设体系 —— 命名档案一键切换，物化进 .env
+- 状态：已接受（2026-08-09 演进为 global-only）
+- 日期：2026-08-09
+
 
 新增「模型预设 (Model Profile)」：一份命名的、可一键切换的完整模型连接档案，打包 `protocol + base_url + model_id + api_key`（LLM 另含 `context_window`）。LLM 与视觉模型共用一套预设体系，以 `kind: llm | vision` 区分。切换预设即将其全部字段一次性物化写入 global `.env`（local config 已禁用），运行时照旧只读 `.env`（`CortexConfig` / `planify` / `vision_worker`）。
 

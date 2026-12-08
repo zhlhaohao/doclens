@@ -1,4 +1,7 @@
 # ADR-0022: grep 工具落点 planify 与既有安全通路复用
+- 状态：已接受
+- 日期：2026-09-16
+
 
 为 agent 增加基于 ripgrep 的结构化文件内容搜索工具（`grep`），业务逻辑对齐 Claude Code GrepTool。2026-09-16 决议。
 

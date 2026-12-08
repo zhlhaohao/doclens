@@ -91,8 +91,8 @@ export const IMPLICIT_DEFAULTS: Record<string, string> = {
 };
 
 export const SETTINGS_FIELDS: SettingsField[] = [
-  // AI 配置 tab：模型参数由「模型预设」区块（<model-presets-section>）接管（ADR-0009）。
-  // 搜索调优 tab：搜索参数由「搜索预设」区块（<search-presets-section>）接管（ADR-0010）。
+  // AI 配置 tab：模型参数由「模型预设」区块（<model-presets-section>）接管（ADR-0011）。
+  // 搜索调优 tab：搜索参数由「搜索预设」区块（<search-presets-section>）接管（ADR-0012）。
   // 两者均不再有字段散填——一律通过预设一键切换。
 
   // ===== 百度天气 API（ai tab，模型预设区块下方；日记录入时抓城市天气用） =====

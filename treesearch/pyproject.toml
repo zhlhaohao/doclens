@@ -78,14 +78,17 @@ gitignore = [
     "pathspec>=0.11",
 ]
 # 全家桶（legacy 除外——见上；win_arm64 用户请按需自行加装）
+# 自引用必须写**分发名** treesearchlib（见 [project] name），不是 import 名 treesearch：
+# setuptools 不解析自引用，会把它当独立 PyPI 需求写进元数据。写错名字时
+# `pip install "treesearchlib[all]"` 报 ResolutionImpossible（2026-12-08 修复前 1.1.0~1.2.24.dev0 皆如此）。
 all = [
-    "treesearch[cjk]",
-    "treesearch[parsers]",
-    "treesearch[image]",
-    "treesearch[convert]",
-    "treesearch[ast]",
-    "treesearch[nlp]",
-    "treesearch[gitignore]",
+    "treesearchlib[cjk]",
+    "treesearchlib[parsers]",
+    "treesearchlib[image]",
+    "treesearchlib[convert]",
+    "treesearchlib[ast]",
+    "treesearchlib[nlp]",
+    "treesearchlib[gitignore]",
 ]
 dev = [
     "pytest>=7.0",

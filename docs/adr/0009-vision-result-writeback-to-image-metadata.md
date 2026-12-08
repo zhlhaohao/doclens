@@ -1,4 +1,5 @@
 # 图像 vision 解读结果写回图像文件元数据（file_hash 改内容指纹口径）
+- 关联决议：ADR-0085（vision 图像解析索引，本篇是其演进）、ADR-0091（manual 行永不被覆盖）、ADR-0096（`_META_MARKER` 含宿主名）
 
 Status: accepted（2026-08-07）
 
@@ -26,6 +27,8 @@ vision 解读出的 Markdown 不再只存进 `index.db` 的 documents 表，而�
 ## 备注
 
 代码 `treesearch/parsers/image_parser.py:4` 注释引用了 `docs/adr/0001-vision-image-indexing.md`，但该文件在仓库中缺失（`docs/adr/` 实际从 0002 起；且 CONTEXT.md 历史摘要中 0001 编号被重复引用指代不同主题，存在编号混乱）。本 ADR 不擅自补建有争议的 0001，仅记录 vision 图像索引机制的当前状态与本次演进。
+
+> **后续（2026-12-08）**：0001 缺失问题已解决。两篇撞号的 ADR-0001（密码登录 11:26 创建、vision 图像索引 20:55 创建）于 commit `ad52dc91`（message「删除测试文件」）被连带误删，现已从 git 历史恢复：密码登录篇恢复为 **ADR-0001**，vision 图像索引篇（后创建）重编号为 **ADR-0085**。`image_parser.py` 及宿主侧引用已同步指向 ADR-0085。
 
 ## Spike 修正（工单 01，2026-08-07）
 

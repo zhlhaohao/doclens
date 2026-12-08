@@ -757,7 +757,7 @@ def get_vision_worker():
 
 
 def start_vision_worker() -> bool:
-    """创建并启动 VisionWorker（视觉解析队列的常驻消费者，ADR-0001）。
+    """创建并启动 VisionWorker（视觉解析队列的常驻消费者，ADR-0085）。
 
     无论是否已配置 VISION_API_KEY 都启动：worker 内部在未配置时空转，
     设置页补上 key 后下一轮循环自动开始消费（配置热生效）。

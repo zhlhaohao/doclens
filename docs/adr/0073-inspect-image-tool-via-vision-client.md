@@ -1,4 +1,7 @@
-# 数字员工看图能力：新增宿主工具 `inspect_image`（而非改 planify 核心循环）
+# ADR-0073: 数字员工看图能力——新增宿主工具 `inspect_image`（而非改 planify 核心循环）
+- 状态：已接受
+- 日期：2026-12-07
+
 
 数字员工需要「看」自己产出的图片（方法示意图、图表）。新增宿主工具 `inspect_image(path, question)`：在宿主侧把图片交给已配置的视觉模型，把**文字评价**返回给员工。**不改** planify 的 `tool_result` 通道。
 

@@ -1,4 +1,4 @@
-"""视觉解析 Worker —— 常驻后台串行消费 vision_queue（ADR-0001）。
+"""视觉解析 Worker —— 常驻后台串行消费 vision_queue（ADR-0085）。
 
 主索引阶段图像文件只进占位节点（见 treesearch/parsers/image_parser.py）；
 本 Worker 随 TUI/GUI 进程启动（挂载方式同 FileWatcher），串行（一次一张）

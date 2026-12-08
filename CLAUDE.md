@@ -26,8 +26,8 @@ python -m playwright install chromium --only-shell   # webfetch 二级降级需�
 1. 底层禁止 `import doclens`、互相禁止 import；通知宿主用回调/注入。
 2. 禁止跨模块引用私有成员（`_name`）——先公共化并全仓同步消费方。
 3. 配置命名空间隔离：treesearch 只认 `TREESEARCH_*`，planify 只认 `PLANIFY_*`＋`register_config()`；底层不碰 `CORTEX_*`。
-4. 数据目录归属：`.cortex/` 是 doclens 的；treesearch 产物在 `.treesearch/`。
-5. 引擎/框架代码中性化：不得出现 "doclens"，用「宿主 / host」表述。
+4. 数据目录归属：doclens 的数据目录——**开发态 `.cortex/`、发行态 `.doclens/`**（`CORTEX_DATA_DIRNAME` 可覆盖，`doclens/config.py:36-46`）；treesearch 产物在 `.treesearch/`（ADR-0097）。
+5. 引擎/框架代码中性化：不得出现 "doclens"，用「宿主 / host」表述。**两处已知豁免**（ADR-0096）：`treesearch/parsers/image_metadata.py:42` 的 `_META_MARKER = "<!--doclens"`（已写回图像的持久化格式，改动破坏兼容性）、`parsers/image_store.py:70` 硬编码宿主路由 `/api/preview/asset`。
 6. doclens 内部同样只走公共接口，不 import 对方私有成员。
 
 规则 1、2 由 `tests/test_architecture.py` 守护——任何改动先过它。规则 1 的守卫同时覆盖**动态 import**（`importlib.import_module` / `__import__` 指向高层）、框架代码里的**宿主名**、以及框架读**宿主命名空间**（`CORTEX_*`）——用动态 import 把静态依赖藏进字符串不构成豁免（见 ADR-0053）。
@@ -43,7 +43,7 @@ python -m playwright install chromium --only-shell   # webfetch 二级降级需�
 ├── doclens/                      # 业务宿主（PyPI 包）——详见下文
 ├── treesearch/                   # 索引引擎（PyPI 包，独立 CLI）——详见下文
 ├── planify/                      # AI 框架（PyPI 包，独立 CLI）——详见下文
-├── rust/                         # Rust 原生引擎（Cargo.toml + src/：engine / parser / scorer / tokenizer / output）
+├── rust/                         # 独立 Rust CLI `ts`（crate `treesearch` v1.0.8）——**Python 侧零调用**，非引擎加速路径；schema/功能已落后 Python 版，且与 Python 共用 `.treesearch/index.db`（互开有风险）。详见 ADR-0096
 ├── tests/                        # pytest 主目录（168 个 test_*.py + e2e/ 测试方案 + fixtures/ 语料）
 ├── docs/                         # 项目文档：adr/（ADR-00xx）、db_schema.md、doclens-config-parameters.md、memory-how-it-works.md、jsbridge/、claude-code-skill-frontmatter.md
 ├── scripts/                      # 仓库级维护脚本（trace_hit_rate.py）
@@ -66,7 +66,7 @@ doclens/                          # 业务宿主：分层见「模块边界」
 │   ├── app.py · deps.py          # FastAPI 应用与依赖注入
 │   ├── api/                      # 路由：search / preview(+assets/mutations/synth/common) / grep / chat / sessions / status / config / presets / auth / diary / git / mcp / skills / vision / translate / workdir / files(+browse) / employees(+internal_employees) / ask / pst / reindex / watch / image_compress / probe_jimeng；_chat_* / _grouping / _pathutil / _auto_rotate 为内部模块
 │   ├── models/                   # Pydantic 请求/响应模型（ask/auth/chat/config/diary/employee/files/git/mcp_server/preset/preview/pst/search/session/skill/vision）
-│   ├── references.py · refs_{curator,parser,retry}.py   # 引用解析
+│   ├── references.py · refs_{curator,parser}.py   # 引用解析（**`refs_retry.py` 已退化为单常量 `FALLBACK_TOAST`**，原重试逻辑在 AP-26 删除；策展三路见 ADR-0107）
 │   ├── auth_{gate,middleware,challenge,credentials,password,rate_limit}.py · swap_middleware.py
 │   ├── sessions_store.py · session_backup.py · rewind_tracker.py · conversation_turn.py · turn_extensions.py · chat_runner.py · chat_interrupt.py · round_finalizer.py
 │   ├── employee_{service,runner,tools,chat_extension,requirements}.py · employees_store.py   # 数字员工
@@ -76,8 +76,8 @@ doclens/                          # 业务宿主：分层见「模块边界」
 │   ├── frontend/                 # Lit + Vite 源码（见下文「前端」）
 │   └── static/                   # Vite 构建产物
 ├── tui/                          # 终端界面（Textual）：app.py · commands.py · command_registry.py · theme.py · renderers/ · widgets/——**已过时不再维护**；其中搜索与对话功能已过时不再维护
-├── skills/                       # 内置技能源（anti-patterns / ask-files / book-to-skill / code-explain / deep-read / employee-orchestrator / gen-readme / ignore_rules / knowledge_base / memory-audit / open-window / plan / rag-bench / release / repo-wiki / slides-gen / wiki-maintain …）
-├── employee_presets/             # 数字员工预置：researcher / code-fixer / paperbanana / social-media（各含 employee.json + skills/）
+├── skills/                       # 内置技能源（21 个：anti-patterns / ask-files / caveman / code-explain / deep-read / ego-remote / employee-orchestrator / gen-readme / ignore_rules / knowledge_base / megacave / memory-audit / open-window / paper-writing-pipeline / plan / rag-bench / release / repo-wiki / slides-gen / ultracave / wiki-maintain）——**无 book-to-skill 目录**（已由 deep-read 取代）
+├── employee_presets/             # 数字员工预置 **7 个**：researcher / code-fixer / paperbanana / social-media / literature-reviewer / outline-planner / paper-writer（各含 employee.json + skills/；**整目录未接线、不被任何代码加载**，见 ADR-0116）
 ├── employees/                    # 员工独立入口（server.py · __main__.py）
 ├── arxiv/ · jimeng/ · mailer/ · vendor_pdf2zh/   # MCP 服务与内置第三方（arXiv 下载 / 即梦生图 / SMTP 发信 / PDF 翻译）
 ├── config.py · cortex_cli.py · __main__.py · runtime_info.py · worker_lifecycle.py   # cortex_cli 的离线子命令（`search` / `read_document` / `ai` / `index`）**均已过时不再维护**，只有 `gui` 仍在用
@@ -88,12 +88,35 @@ doclens/                          # 业务宿主：分层见「模块边界」
 ├── git_sync.py · git_command.py · mcp_client.py
 └── skills_config.py · skills_deploy.py · skills_installer.py · word_window.py
 
-treesearch/                       # 索引引擎（平铺包，只认 TREESEARCH_*）
+treesearch/                       # 索引引擎（平铺包，只认 TREESEARCH_*）——决策索引见下
 ├── cli.py · __main__.py · config.py · pathutil.py · watch.py · py.typed
 ├── fts.py（FTS5）· tokenizer.py · tree.py · tree_searcher.py · heuristics.py · ghost.py · ripgrep.py · treesearch.py
 ├── indexer.py · search.py
 ├── parsers/                      # pdf / docx / excel / html / mhtml / markitdown / anydoc / pst(+pst_attachment_store) / email_html_md / md_table / ast / treesitter / image_{parser,metadata,store} + registry.py
-└── _bin/                         # 预编译二进制（pst-extract.exe）
+└── _bin/                         # 预编译二进制（pst-extract.exe）——**Go 源码在 tools/pst-extract/，非 rust/ 产物**（ADR-0002）
+
+doclens 决策索引（ADR）：
+- 运行时与中间件：0102（auth 最外 / GZip 最内，AP-33）· 0104（热切换并发与两处缺口）· 0118（worker 三态 / watch 前沿节流 / 临时工作区 / 越权 404）· 0043（热切换流程）· 0044（端口冲突）
+- 会话库：0103（schema 演进 / 连接生命周期 / 锁共享 / seq 坐标不变量）· 0105（回放规则细则）· 0026（压缩即事实）· 0027（回退即事实）· 0052（删轮）· 0047（备份恢复）· 0038（导出导入）· 0062（会话搜索）
+- 配置与存储：0106（`.env` 写入纪律 AP-34 / validate 全局 env 副作用）· 0011/0012（预设）· 0014（MCP）· 0084（planify 侧配置）
+- 认证：0108（挑战-响应 / 限速 / 密码与登录会话存储分离 / 明文兜底）· 0001 · 0004
+- 引用与搜索：0107（策展三路 A1/A2/A3）· 0114（宿主五因子重排 / fts 取文档最大值 / 降级链）· 0045（按文件分组）· 0090（引擎三模式）
+- 前端：0109（z-index 五档 AP-4）· 0110（`<c-dialog>` top-layer AP-3）· 0111（预览 overlay 与全屏两个陷阱）· 0112（Shoelace 弃用）· 0113（SSE 事件契约 / token 缓冲 / cache_miss）· 0055（主题包）· 0046（CodeMirror）· 0031/0036/0029（预览）
+- 数字员工：0116（派活并发与失败语义）· 0117（产物目录与实验留档）· 0119（度量细节与幂等键）· 0101（独立交卷回合）· 0070 · 0065 · 0071 · 0072 · 0063 · 0067 · 0068 · 0069 · 0073
+- 技能：0120（安装 zip bomb 双上限 / 换名原子性 / 删除顺序 AP-38）· 0015 · 0041 · 0078
+- 索引宿主侧：0115（file_watcher 七项可靠性修复）· 0018 · 0019 · 0020 · 0088（索引咨询锁）
+- 记忆/日记/Git：0042（纯纪律记忆）· 0007/0008/0030（日记）· 0006（git ours-wins）
+
+treesearch 决策索引（ADR）：
+- 并发与存储：0086（单连接+RLock 粗锁 / 线程本地读连接实测负优化不启用）· 0088（索引咨询锁与「锁失败返回 `[]`」风险）· 0099（GLOB 走索引 / 覆盖索引 / 节点级增量 diff）
+- 指纹与增量：0087（schema 版本 / 解析器盐 / stat-content / 像素指纹 / 移动检测）· 0092（force 补齐范围外文件）
+- 检索：0089（归一化改全局 max）· 0090（auto/tree/flat 三模式与树重排系数）· 0095（查询分类 / OR 拼接 / 短语 ×1.5 / CJK 预分词）
+- 建树：0100（稳定 node_id / 8000 字符拆分 / 头尾总结 / 根节点降权）
+- 解析器：0093（按扩展名分派 / 后注册覆盖 / 分层降级链）· 0094（PST 并发=1 与附件线程池）· 0013（anydoc 旧格式）· 0031（PDF 页表）
+- vision：0085（占位+常驻 Worker）· 0009（结果写回元数据）· 0091（manual 行永不被覆盖 AP-50）
+- ghost：0054（登记机制 / NUL 嗅探 fail-closed）
+- 配置与产物：0097（TREESEARCH_* 清单 / `.treesearch/` 产物 / 发现规则）· 0098（shadow MD 默认关闭）
+- 现状与风险：0096（引擎内宿主名两处越界 / `rust/` 真实身份 / 双引擎共用 db 风险 / 文档漂移清单）
 
 planify/                          # AI 框架（平铺包，只认 PLANIFY_*）——详见 planify/docs/ARCHITECTURE.md
 ├── bootstrap.py · main.py · cli.py · cli_history.py · prompts.py
@@ -111,9 +134,9 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 `doclens/web_v2/frontend/src/`（Lit + Vite）分五层，2026-11 反模式审计批处理建立：
 
 - **`views/`** — 页面级视图（9 文件）：search / chat / files / settings / diary / login 五个 `*-view.ts`，加 chat 的 `chat-dialogs.ts`（`render*Dialog` 模板函数）、`chat-timeline.ts`（时间线构建）、`settings-fields.ts`。视图只做装配：注册 controller、组合 `components/`，不写业务逻辑。
-- **`components/`** — 85 个自定义元素（`<cortex-*>`）：32 个 `*dialog.ts`、7 个 `*section.ts`（设置分区）、其余 46 个为消息/文件/预览/输入等部件。`icon.ts` 内联 lucide-static，弹窗一律原生 `<dialog>` + `showModal()`，样式只走 `styles/` 公共块。
-- **`utils/`** — 57 文件，两类：`*-controller.ts`（ReactiveController，9 个：chat-history / chat-session-ops / chat-skills / chat-employees / chat-turn-hop / files-modes / preview / bookmarks / probe）外迁视图职责域，由组件 `new XxxController(this)` 注册；其余为无 DOM 的纯函数/浏览器适配（sanitize / marked-math / mermaid-diagram / jsbridge / pdf-compat / cm-core·cm-langs / scroll-jump / file-sort·file-type 等）。**组件只留视图与装配**，职责域外迁时新建 controller，不往 `utils/` 加散函数。
-- **`styles/`** — `tokens.css`（约 200 个 `--cortex-*` 变量，z-index 五档在此）、`global.css`、`breakpoints.css` 三个 CSS 文件；Lit 样式公共块 `*-styles.ts`（button / chat-view / confirm / empty-state / form / settings-section / shared / spinner / badge）加 `dialog-frame.ts`。组件 `static styles = [公共块, css`…`]` 数组组合，后者覆盖前者。
+- **`components/`** — 85 个自定义元素：32 个 `*dialog.ts`、7 个 `*section.ts`（设置分区）、其余 46 个为消息/文件/预览/输入等部件。`icon.ts` 内联 lucide-static；**卡片形态弹窗**走 `<c-dialog>`（原生 `<dialog>` + `showModal()`，top-layer 是正解，ADR-0110）——**自绘 fixed 覆盖层不走 dialog**（`image-viewer` / `download-overlay` / `drop-zone` / `side-drawer` / swap-overlay）。标签名多数无 `cortex-` 前缀（`c-dialog` / `chat-view` / `app-bar`），仅根元素是 `cortex-app`。
+- **`utils/`** — **50 文件**。`implements ReactiveController` 的类**共 19 个、分布在 15 个文件**：9 个 `*-controller.ts`（chat-history / chat-session-ops / chat-skills / chat-employees / chat-turn-hop / files-modes / preview / bookmarks / probe）+ 6 个非 controller 命名文件里的 10 个（`preview-appearance` 3 / `preview-interactions` 3 / `preview-reading` 2 / `pull-to-refresh` / `scroll-jump` / `skill-toolbox`，**这些持 DOM**，非纯函数）。controller 用 **capability-check 协议而非注册表**（view 实现能力才被激活）。其余为无 DOM 纯函数/浏览器适配（sanitize / marked-math / mermaid-diagram / jsbridge / pdf-compat / cm-core·cm-langs / file-sort·file-type 等）。**组件只留视图与装配**，职责域外迁时新建 controller，不往 `utils/` 加散函数。
+- **`styles/`** — `tokens.css`（约 200 个 `--cortex-*` 变量，z-index 五档在此，ADR-0109）、`global.css`、`breakpoints.css` 三个 CSS 文件；Lit 样式公共块 `*-styles.ts`（button / chat-view / confirm / empty-state / form / settings-section / shared / spinner / badge）加 `dialog-frame.ts`。组件 `static styles = [公共块, css`…`]` 数组组合，后者覆盖前者。**注**：`shared-styles.ts` 已成空壳（只留注释给 `content-width.spec.ts` 字面断言用）；`dialog-frame.ts` 的 `dialogFrameStyles` 已删，只剩 `dialogCardStyles` + `dialogHeadStyles`。
 - **`api/` · `router/` · `state/`** — `api/` 一个后端路由域一个客户端（search / preview / chat / sessions / employees …）；`router/`（route-map + router）与 `state/`（store + types + session-persistence + recent-skills）；`app.ts` 为根元素装配 activity-bar / tab-bar / history-list / input-box / preview-pane 与各 view。
 
 设计标尺 `docs/DESIGN.md`（META 设计系统）；z-index 五档与 >1000 行红线见「前端 · 构建为交付标准」一节。
@@ -132,13 +155,15 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 
 `doclens/web_v2/frontend/src/**` 的改动以 `npm run build` 成功（= `tsc --noEmit && vite build`）为交付标准；Vite 产物在 `doclens/web_v2/static/`，不构建则后端服务旧静态文件。
 
-前端设计标尺：`doclens/web_v2/frontend/docs/DESIGN.md`（META 设计系统）。弹窗用原生 `<dialog>` + `showModal()`；样式只用 tokens.css 已有 CSS 变量（`--cortex-accent` 不存在，主按钮用 `--cortex-btn-primary-*`）。
+前端设计标尺：`doclens/web_v2/frontend/docs/DESIGN.md`（META 设计系统）。卡片形态弹窗用 `<c-dialog>`（原生 `<dialog>` + `showModal()`，ADR-0110）；样式只用 tokens.css 已有 CSS 变量（`--cortex-accent` 不存在，主按钮用 `--cortex-btn-primary-*`）。
 
-**z-index 分层（tokens.css 五档，禁裸数字）**：`--cortex-z-base`(1) / `raised`(10) / `overlay`(100) / `toast`(1000) / `modal`(9999)。浮层需**低于**某层时用 `calc(var(--cortex-z-raised) - 1)` 显式降档——**不得与被遮挡元素同档**（同档按 DOM 顺序决胜，后写的反压先写的）。实证：2026-11-15 AP-4 归层时 app-bar 与 ptr-indicator 同归 raised，导致下拉刷新胶囊盖住 app-bar 收起不消失（2026-11-17 修正）。
+**z-index 分层（tokens.css 五档，禁裸数字，ADR-0109）**：`--cortex-z-base`(1) / `raised`(10) / `overlay`(100) / `toast`(1000) / `modal`(9999)。浮层需**低于**某层时用 `calc(var(--cortex-z-raised) - 1)` 显式降档——**不得与被遮挡元素同档**（同档按 DOM 顺序决胜，后写的反压先写的）。实证：2026-11-15 AP-4 归层时 app-bar 与 ptr-indicator 同归 raised，导致下拉刷新胶囊盖住 app-bar 收起不消失（2026-11-17 修正）。
 
-**组件规模红线**：单组件文件 >1000 行即视为 God Object 信号，动手拆 `utils/*-controller.ts`（职责域外迁）或 `styles/*.ts`（样式公共块）。实例：chat-view 2532→1651 行（会话操作/历史/技能三域外迁）、preview-pane 2226→2063 行（外观/交互/阅读三域外迁 + 3 个 controller）；file-list 992→1000 行（改动/深读模式域外迁 FilesModesController，文件数换行数持平——**职责域减了不等于行数减了**）。
+**两个层叠陷阱（ADR-0111）**：① 预览 overlay **不得设 z-index**——z-index 会创建层叠上下文，把 `document.body` 下的 pdf-viewer portal 压死（2026-09-29 移动端灰屏真根因）；② 全屏**不用原生 Fullscreen API**——portal 在 body 下会被排除导致 PDF 白屏，改 CSS 覆盖层 + body class 联动。
 
-**已弃用**：Shoelace（2026-07 Meta 改造后全仓零 `<sl-*>` 标签，2026-11-17 清 import + `--sl-*` token + npm 依赖）。图标走 `components/icon.ts`（lucide-static 内联），弹窗走原生 `<dialog>`。**勿再引入**。
+**组件规模红线**：单组件文件 >1000 行即视为 God Object 信号，动手拆 `utils/*-controller.ts`（职责域外迁）或 `styles/*.ts`（样式公共块）。**当前 5 个文件仍越线**：chat-view 2266 / preview-pane 2043 / files-view 1758 / md-viewer 1563 / settings-view 1146（chat-view 曾降到 1651，已回涨 615 行）。历史实例：preview-pane 2226→2063（外观/交互/阅读三域外迁 + 3 个 controller）；file-list 992→1000（**职责域减了不等于行数减了**）。**无守卫测试**（建议补源码契约测试，仿 `content-width.spec.ts`）。
+
+**已弃用**：Shoelace（ADR-0112；2026-07 Meta 改造 commit `9c8bc3a9` 后全仓零 `<sl-*>` 标签，2026-11-17 清 import + `--sl-*` token + npm 依赖）。图标走 `components/icon.ts`（lucide-static 内联），弹窗走 `<c-dialog>`。**勿再引入**。
 
 ## 分层回归测试纪律
 
@@ -161,7 +186,7 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 | 技能引文/引用解析（`skill_refs.py`、`references.py`、`refs_*.py`） | `pytest tests/test_skill_refs.py tests/test_refs_curator.py -q` |
 | 兜底模型（`fallback_resolver.py`、`api/_chat_*`） | `pytest tests/test_fallback_resolver.py tests/test_fallback_switch.py -q` |
 | Web 静态资源 / 中间件 / 错误契约（`web_v2/app.py`、`api/errors.py`） | `pytest tests/test_web_gzip.py tests/test_middleware_order.py tests/test_web_favicon.py tests/test_api_errors.py -q` |
-| 登录认证（`auth_*.py`） | `pytest tests/test_auth_challenge.py -q` |
+| 登录认证（`auth_*.py`） | `pytest tests/test_auth_challenge.py -q`——**只覆盖 challenge**；`auth_rate_limit.py` / `auth_credentials.py` / `auth_middleware.py` **无对应测试**（缺口，ADR-0108） |
 | 配置存储（`config_store.py`、`config_validator.py`、`presets_store.py`、`workdir_store.py`、`config.py`） | `pytest tests/test_config_store_env.py tests/test_presets_store.py tests/test_workdir_store.py tests/test_workdir_config.py -q` |
 | 日记/记忆（`diary*.py`、`memory.py`） | `pytest tests/test_diary.py tests/test_diary_atomic_write.py tests/test_diary_enable_gate.py tests/test_diary_worker.py tests/test_memory.py -q` |
 | Git 同步（`git_sync.py`、`git_command.py`） | `pytest tests/test_git_sync_ignore.py tests/test_git_command.py -q` |
@@ -178,7 +203,7 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 | 技能系统（`doclens/skills/`、`planify/skills/`） | `pytest tests/test_skill_hot_reload.py tests/test_skills_config.py tests/test_slash_skill_invoke.py tests/test_skill_base_dir.py tests/test_skill_body_cache_drift.py tests/test_skill_symlink_registration.py tests/test_skill_user_invocable.py tests/test_skill_vendor_dirs.py tests/test_book_skill_routing.py -q` |
 | GUI 工具表/提示词（`agent_integration.py`、`agent_prompt.py`、`kb_tools.py`） | `pytest tests/test_gui_tool_filter.py tests/test_agent_init_lifecycle.py tests/test_agent_prompt_guidance.py tests/test_minimal_base_prompt.py tests/test_prompts_guard_copy.py tests/test_required_terminal_tool.py tests/test_diagram_guidance.py tests/test_kb_tools_async_parser.py tests/test_kb_tools_index_errors.py tests/test_file_info.py -q` |
 | 注入/压缩产物（`planify` 提示注入、`api/chat.py` 压缩） | `pytest tests/test_planify_injection.py tests/test_injection_ack.py tests/test_compact_transcript_dir.py tests/test_writeback_observability.py -q` |
-| 进程/运行时（`worker_lifecycle.py`、`runtime_info.py`、`deps.py`、`tmp_workspace.py`、`path_safety.py`、`syntax_tokens.py`、`word_window.py`） | `pytest tests/test_worker_lifecycle.py tests/test_runtime_info.py tests/test_deps_locks.py tests/test_tmp_workspace.py tests/test_syntax_tokens.py tests/test_word_window.py -q` |
+| 进程/运行时（`worker_lifecycle.py`、`runtime_info.py`、`deps.py`、`tmp_workspace.py`、`path_safety.py`、`syntax_tokens.py`、`word_window.py`） | `pytest tests/test_worker_lifecycle.py tests/test_runtime_info.py tests/test_deps_locks.py tests/test_tmp_workspace.py tests/test_syntax_tokens.py tests/test_word_window.py -q`——**注意 `path_safety.py` 无对应测试**（该行清单里没有它，ADR-0118） |
 | 版本探测（`runtime_info.py` 版本检查） | `pytest tests/test_version_check.py -q` |
 | treesearch 其他（`pathutil.py`、`scripts/trace_hit_rate.py`） | `pytest tests/test_pathutil_source_type.py tests/test_trace_hit_rate_script.py -q` |
 | 前端 API 层（`api/*.ts`） | `npm run test -- tests/api.spec.ts tests/api-auth.spec.ts tests/api-client-sse-signal.spec.ts tests/api-diary.spec.ts tests/api-documents.spec.ts tests/api-files.spec.ts tests/api-preview.spec.ts tests/api-status.spec.ts tests/config-api.spec.ts tests/client-401.spec.ts`（cwd=frontend） |
@@ -206,7 +231,7 @@ CORTEX_NO_BROWSER=1 pwsh -NoProfile -Command "Start-Process -FilePath pwsh -Argu
 - 禁 nohup/`&`（挂住调用方）、禁手工 kill 进程（`_kill_port_process` 按端口自理）、禁裸跑 `doclens gui`（env 变量 `CORTEX_WEB_PORT` 可能指向宿主自身，会被 `_kill_port_process` 误杀）。
 - **端口规则**：`端口 = CORTEX_WEB_PORT（~/.cortex/.env，缺省 7860） + N`，N = 目录名尾缀 `-<数字>`（`cortex`→0，`cortex-3`→3）。开发版端口冲突杀占用者复用；发行版递增找空闲口（ADR-0044）。
 - **灭菌内建**：脚本启动前清掉全部 `CORTEX_*`/`PLANIFY_*` 宿主残留（仅抢救 `CORTEX_WORKDIR`），直接用标准命令即可。
-- **探测协议**：`sleep 10` 首探 `curl -s http://127.0.0.1:<端口>/api/status`；每 10s 重试，最多 6 次（~60s）。仍不通不算失败——提醒用户可能仍在索引构建，看 `<数据目录>/logs/` 日志，不无限轮询。
+- **探测协议**：`sleep 10` 首探 `curl -s http://127.0.0.1:<端口>/api/status`；每 10s 重试，最多 6 次（~60s）。仍不通不算失败——提醒用户可能仍在索引构建，看 `<数据目录>/logs/` 日志，不无限轮询。**注**：`app.py:522-548` 另有一套内置就绪探针（`/` 与 `/api/files/list?limit=1` 与 `/api/status` 各 5×10s），与本条并存。
 - **回报**：启动成功必须报「端口 + 工作目录」（均取 `/api/status` 实测值，端口报算出来的那个）。健康检查核对 `/api/health` 的 `started_at`/`dev` 与监听 PID，防打到旧实例。
 - 工作目录：默认读 global `CORTEX_WORKDIR`；命令行子命令 `-C` 写在子命令后。
 - 三种模式：无参/`gui` = Web UI（默认）；`tui` = 终端界面；`search`/`read_document`/`ai`/`index [--force]` = 离线命令。**只用 `gui`**；`tui` 与 CLI 的 `search`/`read_document`/`ai`/`index` 均已过时不再维护。

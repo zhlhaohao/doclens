@@ -1,4 +1,7 @@
 # ADR-0023: glob 工具——对齐 Claude Code GlobTool 与三处偏离
+- 状态：已接受
+- 日期：2026-09-16
+
 
 为 agent 增加基于 `rg --files` 的文件名模式匹配工具（`glob`），业务逻辑对齐 Claude Code GlobTool。2026-09-16 决议。落点（planify 框架内置）、条件注册（rg 缺失不注册）、路径安全（safe_path / ADR-0021 门禁三态）、截断兜底（50000 字符硬上限）均沿用 ADR-0022 的决策，不重复论证。
 

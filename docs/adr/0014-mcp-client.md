@@ -1,4 +1,7 @@
 # ADR-0014: MCP client——doclens 消费外部 MCP 服务器工具
+- 状态：已接受
+- 日期：2026-09-07
+
 
 给 AI 对话接入外部 MCP（Model Context Protocol）服务器暴露的工具，前端（Web GUI 设置页）可配置。2026-09-07 决议。
 

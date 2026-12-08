@@ -1,4 +1,5 @@
 # ADR-0020: 变更检测流式化
+- 关联决议：ADR-0018、ADR-0019——三部曲；ADR-0099（`iter_index_meta` 键集分页 / `filter_known_source_paths` 批 500）
 
 `has_changed_files`（启动变更审计）在百万语料上物化四份同型 51 万字符串集合，~1GB 峰值、**1.35GB 进程驻留**（实测，GUI 于 EnterpriseRAG-Bench 51.2 万文档库）。改为流式：键集分页读 `index_meta` + 生成器目录遍历 + 批量 PK 探测，全程 O(batch) 内存。2026-09-11 决议。海量语料三部曲第三篇（索引分块 0018 → 搜索惰性 0019 → 审计流式 0020）。
 

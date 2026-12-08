@@ -96,7 +96,7 @@ class CortexApp(App):
         # 文件监控
         self.watcher = None
 
-        # 视觉解析 worker（占位图像的后台消费者，ADR-0001）
+        # 视觉解析 worker（占位图像的后台消费者，ADR-0085）
         self.vision_worker = None
 
         # AI 查询状态
@@ -270,7 +270,7 @@ class CortexApp(App):
         status.set_index_stats(self.idx.indexed_doc_count())
 
     def _start_vision_worker(self) -> None:
-        """启动视觉解析 worker（ADR-0001）。
+        """启动视觉解析 worker（ADR-0085）。
 
         无论是否已配置 VISION_API_KEY 都启动：未配置时 worker 内部空转，
         配置在下一轮轮询时热生效。

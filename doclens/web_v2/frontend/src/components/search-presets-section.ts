@@ -66,7 +66,7 @@ const FIELDS: { key: keyof Omit<FormState, "name">; label: string; hint: string;
 ];
 
 /**
- * 搜索预设管理区块（ADR-0010）。挂在设置页 search tab 顶部。
+ * 搜索预设管理区块（ADR-0012）。挂在设置页 search tab 顶部。
  *
  * 复用模型预设的整套机制（同一 model_presets.json / presets_store / /api/presets /
  * 物化写 global .env），kind=search。切换即时热生效（无副作用）。

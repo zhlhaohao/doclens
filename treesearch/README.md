@@ -165,7 +165,7 @@ Environment variables:
 | `TREESEARCH_CJK_TOKENIZER` | `auto` `jieba` `bigram` `char` | `auto` | CJK tokenizer choice |
 | `TREESEARCH_FINGERPRINT_MODE` | `stat` `content` | `stat` | `stat` = fast `(mtime_ns, size)` fingerprint; `content` = sampled hash (head/mid/tail 64 KB), robust against `touch` and CI replays |
 | `TREESEARCH_PRUNE` | `1` `true` `yes` | on | Auto-delete orphan entries on directory walks |
-| `TREESEARCH_ENABLE_SHADOW_MD` | `1` `true` `yes` | on | Hidden `.md` copies of binary files so the ripgrep fallback can search them |
+| `TREESEARCH_ENABLE_SHADOW_MD` | `1` `true` `yes` | **off** | Hidden `.md` copies of binary files so the ripgrep fallback can search them. Off by default since 2026-11-06 (ADR-0098) — the in-index parsed text supersedes it; any script calling `build_index` directly used to spawn shadow files in the knowledge base |
 | `TREESEARCH_ALLOWED_SOURCE_TYPES` | comma list | empty (all) | Restrict indexing to given source types, e.g. `markdown,code,pdf` |
 | `TREESEARCH_MAX_DIR_FILES` | int, `0` = unlimited | 10000 | Safety cap per directory walk |
 | `TREESEARCH_INDEX_CHUNK_SIZE` | int, `0` = no chunking | 500 | Files per parse-commit-release chunk; bounds memory on huge corpora |
@@ -181,7 +181,7 @@ Frequently tuned fields on `TreeSearchConfig` itself: `top_k_docs` (3), `max_nod
 - **Two search modes** — `tree` mode runs a Best-First Search over each document tree starting from anchor hits; `flat` mode returns raw FTS5 matches. `auto` degrades to flat for code-only corpora.
 - **Incremental indexing** — stat or content fingerprints detect changes per file; orphaned entries are pruned on directory walks; the schema version is folded into every fingerprint, so upgrading TreeSearch transparently triggers a rebuild of stale indexes.
 - **Chunked indexing** — large corpora are processed in chunks of 500 files (parse → commit → release memory), keeping memory flat all the way to millions of documents.
-- **Shadow Markdown** — binary formats (PDF, DOCX, …) get hidden `.md` shadows so the ripgrep fallback path can still search them.
+- **Shadow Markdown** — binary formats (PDF, DOCX, …) can get hidden `.md` shadows so the ripgrep fallback path can still search them. **Off by default** since 2026-11-06 (ADR-0098); enable with `TREESEARCH_ENABLE_SHADOW_MD=1`.
 
 ## License
 

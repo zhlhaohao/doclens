@@ -1,4 +1,7 @@
 # ADR-0021: planify 外部访问门禁（workdir 外读写确认）
+- 状态：已接受（2026-09-15 补记、2026-10-03 后记）
+- 日期：2026-09-14
+
 
 planify 工具层对「工作目录以外路径的读写」长期存在悖论：`read_file`/`write_file`/`edit_file` 被 `safe_path` 硬拒绝（`Path escapes workspace`），而 `bash`/`powershell`/`background_run` 仅过滤少数危险命令词、**任意目录读写畅通**——硬拦截可被 `bash -c 'cp ...'` 一行绕过，形同虚设。本决议统一为「外部访问 → 用户确认 → 放行/拒绝」模型，并以三态配置可整体关闭确认。2026-09-14 决议。
 

@@ -1,4 +1,4 @@
-"""LLM 配置解析（provider 概念已废弃，ADR-0009）。
+"""LLM 配置解析（provider 概念已废弃，ADR-0011）。
 
 原先的 ``PROVIDER_PRESETS`` 供应商表与 ``provider_name`` 参数已移除——选 SDK
 client 仅由 ``protocol`` 决定（见 ``factory.create_provider``）。保留

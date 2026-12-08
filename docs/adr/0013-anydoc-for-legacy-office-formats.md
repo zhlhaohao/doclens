@@ -1,4 +1,5 @@
 # ADR-0013: 遗留 Office 格式解析引擎切换为 anydoc
+- 关联决议：ADR-0093（parser 注册表与分层降级链——本篇只覆盖 anydoc 一支）
 
 `.doc/.docm/.ppt/.pps/.pot/.xls/.rtf/.epub` 的解析统一改用 Firecrawl 的 **anydoc**（纯 Rust 库，PyPI `firecrawl-anydoc`，MIT），转换出 Markdown 后走既有 `md_to_tree` 管线建树。废除旧 `doc_parser.py` 的外部工具链（textutil/antiword/catdoc/LibreOffice）——该链在 Windows 上全部不可用，`.doc` 实际等于解析不了；`.ppt/.xls/.rtf` 此前连 source_type 都没有，落 text 兜底把二进制乱码索引进库。
 
