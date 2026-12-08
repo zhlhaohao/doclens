@@ -504,3 +504,122 @@ def test_review_payload_roundtrip_measures():
     assert p["measures"] == m and p["raw_score"] == 95 and p["score"] == 89
     # 旧事件无 measures/raw_score → 前端按缺省处理（payload 里显式 None）
     assert er.ReviewResult(90, True).to_payload(1, 90)["measures"] is None
+
+
+# ---------------------------------------------------------------------------
+# 序数引用误命中与上限词（2026-12-08 真机修复）
+# ---------------------------------------------------------------------------
+
+
+def test_ordinal_section_reference_not_a_requirement():
+    """「日志第 4 节的 6 条假设」是位置引用，不是「至少 4 个节」。
+
+    真机事故：task 里无任何章节数要求，宿主把「第 4 节」解析成数量要求，
+    度量 headings 为空 → 判未达标 → 评审 94 分被封顶到 84，员工无法满足。
+    """
+    assert rq.parse_requirements("日志第 4 节的 6 条未验证假设不得作为结论来源") == []
+    assert rq.parse_requirements("见第 3 章的内容") == []
+    assert rq.parse_requirements("详见第 12 节") == []
+    assert rq.parse_requirements("按 section 4 的要求") == []
+    assert rq.parse_requirements("the 3rd section covers") == []
+
+
+def test_real_section_requirement_still_parsed():
+    """真数量要求不能被序数排除误伤。"""
+    rs = rq.parse_requirements("报告至少 5 个章节")
+    assert len(rs) == 1 and rs[0].kind == "sections" and rs[0].min == 5
+    assert rq.parse_requirements("写 3 个小节")[0].kind == "sections"
+
+
+def test_postfix_upper_bound_words():
+    """「5000 字以内」「6 张以内」是上限，不补会被当下限。"""
+    rs = rq.parse_requirements("5000 字以内")
+    assert len(rs) == 1
+    assert rs[0].kind == "length" and rs[0].min is None and rs[0].max == 5000
+
+    rs = rq.parse_requirements("正文 3000 字以下")
+    assert rs[0].max == 3000 and rs[0].min is None
+
+
+def test_figure_upper_bound_without_figure_word():
+    """「图数量控制在 6 张以内」——量词后无「图」字，原正则漏掉。"""
+    rs = rq.parse_requirements("plotting_plan 的图数量控制在 6 张以内")
+    assert len(rs) == 1
+    assert rs[0].kind == "figures" and rs[0].max == 6 and rs[0].min is None
+
+
+def test_figure_upper_bound_needs_figure_context():
+    """无「图/表」上下文时不猜（「3 张以内」可能指别的东西）。"""
+    assert rq.parse_requirements("3 张以内") == []
+
+
+def test_figure_lower_bound_unchanged():
+    """下限不受影响。"""
+    rs = rq.parse_requirements("至少 3 张图")
+    assert len(rs) == 1 and rs[0].kind == "figures" and rs[0].min == 3 and rs[0].max is None
+
+
+def test_english_identifier_number_not_a_length_requirement():
+    """「Section 1字不改」里的「1字」是编号，不是「不少于 1 字」。
+
+    真机事故：文献综述员 task 里的英文标识符被解析成字数要求 → 判未达标。
+    """
+    assert rq.parse_requirements("Section 1字不改") == []
+    assert rq.parse_requirements("见 Figure 2词说明") == []
+    # 中文语境仍要识别
+    rs = rq.parse_requirements("报告不少于 3000 字")
+    assert len(rs) == 1 and rs[0].kind == "length" and rs[0].min == 3000
+
+
+def test_range_not_a_sources_requirement():
+    """「引用库规模以 20–30 篇为准」是范围描述，不是「检索至少 30 份」。
+
+    真机事故：区间上界被当要求 → 宿主度量判未达标 → 封顶返工。
+    """
+    assert rq.parse_requirements("引用库规模以 20–30 篇为准") == []
+    assert rq.parse_requirements("参考文献 10-15 篇之间") == []
+    # 真实下限要求不受影响
+    rs = rq.parse_requirements("检索至少 10 篇")
+    assert len(rs) == 1 and rs[0].kind == "sources" and rs[0].min == 10
+
+
+def test_section_symbol_and_decimal_number_not_a_requirement():
+    """「§2.7」「2.7 节」是小节编号引用，不是数量要求。
+
+    真机事故：`(\d+)` 从 `2.7` 里取到 `7`，解析成「至少 7 个节」→ 判未达标。
+    """
+    assert rq.parse_requirements("以 §1.1 / §2.7 为准 = 14 个 HTTP 端点") == []
+    assert rq.parse_requirements("见 2.7 节") == []
+    assert rq.parse_requirements("第 3.2 节的内容") == []
+    # 整数数量要求不受影响
+    rs = rq.parse_requirements("至少 5 个章节")
+    assert len(rs) == 1 and rs[0].kind == "sections" and rs[0].min == 5
+
+
+def test_product_description_not_a_section_requirement():
+    """「写 Introduction 与 Related Work 两节」「已填两节」是产物描述。
+
+    真机事故：中文数字归一化成 `2节`，被解析成「至少 2 个节」→ 判未达标。
+    判据：数字前紧贴英文标识符/括号，或前文是「写/填/含/保证/覆盖」等动词，
+    且无量词（个/章/部分）。
+    """
+    assert rq.parse_requirements("写 Introduction 与 Related Work 两节") == []
+    assert rq.parse_requirements("template.tex（已填两节，其余部分与原模板一致）") == []
+    # 有量词的真要求不受影响
+    rs = rq.parse_requirements("至少 5 个章节")
+    assert len(rs) == 1 and rs[0].min == 5
+    # 无量词但非描述语境（中文前文）仍算要求
+    rs = rq.parse_requirements("报告分 4 节")
+    assert len(rs) == 1 and rs[0].min == 4
+
+
+def test_descriptive_figure_count_not_a_requirement():
+    """「plotting_plan 共 13 张图」是陈述既有计划，不是「至少 13 张」。
+
+    真机事故：被判未达标 → 配图员工无法满足（它只能按计划画）。
+    """
+    assert rq.parse_requirements("plotting_plan 共 13 张图。按计划顺序出图") == []
+    assert rq.parse_requirements("合计 6 张图") == []
+    # 真要求不受影响
+    rs = rq.parse_requirements("至少 3 张图")
+    assert len(rs) == 1 and rs[0].kind == "figures" and rs[0].min == 3

@@ -17,6 +17,7 @@
 """
 from __future__ import annotations
 
+import difflib
 import logging
 import re
 import time
@@ -181,6 +182,160 @@ def search(
     result["returned"] = len(result["papers"])
     result["query"] = query
     return result
+
+
+# ---------------------------------------------------------------------------
+# 引用核实（双钥引用制的「钥匙 2」）
+# ---------------------------------------------------------------------------
+
+#: 标题匹配阈值（Levenshtein 距离比 × 100）。论文 arXiv 2604.05018 附录 D.3 原值 70。
+MATCH_THRESHOLD = 70.0
+
+#: 年份精确对齐的额外加分（仅用于候选排序，不影响阈值判定）。
+YEAR_BONUS = 5.0
+
+#: 判定结果枚举
+VERDICT_OK = "ok"
+VERDICT_REJECTED = "rejected"
+VERDICT_LATE = "late"
+VERDICT_NO_RESULT = "noresult"
+
+
+def _norm_title(t: str) -> str:
+    """标题归一化：小写、去标点、压缩空白（模糊匹配前处理）。"""
+    t = re.sub(r"[^\w\s]", " ", (t or "").lower())
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def title_ratio(a: str, b: str) -> float:
+    """标题相似度（Levenshtein 距离比 × 100）。"""
+    na, nb = _norm_title(a), _norm_title(b)
+    if not na or not nb:
+        return 0.0
+    return difflib.SequenceMatcher(None, na, nb).ratio() * 100.0
+
+
+def _cutoff_boundary(cutoff: Optional[str]) -> Optional[str]:
+    """研究截止日 → 严格边界（``YYYY-MM`` 精确到月时取该月第一天）。"""
+    if not cutoff:
+        return None
+    c = cutoff.strip()
+    if re.fullmatch(r"\d{4}-\d{2}", c):
+        return f"{c}-01"
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", c):
+        return c
+    if re.fullmatch(r"\d{4}", c):
+        return f"{c}-01-01"
+    return None
+
+
+def verify(
+    title: str,
+    *,
+    year: Optional[int] = None,
+    cutoff: Optional[str] = None,
+    max_results: int = 5,
+    timeout: float = 30.0,
+) -> Dict[str, Any]:
+    """核实一篇论文是否真实存在（双钥引用制的「钥匙 2」）。
+
+    arXiv 官方 API 免 key、无 429 配额问题，但**只覆盖有 arXiv 预印本的论文**
+    （顶会论文多数有，期刊/书籍/早期工作没有）。
+
+    四条规则：标题 Levenshtein 距离比 > 70、有可检索摘要、严格早于研究截止日、
+    有唯一 arXiv ID（按去版本号的 id 去重）。
+
+    返回 ``{"verdict", "query", "ratio", "paper", "reason"}``，verdict 取
+    ``ok`` / ``rejected`` / ``late`` / ``noresult``。
+    """
+    query = (title or "").strip()
+    if not query:
+        raise ArxivError("title 不能为空")
+
+    # 用 ti: 字段限定标题搜索，避免全文检索带来的噪声候选
+    escaped = query.replace('"', " ")
+    result = search(f'ti:"{escaped}"', max_results=max_results, timeout=timeout)
+    papers = result.get("papers") or []
+    if not papers:
+        return {"verdict": VERDICT_NO_RESULT, "query": query, "ratio": None, "paper": None,
+                "reason": "arXiv 无候选（该论文可能没有 arXiv 预印本）"}
+
+    boundary = _cutoff_boundary(cutoff)
+    scored: list[tuple[float, Dict[str, Any]]] = []
+    for p in papers:
+        r = title_ratio(query, str(p.get("title") or ""))
+        pub_year = int(str(p.get("published") or "")[:4]) if str(p.get("published") or "")[:4].isdigit() else None
+        if year and pub_year == int(year):
+            r += 5.0
+        scored.append((r, p))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    _best_score, best = scored[0]
+    raw_ratio = title_ratio(query, str(best.get("title") or ""))
+
+    paper = {
+        "arxiv_id": best.get("arxiv_id"),
+        "title": best.get("title"),
+        "year": int(str(best.get("published") or "")[:4])
+                if str(best.get("published") or "")[:4].isdigit() else None,
+        "publicationDate": str(best.get("published") or "")[:10],
+        "venue": best.get("journal_ref") or "",
+        "citationCount": None,          # arXiv API 不提供引用数
+        "authors": best.get("authors") or [],
+        "externalIds": {"ArXiv": best.get("arxiv_id"), "DOI": best.get("doi") or ""},
+        "abstract": best.get("abstract") or None,
+        "abs_url": best.get("abs_url") or "",
+    }
+
+    if not paper["arxiv_id"]:
+        return {"verdict": VERDICT_REJECTED, "query": query, "ratio": round(raw_ratio, 1),
+                "paper": paper, "reason": "候选无 arXiv ID"}
+    if raw_ratio <= MATCH_THRESHOLD:
+        return {"verdict": VERDICT_REJECTED, "query": query, "ratio": round(raw_ratio, 1),
+                "paper": paper,
+                "reason": f"标题匹配度 {raw_ratio:.1f} ≤ 阈值 {MATCH_THRESHOLD:.0f}"}
+    if not paper["abstract"]:
+        return {"verdict": VERDICT_REJECTED, "query": query, "ratio": round(raw_ratio, 1),
+                "paper": paper, "reason": "候选无可检索摘要"}
+    if boundary:
+        pub = paper["publicationDate"] or (f"{paper['year']}-01-01" if paper["year"] else "")
+        if pub and pub >= boundary:
+            return {"verdict": VERDICT_LATE, "query": query, "ratio": round(raw_ratio, 1),
+                    "paper": paper,
+                    "reason": f"发表日 {pub} 不早于研究截止边界 {boundary}"}
+    return {"verdict": VERDICT_OK, "query": query, "ratio": round(raw_ratio, 1),
+            "paper": paper, "reason": ""}
+
+
+def format_verify_result(result: Dict[str, Any], *, with_abstract: bool = True) -> str:
+    """``verify`` 结果 → 给人看的文本（工具返回体）。"""
+    v = result.get("verdict")
+    p = result.get("paper") or {}
+    head = {
+        VERDICT_OK: "通过核实",
+        VERDICT_REJECTED: "未通过（规则拒绝）",
+        VERDICT_LATE: "未通过（晚于研究截止日）",
+        VERDICT_NO_RESULT: "未通过（无候选）",
+    }.get(v, str(v))
+    lines = [f"{head}：{result.get('query', '')}"]
+    if result.get("reason"):
+        lines.append(f"原因：{result['reason']}")
+    if p:
+        lines.append(f"匹配度：{result.get('ratio')}（阈值 >{MATCH_THRESHOLD:.0f}）")
+        lines.append(f"标题：{p.get('title')}")
+        ids: List[str] = []
+        if p.get("arxiv_id"):
+            ids.append(f"arxiv_id：{p['arxiv_id']}")
+        if p.get("abs_url"):
+            ids.append(f"abs：{p['abs_url']}")
+        if p.get("externalIds", {}).get("DOI"):
+            ids.append(f"DOI：{p['externalIds']['DOI']}")
+        lines.append("　".join(ids) if ids else "ID：—")
+        lines.append(f"年份：{p.get('year')}　venue：{p.get('venue') or '—'}")
+        au = p.get("authors") or []
+        lines.append("作者：" + ("、".join(au[:5]) + ("…" if len(au) > 5 else "") if au else "—"))
+        if with_abstract and p.get("abstract"):
+            lines.append(f"摘要：{str(p['abstract'])[:600]}")
+    return "\n".join(lines)
 
 
 def _is_markdown(content: str) -> bool:

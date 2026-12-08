@@ -63,15 +63,18 @@ def test_stdio_server_handshake_and_tools(monkeypatch, tmp_path):
                 break
             time.sleep(0.3)
         assert snap is not None, mgr.status_snapshot()
-        assert snap["tool_count"] == 4
+        assert snap["tool_count"] == 5
 
         names = sorted(t["name"] for t in rt.tools)
         assert names == [
             "mcp__arxiv__download", "mcp__arxiv__download_many",
             "mcp__arxiv__download_pdf", "mcp__arxiv__search",
+            "mcp__arxiv__verify",
         ]
         search_def = next(t for t in rt.tools if t["name"] == "mcp__arxiv__search")
         assert search_def["input_schema"].get("required") == ["query"]
+        verify_def = next(t for t in rt.tools if t["name"] == "mcp__arxiv__verify")
+        assert verify_def["input_schema"].get("required") == ["title"]
         dl_def = next(t for t in rt.tools if t["name"] == "mcp__arxiv__download")
         assert dl_def["input_schema"].get("required") == ["arxiv_id"]
         pdf_def = next(t for t in rt.tools if t["name"] == "mcp__arxiv__download_pdf")

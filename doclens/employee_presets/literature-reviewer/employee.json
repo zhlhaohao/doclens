@@ -22,9 +22,7 @@
     "mcp__arxiv__search",
     "mcp__arxiv__download",
     "mcp__arxiv__download_many",
-    "mcp__semantic_scholar__verify",
-    "mcp__semantic_scholar__verify_many",
-    "mcp__semantic_scholar__search"
+    "mcp__arxiv__verify"
   ],
   "tools_deny": [
     "powershell",

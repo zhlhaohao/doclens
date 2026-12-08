@@ -28,10 +28,36 @@ from doclens.arxiv.client import (
     DOWNLOAD_FORMATS,
     download_paper,
     format_search_result,
+    format_verify_result,
     search,
+    verify,
 )
 
 SERVER_NAME = "arxiv"
+
+_VERIFY_DESCRIPTION = """核实一篇论文是否真实存在（双钥引用制的「钥匙 2」）。
+
+写论文引用时用它验证候选论文——LLM 找的候选可能不存在或张冠李戴，必须经
+arXiv 确认。**引未核实的论文 = 幻觉引用**。
+
+四条核实规则（任一不满足即不通过）：
+1. 标题模糊匹配 Levenshtein 距离比 > 70（年份精确对齐额外加分）
+2. 候选有可检索摘要
+3. 严格早于研究截止日（cutoff 精确到月时以该月第一天为界）
+4. 有唯一 arXiv ID（按去版本号的 id 去重）
+
+**限制**：只覆盖**有 arXiv 预印本**的论文（顶会论文多数有，期刊/书籍/早期工作
+没有）。`noresult` **不代表论文不存在**——只说明它没有 arXiv 预印本，此时应
+在正文里改用「已核实来源」或直接丢弃该候选，不要凭记忆补引用。
+
+参数：
+- title（必填）：论文标题原文（不要用引用 key 如 `Lu2024AIScientist`——查不到）
+- year（可选）：发表年份，用于加分
+- cutoff（可选）：研究截止日 `YYYY-MM-DD` 或 `YYYY-MM`
+- with_abstract（默认 true）：是否返回摘要（省 token 可关）
+
+返回：verdict（ok / rejected / late / noresult）+ 匹配度 + 论文元数据。
+**noresult 不代表论文不存在**——只说明它没有 arXiv 预印本。"""
 
 _FORMAT_PARAM = """- format：md（默认，经 markxiv 转 Markdown，可全文检索）/ pdf（arXiv 官方原文，排版完整）/ all（两种都下）；
   落同一目录、同 ID 不同后缀，可并存"""
@@ -135,6 +161,20 @@ def create_arxiv_server() -> MCPServer:
             "PDF 可在 preview 面板看原文排版。"
         )
         return json.dumps(result, ensure_ascii=False)
+
+    @mcp.tool(name="verify", description=_VERIFY_DESCRIPTION)
+    def verify_paper(
+        title: str,
+        year: Optional[int] = None,
+        cutoff: Optional[str] = None,
+        with_abstract: bool = True,
+    ) -> str:
+        """核实一篇论文是否真实存在（双钥引用制的「钥匙 2」）。"""
+        try:
+            result = verify(title, year=year, cutoff=cutoff)
+        except ArxivError as e:
+            return f"Error: {e}"
+        return format_verify_result(result, with_abstract=with_abstract)
 
     @mcp.tool(name="download", description=_DOWNLOAD_DESCRIPTION)
     def download(arxiv_id: str, format: str = "md", output_dir: Optional[str] = None) -> str:

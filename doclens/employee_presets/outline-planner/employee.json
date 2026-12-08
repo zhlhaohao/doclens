@@ -31,7 +31,7 @@
   "review_criteria": "产物是单个 outline.json 文件、写到产物目录，且是合法 JSON 对象，恰好三个顶层 key：plotting_plan（数组）、intro_related_work_plan（对象）、section_plan（数组）。**契约不完整下游全链路作废，以下任一不满足直接不通过**：① JSON 能解析且三个 key 齐全、类型正确；② citation_hints 穷尽——experimental_log.md 与 idea.md 里出现的每个数据集、指标、优化器、基础架构/模型、baseline 都有对应 hint（常见如 AdamW、ResNet、ImageNet 也必须有）；③ 无猜作者——hint 只有 \"Author (Exact Paper Title)\" 与 \"research paper or technical report introducing '[名称]'\" 两种格式；④ 三条护栏未越界：无 cutoff 之后的检索指令、无 log 之外新竞争者的检索指令、gap 与 claim 未超出 log 实际评测范围。按类型具备必备内容：绘图计划字段落在枚举内且图种覆盖（plot 与 diagram 都要有，材料支持时）；Related Work 有 2–4 个 methodology cluster 且五要素齐全、limitation_search_queries 是窄查询而非主题词；Intro 走宏观、Related Work 走微观，两节检索范围不重叠；section_plan 无孤儿小节、content_bullets 具体到源材料、覆盖 template.tex 的章节骨架。**不因「规划不够详细」「不够有洞察」扣分**——只评契约的完整性、合法性与可执行性。",
   "score_threshold": 85,
   "max_iterations": 3,
-  "token_budget": 2000000,
+  "token_budget": 4000000,
   "max_tool_rounds": 20,
   "review_tool_rounds": 10
 }

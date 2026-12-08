@@ -50,14 +50,11 @@ PARSER_EXTS: frozenset[str] = frozenset({".docx", ".pdf", ".html", ".htm", ".ppt
 ARXIV_DOWNLOAD_TOOLS: frozenset[str] = frozenset({
     "mcp__arxiv__download", "mcp__arxiv__download_pdf", "mcp__arxiv__download_many",
 })
+#: arXiv 核实工具（2026-12-08）：核实候选论文真实性也是「取到资料」，计入检索量。
+#: 与 S2 核实同口径，但 arXiv 免 key 无配额问题——未认证 S2 常 429。
+ARXIV_VERIFY_TOOLS: frozenset[str] = frozenset({"mcp__arxiv__verify"})
 WEB_FETCH_TOOLS: frozenset[str] = frozenset({
     "mcp__anysearch__extract", "webfetch",
-})
-#: Semantic Scholar 核实工具（2026-12-08）：核实候选论文真实性也是「取到资料」，
-#: 计入检索量。此前员工用 bash 直调 S2 API 时核实工作对宿主不可见——32 份
-#: 资料落盘被记成 0 检索量（见 employee_runner._unachievable_requirements）。
-S2_VERIFY_TOOLS: frozenset[str] = frozenset({
-    "mcp__semantic_scholar__verify", "mcp__semantic_scholar__verify_many",
 })
 
 MEASURABLE_TIERS = frozenset({"strict", "flex", "generic"})
@@ -260,7 +257,16 @@ def parse_requirements(task: str) -> list[Requirement]:
         n1, n2 = _scale(m.group(1), m.group(2)), _scale(m.group(3), m.group(4))
         unit = "words" if m.group(5) == "词" else "chars"
         out.append(Requirement("length", "strict", n1, n2, unit, _length_label(n1, n2, unit), m.group(0)))
+    # 上限词：前置（不超过/最多/控制在/限于）+ 后置（以内/以下/之内/内）。
+    # 「6 张以内」「5000 字以下」是上限，不补会被当**下限**处理（2026-12-08 真机：
+    # task 写「plotting_plan 的图数量控制在 6 张以内」被解析成「至少 6 张图」）。
     for m in re.finditer(rf"(?:不超过|不多于|最多|不得超过|不能超过|不高于|限于|控制在)\s*{_NUM}\s*{_K}?\s*([字词])", task):
+        if used.free(*m.span()):
+            used.take(*m.span())
+            n = _scale(m.group(1), m.group(2))
+            unit = "words" if m.group(3) == "词" else "chars"
+            out.append(Requirement("length", "strict", None, n, unit, _length_label(None, n, unit), m.group(0)))
+    for m in re.finditer(rf"{_NUM}\s*{_K}?\s*([字词])\s*(?:以内|以下|之内|之内不超过)", task):
         if used.free(*m.span()):
             used.take(*m.span())
             n = _scale(m.group(1), m.group(2))
@@ -268,6 +274,11 @@ def parse_requirements(task: str) -> list[Requirement]:
             out.append(Requirement("length", "strict", None, n, unit, _length_label(None, n, unit), m.group(0)))
     for m in re.finditer(rf"{_NUM}\s*{_K}?\s*([字词])(?!数|条|典|幕|母)", task):
         if not used.free(*m.span()):
+            continue
+        # 英文标识符紧邻的数字不是字数：「Section 1字不改」里的「1字」是编号
+        # （2026-12-08 真机：被解析成「不少于 1 字」→ 判未达标）。数字前紧跟
+        # 英文单词/下划线/点号（标识符语境）时跳过。
+        if re.search(r"[A-Za-z_][A-Za-z0-9_.]*\s*$", task[max(0, m.start() - 16):m.start()]):
             continue
         used.take(*m.span())
         n = _scale(m.group(1), m.group(2))
@@ -287,6 +298,10 @@ def parse_requirements(task: str) -> list[Requirement]:
     for m in re.finditer(r"(\d+)\s*(words?|词)", task, re.I):
         if not used.free(*m.span()):
             continue
+        # 英文标识符紧邻的数字不是词数：「Figure 2词说明」里的「2词」是编号
+        # （与字数规则同口径，见上方 `_NUM...([字词])` 的标识符排除）。
+        if re.search(r"[A-Za-z_][A-Za-z0-9_.]*\s*$", task[max(0, m.start() - 16):m.start()]):
+            continue
         used.take(*m.span())
         n = int(m.group(1))
         before = task[max(0, m.start() - 4):m.start()]
@@ -298,9 +313,38 @@ def parse_requirements(task: str) -> list[Requirement]:
             out.append(Requirement("length", "strict", n, None, "words", f"不少于 {n} words", m.group(0)))
 
     # ---- 章节 ----
+    # 排除序数引用：「日志第 4 节的 6 条假设」里的「第 4 节」是**位置引用**不是数量
+    # 要求（2026-12-08 真机：task 里无任何章节数要求，却被解析出「至少 4 个节」，
+    # 宿主度量把分数封顶、员工无法满足）。负向后行排除「第/其/本/该/上/下/前/后」等
+    # 序数前缀与英文序数（section 4 / 4th section）。
     for m in re.finditer(r"(\d+)\s*(?:个|大)?\s*(章节|小节|大节|部分|章|节)(?!点)", task):
         if not used.free(*m.span()):
             continue
+        a, b = m.span()
+        before = task[max(0, a - 4):a]
+        after = task[b:b + 6]
+        if re.search(r"(?:第|其|本|该|上|下|前|后|每|各)\s*$", before) or re.match(
+                r"\s*(?:节|章|部分|小节|的|里|中|内)", after):
+            continue
+        # 章节符号/小节编号引用：「§2.7」「§1.1」「2.7 节」不是数量要求
+        # （2026-12-08 真机）。`(\d+)` 会从 `2.7` 里取到 `7`，故数字前紧跟
+        # 小数点/§/# 时跳过——小节号是「章.节」两级编号，不是数量。
+        if re.search(r"[§#]\s*$", before) or re.search(r"\.\s*$", before):
+            continue
+        if re.search(r"(?:section|chapter|part)\s*$", before, re.I) or re.match(
+                r"\s*(?:st|nd|rd|th)\b", after, re.I):
+            continue
+        # 产物描述不是数量要求：「写 Introduction 与 Related Work 两节」「已填两节」
+        # （中文数字归一化成 `2节`，2026-12-08 真机被解析成「至少 2 个节」）。
+        # 判据：**无量词**（个/章/部分/小节）且数字前是描述性语境——紧贴英文标识符、
+        # 括号/顿号，或前文是「写/填/含/包含/保证/覆盖/产出」等动词。
+        if not m.group(0).strip().startswith((m.group(1) + "个", m.group(1) + "大")):
+            has_quantifier = bool(re.match(rf"{re.escape(m.group(1))}\s*(?:个|大)\s*", m.group(0)))
+            if not has_quantifier and (
+                re.search(r"[A-Za-z_)）】\]]\s*$", before)
+                or re.search(r"(?:写|填|含|包含|保证|覆盖|产出|生成|续写|补)\s*$", before)
+            ):
+                continue
         used.take(*m.span())
         n = int(m.group(1))
         what = "章节" if m.group(2) in ("章节", "章", "部分", "大节") else m.group(2)
@@ -315,6 +359,10 @@ def parse_requirements(task: str) -> list[Requirement]:
         # 「下载 5 张图片」「收集 3 张图」是资料检索，不是图表要求——留给检索量规则
         if re.search(r"(?:下载|收集|抓取|检索|找来|搜寻)\s*$", before):
             continue
+        # 陈述性数量不是要求：「plotting_plan 共 13 张图」是描述既有计划，
+        # 不是「至少 13 张」（2026-12-08 真机：被判未达标 → 配图员工无法满足）。
+        if re.search(r"(?:共|共含|合计|总共|一共|已有|现有|计划|原定)\s*$", before):
+            continue
         used.take(*m.span())
         n = int(m.group(1))
         what = m.group(0)[m.group(0).index(m.group(1)) + len(m.group(1)):].strip()   # 含量词，如「张图」「个图表」
@@ -324,9 +372,27 @@ def parse_requirements(task: str) -> list[Requirement]:
             d = max(1, int(n * FLEX_TOLERANCE))
             out.append(Requirement("figures", "flex", max(0, n - d), n + d, "images",
                                    f"约 {n} {what}", m.group(0)))
+        elif re.match(r"\s*(?:以内|以下|之内)", task[b:]) or re.search(
+                r"(?:不超过|不多于|最多|不得超过|不能超过|不高于|限于|控制在)\s*$", before):
+            # 上限：「图数量控制在 6 张以内」不是「至少 6 张」（2026-12-08 真机）
+            out.append(Requirement("figures", "strict", None, n, "images",
+                                   f"不超过 {n} {what}", m.group(0)))
         else:
             out.append(Requirement("figures", "strict", n, None, "images",
                                    f"至少 {n} {what}", m.group(0)))
+
+    # 「6 张以内」「3 幅以下」——量词后**没有**图字，原正则要求量词后必须跟
+    # FIGURE_WORDS 故漏掉。上下文有「图/配图/图表」字样时按图数上限处理。
+    for m in re.finditer(r"(\d+)\s*(?:张|幅|组)\s*(?:以内|以下|之内)", task):
+        if not used.free(*m.span()):
+            continue
+        before = task[max(0, m.start() - 12):m.start()]
+        if not re.search(r"(?:图|表)", before):
+            continue
+        used.take(*m.span())
+        n = int(m.group(1))
+        out.append(Requirement("figures", "strict", None, n, "images",
+                               f"不超过 {n} 张图", m.group(0)))
 
     # ---- 互联网检索量：对象词明确 → 只数对应来源；泛称 → 合计。
     # 两者都是 strict（2026-12-05 真机修订）：首轮验收里泛称「至少检索 10 篇」
@@ -339,6 +405,18 @@ def parse_requirements(task: str) -> list[Requirement]:
         task,
     ):
         if not used.free(*m.span()):
+            continue
+        # 区间不是要求：「引用库规模以 20–30 篇为准」里的「30 篇」是范围上界，
+        # 不是「至少 30 篇」（2026-12-08 真机：被解析成检索 30 份 → 封顶 4 轮耗尽）。
+        # **用数字组的 span**——整个匹配的 span 含前缀动词（从「引用」起），
+        # 取它的 before 会是空字符串，检查必然漏判。
+        a, b = m.span(1)
+        before = task[max(0, a - 12):a]
+        after = task[b:b + 10]
+        if re.search(r"[-–—~至到]\s*$", before):
+            continue
+        if re.search(r"(?:规模|数量|范围|控制在|限制在)\s*$", before) and re.match(
+                r"\s*(?:为准|左右|之间|以内|以下|上下)", after):
             continue
         used.take(*m.span())
         n, what = int(m.group(1)), (m.group(2) or "")
@@ -612,7 +690,7 @@ def count_sources(tool_calls: list[dict]) -> dict:
     """从工具调用记录统计互联网检索量（按来源去重；出错的调用不算）。
 
     三类来源：arXiv 下载（按 id 去版本号）、网页抓取（按 URL 去 fragment）、
-    Semantic Scholar 核实（按标题归一化去重）。
+    arXiv 核实（按标题归一化去重）。
     """
     arxiv: set[str] = set()
     web: set[str] = set()
@@ -628,13 +706,13 @@ def count_sources(tool_calls: list[dict]) -> dict:
             k = _web_key(inp)
             if k:
                 web.add(k)
-        elif name in S2_VERIFY_TOOLS:
+        elif name in ARXIV_VERIFY_TOOLS:
             s2.update(_s2_titles(inp))
     return {"arxiv": len(arxiv), "web": len(web), "s2": len(s2),
             "total": len(arxiv) + len(web) + len(s2),
             "items": [{"kind": "arxiv", "ref": x} for x in sorted(arxiv)]
                      + [{"kind": "web", "ref": x} for x in sorted(web)]
-                     + [{"kind": "s2", "ref": x} for x in sorted(s2)]}
+                     + [{"kind": "verify", "ref": x} for x in sorted(s2)]}
 
 
 # ---------------------------------------------------------------------------

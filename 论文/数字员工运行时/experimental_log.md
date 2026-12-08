@@ -11,26 +11,26 @@
 | 组件 | 文件 | 行数 |
 |---|---|---|
 | 派活运行时 | `doclens/web_v2/employee_runner.py` | 1903 |
-| 宿主度量 | `doclens/web_v2/employee_requirements.py` | 806 |
+| 宿主度量 | `doclens/web_v2/employee_requirements.py` | 911 |
 | 派活服务与归属投影 | `doclens/web_v2/employee_service.py` | 356 |
 | 员工配置存储 | `doclens/web_v2/employees_store.py` | 231 |
 | 编排工具 | `doclens/web_v2/employee_tools.py` | 102 |
 | 主会话扩展 | `doclens/web_v2/employee_chat_extension.py` | 78 |
 | stdio MCP 桥 | `doclens/employees/server.py` | 204 |
 | 看图工具 | `doclens/vision_tools.py` | 254 |
-| **实现合计** | | **3934** |
+| **实现合计** | | **4039** |
 
 | 测试文件 | 行数 |
 |---|---|
 | `tests/test_employee_runner.py` | 1015 |
-| `tests/test_employee_requirements.py` | 506 |
+| `tests/test_employee_requirements.py` | 625 |
 | `tests/test_employee_orchestration.py` | 340 |
 | `tests/test_employees_api.py` | 224 |
 | `tests/test_employees_stdio_mcp.py` | 214 |
 | `tests/test_minimal_base_prompt.py` | 206 |
 | `tests/test_required_terminal_tool.py` | 135 |
 | `tests/test_turn_extensions.py` | 116 |
-| **测试合计** | | **2756** |
+| **测试合计** | | **2875** |
 
 接口：14 个 HTTP 端点 + 6 个内部端点（stdio 桥转发，非环回 403）。
 
@@ -61,7 +61,9 @@
 
 命令：`pytest tests/test_employee_runner.py tests/test_employee_requirements.py tests/test_employee_orchestration.py tests/test_employees_api.py tests/test_employees_stdio_mcp.py tests/test_minimal_base_prompt.py tests/test_required_terminal_tool.py tests/test_turn_extensions.py tests/test_architecture.py -q`
 
-结果：**170 passed, 2 warnings in 10.82s**（164 原有 + 6 新增留档测试）
+结果：**257 passed, 3 warnings in 24.57s**（本轮收官实测：数字员工全层 + arxiv + arxiv stdio e2e + mcp_client + builtin_mcp_toggle + 架构红线）。
+
+其中 `tests/test_employee_requirements.py` 43 个（修复前 32 个，新增 11 个固化 9 处正则修复）、`tests/test_employee_runner.py` 48 个（含 6 个留档测试）。
 
 ### 2.2 端到端真机派活（2026-12-08 本次实测）
 
@@ -259,7 +261,116 @@ NOCAND intro AEMA: Verifiable Evaluation Framework            ← S2 无匹配
 
 **四份留档覆盖的机制**：自驱闭环（4/4）、返工有效（3/4 有返工）、评审核实（checks 7–15）、强制交卷（8 个评审回合全部 `recovered_by_submission=False`）、交付申报（3/4 正常，配图设计师 `declared[]` 为空是待查缺口）、宿主度量封顶（1/4 触发）、预算控制（0/4 耗尽）、结局枚举（passed ×3、exhausted ×1）。
 
-### 2.3 派活状态机的确定性断言（测试内固定数值）
+### 2.3 完整四段式流水线端到端跑通（2026-12-08 18:50 收官）
+
+**环境**：开发版实例（7861 端口，`dev:true`，workdir = `C:\Users\lianghao\test_work_dir`），Python 3.13，Windows 11。工作模型 DeepSeek-Flash、评审模型 MiniMax-M3.1-Flash、视觉模型 MiniMax-M3。
+
+**编排方式**：主会话（DeepSeek-Flash）加载 `employee-orchestrator` 技能后，读取 `references/paper-writing.md` 场景指导，自主按四段式派活。**这是 `paper-writing-pipeline` 场景指导的首次端到端验证**——此前该技能从未被加载过。
+
+#### 2.3.1 四阶段结果
+
+| 阶段 | 员工 | 结局 | 分数/阈值 | 迭代 | tokens | 交付申报 |
+|---|---|---|---|---|---|---|
+| ① | 大纲规划师 | passed | 90/85 | 1 | 246,967 | 1 项 |
+| ② | 文献综述员 | passed | 70/70 | 3 | 431,398 | 3 项 |
+| ② | 配图设计师 | passed | 92/90 | 1 | 174,083 | 11 项 |
+| ③ | 论文执笔人 | passed | 97/85 | 1 | 220,813 | 4 项 |
+| | **合计** | **4/4 passed** | — | **6** | **1,073,261** | 19 项 |
+
+#### 2.3.2 逐回合留档
+
+**① 大纲规划师**（2 回合）
+
+| # | 回合 | tokens | 调用 | 评审 |
+|---|---|---|---|---|
+| 0 | work | 98,862 | 17 | — |
+| 1 | review | 148,105 | 11 | score=90、capped=False、issues=2、checks=15 |
+
+产物 `outline.json`：三 key 齐全、**6 张图**（遵守任务书的「不超过 6 张」上限）、4 个 methodology cluster、11 节、33 条 `citation_hints`。
+
+**② 文献综述员**（6 回合，分数轨迹 8 → 8 → 70）
+
+| # | 回合 | tokens | 调用 | 评审 |
+|---|---|---|---|---|
+| 0 | work | 106,213 | 44 | — |
+| 1 | review | 67,762 | 8 | score=**8**、capped=False、issues=6、checks=7 |
+| 2 | work | 141,688 | 41 | — |
+| 3 | review | 21,071 | 5 | score=**8**、capped=False、issues=6、checks=7 |
+| 4 | work | 51,110 | 14 | — |
+| 5 | review | 43,554 | 11 | score=**70**、capped=False、issues=5、checks=13 |
+
+**关键**：三轮评审全部 `capped=False`、`unmet` 为空——**9 处正则修复生效，无误封顶**。前两轮 8 分是评审员的真实评价（各 6 条 issues），不是度量误判。第 3 轮从 8 分跳到 70 分说明返工有效。
+
+**② 配图设计师**（2 回合）
+
+| # | 回合 | tokens | 调用 | 评审 |
+|---|---|---|---|---|
+| 0 | work | 79,084 | 45 | — |
+| 1 | review | 94,999 | 10 | score=92、capped=False、issues=3、checks=9 |
+
+产物 **10 张图**（超过任务书的「优先完成前 6 张」）+ `配图说明.md`。**视觉核验可用**（MiniMax-M3），未走 OCR 替代路径——对比 2.2.3 的 27 次 `inspect_image` 走 OCR，本次 `inspect_image` 正常返回。
+
+**③ 论文执笔人**（2 回合）
+
+| # | 回合 | tokens | 调用 | 评审 |
+|---|---|---|---|---|
+| 0 | work | 73,475 | 39 | — |
+| 1 | review | 147,338 | 13 | score=97、capped=False、issues=2、checks=15 |
+
+产物 `template.tex` 68.5 KB / 526 行：34 个 `\section`、25 个 `\subsection`、6 图、5 表、34 处 `\cite`、6 个 `equation`、**TODO 残留 0**。`references.bib` 28 条，与正文引用全部匹配（零缺失）。
+
+#### 2.3.3 ③ 的三次派活演进（一个值得记录的负面结果）
+
+③ 实际派活了三次，前两次失败：
+
+| 派活 | 结局 | 分数 | 迭代 | tokens | 原因 |
+|---|---|---|---|---|---|
+| 首次续写 | stopped | — | 2 | 946,030 | 观测者手动停止 |
+| 重派 | **exhausted** | **84/85** | 3 | 512,151 | 被「不少于 50000 字」死锁 |
+| 收尾定稿 | **passed** | **97/85** | 1 | 220,813 | task 无字数要求 |
+
+**重派的三轮评审原始分递增**：90 → 92 → 97，但每轮都被 `unmet=['不少于 50000 字']` 封顶到 84（阈值−1）：
+
+| 轮 | 评审原始分 | 封顶后 | unmet |
+|---|---|---|---|
+| 1 | 90 | 84 | 不少于 50000 字 |
+| 2 | 92 | 84 | 不少于 50000 字 |
+| 3 | 97 | 84 | 不少于 50000 字 |
+
+**这是封顶机制与阈值耦合的第二个实例**（第一个见 2.2.6 的检索量要求）：内容质量在提升，但「不可完成的要求」把分数死锁在阈值−1。
+
+**关键差异**：本次的 5 万字要求**不在** `_unachievable_requirements()` 的豁免范围——该函数只处理「机制上不可完成」（无工具授权）的检索量要求，无法判断「语义上不合理」的字数要求（5 万字对长报告合理，对 9 页论文不合理）。**这是宿主度量的设计边界**：它只能判断机制，不判断语义。
+
+**主会话自己修掉了这个问题**：第三次派活的 task 解析出 **0 项要求**（不再写「不少于 50000 字」），一轮 97 分达标。
+
+#### 2.3.4 本轮验证的机制
+
+| 机制 | 验证情况 |
+|---|---|
+| 自驱闭环（工作→评审→返工） | ✅ 四员工全部跑通，文献综述员 3 轮返工 |
+| 返工有效 | ✅ 文献综述员 8→8→70；③ 的 84→97 |
+| 评审核实 | ✅ 15 / 7 / 9 / 15 个逐项 checks（最高 15） |
+| 强制交卷 | ✅ 8 个评审回合全部 `recovered_by_submission=False` |
+| 交付申报核验 | ✅ 19 项申报，全部经宿主核验存在性 |
+| 宿主度量封顶 | ✅ ② 三轮 `capped=False`（修复生效）；③ 前两次 `capped=True`（真实要求未达标） |
+| 预算控制 | ✅ 0/4 耗尽；单派活最高 431,398 token |
+| 结局枚举 | ✅ passed ×4（另有 ③ 的 stopped / exhausted 各 1） |
+| 并行派活 | ✅ ② 两路同轮并发，无 `async generator` 异常 |
+| 产物路径传递 | ✅ 主会话用 `wait_assignment` / `get_assignment` 核验后传绝对路径 |
+| 编排纪律 | ✅ 主会话全程用编排工具，未用 `bash` + `curl` 探路（对比 2.2.6） |
+
+#### 2.3.5 与 2.2 节历史数据的对比
+
+| | 2.2 节（修复前） | 2.3 节（修复后） |
+|---|---|---|
+| 大纲规划师 | 100 分、2 轮（被误封顶 84） | 90 分、**1 轮**（无封顶） |
+| 文献综述员 | **exhausted** 69/70（检索量死锁） | **passed** 70/70、3 轮（无封顶） |
+| 配图设计师 | 94 分、2 轮（OCR 替代视觉） | 92 分、**1 轮**（视觉正常） |
+| 论文执笔人 | 未派活 | **passed** 97/85、1 轮 |
+| 视觉核验 | 4 次 429 → OCR 替代 | 正常（MiniMax-M3） |
+| 编排纪律 | 主会话用 `bash` + `curl` 探路 | 全程编排工具 |
+
+### 2.6 派活状态机的确定性断言（测试内固定数值）
 
 **达标判定与轮次**
 
@@ -386,8 +497,8 @@ NOCAND intro AEMA: Verifiable Evaluation Framework            ← S2 无匹配
 
 | 项 | 数值 |
 |---|---|
-| 实现代码 | 3934 行（8 文件） |
-| 测试代码 | 2756 行（8 文件） |
+| 实现代码 | 4039 行（8 文件） |
+| 测试代码 | 2875 行（8 文件） |
 | HTTP 端点 / 内部端点 | 14 / 6 |
 | 主会话编排工具 | 5 个 |
 | 事件类型 | 7 种 |
@@ -440,21 +551,22 @@ NOCAND intro AEMA: Verifiable Evaluation Framework            ← S2 无匹配
 ## 5. 实验设计的诚实边界
 
 **可主张**：
-- 运行时已实现并通过 170 个回归测试，状态机、封顶、强制交卷、预算、归属投影有确定性断言
-- 五类任务在真实模型上跑通，有分数记录（97/97/97/90/90、93、100、94、69）与 token 记录（83,694 / 281,751 / 661,759 / 776,826）
-- **四份端到端留档覆盖 8 个机制**：自驱闭环、返工有效、评审核实、强制交卷、交付申报、宿主度量封顶、预算控制、结局枚举（passed ×3、exhausted ×1）
+- 运行时已实现并通过 **257 个回归测试**，状态机、封顶、强制交卷、预算、归属投影有确定性断言
+- **完整四段式流水线端到端跑通**（见 2.3）：四员工全部 passed（90 / 70 / 92 / 97 分），总消耗 1,073,261 token，6 轮迭代
+- 五类任务在真实模型上跑通，有分数记录（97/97/97/90/90、93、100、94、69、90、70、92、97）与 token 记录
+- **四份端到端留档覆盖 11 个机制**：自驱闭环、返工有效、评审核实、强制交卷、交付申报、宿主度量封顶、预算控制、结局枚举、并行派活、产物路径传递、编排纪律
 - **双钥引用制的实证**：40 条核实中 36 条通过、3 条查不到、1 条被 Levenshtein 51.2 < 70 拦截（避免 2019 年水下机器人论文进入 Related Work）
-- **宿主度量封顶的实证**：文献综述员第 3、4 轮评审给分 ≥70 被封顶到 69，验证「未达标不得判为达标」
+- **宿主度量封顶的实证**：文献综述员第 3、4 轮评审给分 ≥70 被封顶到 69（2.2.6）；论文执笔人三轮原始分 90→92→97 被「不少于 50000 字」封顶到 84（2.3.3）
 - **宿主度量的系统性失效（负面结果）**：技能文档与运行时工具集不一致时，员工用 `bash` + `urllib` 自建检索绕过宿主计数通道，实际落盘 32 份资料而宿主记为 0
+- **宿主度量对产物格式的假设过窄（负面结果）**：`.json` 产物不在可计数扩展名内，对 JSON 提章节数要求会基于空数据判未达标
 - **员工自诊断能力**：文献综述员在 `待确认.md` 准确定位根因（工具授权缺失 + 计数通道绕过），并给出两条可执行修复选项
 - 三个负面结果（评审做成审计、承认局限刷分、返工烧七倍预算）有实测观测与对策
-- 留档机制完整验证：四份留档的 16 字段与 9 汇总指标全部落盘
-
+- 留档机制完整验证：八份留档的 16 字段与 9 汇总指标全部落盘
 **不可主张**：
 - 各组件的边际贡献（无消融）
 - 与外部系统的优劣（无对比）
 - 跨领域性能一致（无横向评测）
-- 未交卷率、刷分率等比率指标（样本量 4 不足以统计）
+- 未交卷率、刷分率等比率指标（样本量 8 不足以统计）
 
 ## 6. 待补充
 
@@ -539,7 +651,7 @@ NOCAND intro AEMA: Verifiable Evaluation Framework            ← S2 无匹配
 | S2 MCP | `tests/test_semantic_scholar.py`（18 用例） | 通过 |
 | MCP 客户端 | `test_mcp_client` / `test_builtin_mcp_toggle` | 通过 |
 | 架构红线 | `test_architecture` | 通过 |
-| **合计** | **224 passed**（修复前 170） | — |
+| **合计** | **257 passed**（修复前 170） | — |
 
 ### 6.5 跨领域横向评测
 

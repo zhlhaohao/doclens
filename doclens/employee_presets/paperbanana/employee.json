@@ -35,6 +35,6 @@
   "score_threshold": 90,
   "max_iterations": 5,
   "token_budget": 0,
-  "max_tool_rounds": 40,
+  "max_tool_rounds": 80,
   "review_tool_rounds": 12
 }
