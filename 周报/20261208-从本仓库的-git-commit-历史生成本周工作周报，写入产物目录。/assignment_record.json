@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "session_id": "01M99ZCAXHABGRX69B84F521TX",
+  "employee_id": "73147580f775",
+  "employee_name": "周宝姬",
+  "work_mode": "work_first",
+  "task": "从本仓库的 git commit 历史生成本周工作周报，写入产物目录。",
+  "outcome": "passed",
+  "score": 93,
+  "threshold": 90,
+  "iterations": 2,
+  "max_iterations": 3,
+  "tokens_spent": 83694,
+  "token_budget": 0,
+  "declared": [
+    "周报/20261208-从本仓库的-git-commit-历史生成本周工作周报，写入产物目录。/周报.md"
+  ],
+  "requirements": [],
+  "turns": [
+    {
+      "index": 0,
+      "kind": "work",
+      "tokens": 28647,
+      "tool_calls": 5,
+      "tool_calls_by_name": {
+        "load_skill": 1,
+        "bash": 2,
+        "write_file": 1,
+        "submit_deliverables": 1
+      },
+      "error": "",
+      "declared": true,
+      "tool_rounds_cap": 40
+    },
+    {
+      "index": 1,
+      "kind": "review",
+      "tokens": 21916,
+      "tool_calls": 6,
+      "tool_calls_by_name": {
+        "load_skill": 1,
+        "bash": 3,
+        "read_file": 1,
+        "submit_review": 1
+      },
+      "error": "",
+      "score": 85,
+      "raw_score": null,
+      "passed": false,
+      "result_kind": "review",
+      "threshold": 90,
+      "capped": false,
+      "recovered_by_submission": false,
+      "submission_turn_tokens": 0,
+      "unmet": [],
+      "n_issues": 3,
+      "n_checks": 9,
+      "tool_rounds_cap": 12
+    },
+    {
+      "index": 2,
+      "kind": "work",
+      "tokens": 21449,
+      "tool_calls": 7,
+      "tool_calls_by_name": {
+        "edit_file": 6,
+        "submit_deliverables": 1
+      },
+      "error": "",
+      "declared": true,
+      "tool_rounds_cap": 40
+    },
+    {
+      "index": 3,
+      "kind": "review",
+      "tokens": 11682,
+      "tool_calls": 5,
+      "tool_calls_by_name": {
+        "load_skill": 1,
+        "read_file": 1,
+        "bash": 2,
+        "submit_review": 1
+      },
+      "error": "",
+      "score": 93,
+      "raw_score": null,
+      "passed": true,
+      "result_kind": "review",
+      "threshold": 90,
+      "capped": false,
+      "recovered_by_submission": false,
+      "submission_turn_tokens": 0,
+      "unmet": [],
+      "n_issues": 1,
+      "n_checks": 10,
+      "tool_rounds_cap": 12
+    }
+  ],
+  "error": "",
+  "recorded_at": "2026-12-08T04:45:44.567177+00:00"
+}

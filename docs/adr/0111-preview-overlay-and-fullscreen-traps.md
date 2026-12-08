@@ -66,5 +66,5 @@ Esc 退出用 keydown **冒泡阶段**（注释 :94-95：避免与输入框内 E
 - **与 z-index 五档纪律不冲突**：五档管的是「需要 z-index 的浮层如何分层」，
   本 ADR 管的是「哪些元素**不该有** z-index」。
 - **`backdrop-filter` 是隐藏约束**：它强制元素需要 z-index，因此不能用在需要与 portal 共存的 overlay 上。
-- **验证**：`tests/preview-pane.spec.ts`、`tests/pdf-viewer.spec.ts`。
+- **验证**：`tests/preview-pane.spec.ts`、`tests/pdf-viewer.unit.spec.ts`。
   **移动端灰屏/白屏这两个事故无回归测试**（需真机或 jsdom 层叠模拟，成本高）。

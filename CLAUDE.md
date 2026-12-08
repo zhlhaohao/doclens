@@ -101,7 +101,8 @@ doclens 决策索引（ADR）：
 - 配置与存储：0106（`.env` 写入纪律 AP-34 / validate 全局 env 副作用）· 0011/0012（预设）· 0014（MCP）· 0084（planify 侧配置）
 - 认证：0108（挑战-响应 / 限速 / 密码与登录会话存储分离 / 明文兜底）· 0001 · 0004
 - 引用与搜索：0107（策展三路 A1/A2/A3）· 0114（宿主五因子重排 / fts 取文档最大值 / 降级链）· 0045（按文件分组）· 0090（引擎三模式）
-- 前端：0109（z-index 五档 AP-4）· 0110（`<c-dialog>` top-layer AP-3）· 0111（预览 overlay 与全屏两个陷阱）· 0112（Shoelace 弃用）· 0113（SSE 事件契约 / token 缓冲 / cache_miss）· 0055（主题包）· 0046（CodeMirror）· 0031/0036/0029（预览）
+- 前端：0123（架构骨架 / hash 路由 / keep-alive / 极简 store）· 0121（md 渲染管线与 XSS 边界）· 0122（API 客户端两套约定与 401 盲区）· 0124（登录态与守卫 fail-open）· 0125（PDF 适配三件 + pdf-compat）· 0126（构建即交付 / SW 缓存）· 0127（轮询体系）· 0128（JSBridge）· 0129（手势阈值与让渡）· 0130（断点与移动端）· 0131（测试体系与三项守卫缺口）· 0132（滚动锚点与书签）
+- 前端样式与层叠：0109（z-index 五档 AP-4）· 0110（`<c-dialog>` top-layer AP-3）· 0111（预览 overlay 与全屏两个陷阱）· 0112（Shoelace 弃用）· 0113（SSE 事件契约 / token 缓冲 / cache_miss）· 0055（主题包）· 0046（CodeMirror）· 0031/0036/0029（预览）· 0016（技能直发）· 0034（对话图片）· 0032（服务端分词）· 0030（diary 守卫）· 0041（深读面板）
 - 数字员工：0116（派活并发与失败语义）· 0117（产物目录与实验留档）· 0119（度量细节与幂等键）· 0101（独立交卷回合）· 0070 · 0065 · 0071 · 0072 · 0063 · 0067 · 0068 · 0069 · 0073
 - 技能：0120（安装 zip bomb 双上限 / 换名原子性 / 删除顺序 AP-38）· 0015 · 0041 · 0078
 - 索引宿主侧：0115（file_watcher 七项可靠性修复）· 0018 · 0019 · 0020 · 0088（索引咨询锁）
@@ -126,16 +127,16 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 ├── managers/                     # task · background · teammate · todo
 ├── skills/                       # skill_loader · access_state
 ├── subagent/ · messaging/（message_bus）· context/（compact 压缩）· agent/（旧 REPL）
-└── docs/                         # ARCHITECTURE.md · DESIGN-async-refactor.md
+└── docs/                         # ARCHITECTURE.md（**DESIGN-async-refactor.md 已删除**，async 改造的正典记录见 ADR-0074）
 ```
 
 ### 前端 src/ 分层
 
 `doclens/web_v2/frontend/src/`（Lit + Vite）分五层，2026-11 反模式审计批处理建立：
 
-- **`views/`** — 页面级视图（9 文件）：search / chat / files / settings / diary / login 五个 `*-view.ts`，加 chat 的 `chat-dialogs.ts`（`render*Dialog` 模板函数）、`chat-timeline.ts`（时间线构建）、`settings-fields.ts`。视图只做装配：注册 controller、组合 `components/`，不写业务逻辑。
-- **`components/`** — 85 个自定义元素：32 个 `*dialog.ts`、7 个 `*section.ts`（设置分区）、其余 46 个为消息/文件/预览/输入等部件。`icon.ts` 内联 lucide-static；**卡片形态弹窗**走 `<c-dialog>`（原生 `<dialog>` + `showModal()`，top-layer 是正解，ADR-0110）——**自绘 fixed 覆盖层不走 dialog**（`image-viewer` / `download-overlay` / `drop-zone` / `side-drawer` / swap-overlay）。标签名多数无 `cortex-` 前缀（`c-dialog` / `chat-view` / `app-bar`），仅根元素是 `cortex-app`。
-- **`utils/`** — **50 文件**。`implements ReactiveController` 的类**共 19 个、分布在 15 个文件**：9 个 `*-controller.ts`（chat-history / chat-session-ops / chat-skills / chat-employees / chat-turn-hop / files-modes / preview / bookmarks / probe）+ 6 个非 controller 命名文件里的 10 个（`preview-appearance` 3 / `preview-interactions` 3 / `preview-reading` 2 / `pull-to-refresh` / `scroll-jump` / `skill-toolbox`，**这些持 DOM**，非纯函数）。controller 用 **capability-check 协议而非注册表**（view 实现能力才被激活）。其余为无 DOM 纯函数/浏览器适配（sanitize / marked-math / mermaid-diagram / jsbridge / pdf-compat / cm-core·cm-langs / file-sort·file-type 等）。**组件只留视图与装配**，职责域外迁时新建 controller，不往 `utils/` 加散函数。
+- **`views/`** — 页面级视图（9 文件）：search / chat / files / settings / diary / login **六个** `*-view.ts`，加 chat 的 `chat-dialogs.ts`（`render*Dialog` 模板函数）、`chat-timeline.ts`（时间线构建）、`settings-fields.ts`。视图只做装配：注册 controller、组合 `components/`，不写业务逻辑。
+- **`components/`** — 85 个文件（83 个 `@customElement`，两个 base 类不注册）：**30 个** `*dialog.ts`、7 个 `*section.ts`（设置分区）、其余 48 个为消息/文件/预览/输入等部件。`icon.ts` 内联 lucide-static；**卡片形态弹窗**走 `<c-dialog>`（原生 `<dialog>` + `showModal()`，top-layer 是正解，ADR-0110）——**自绘 fixed 覆盖层不走 dialog**（`image-viewer` / `download-overlay` / `drop-zone` / `side-drawer` / swap-overlay）。标签名多数无 `cortex-` 前缀（`c-dialog` / `chat-view` / `app-bar`），仅根元素是 `cortex-app`。
+- **`utils/`** — **50 文件**。`implements ReactiveController` 的类**共 19 个、分布在 15 个文件**：9 个 `*-controller.ts`（chat-history / chat-session-ops / chat-skills / chat-employees / chat-turn-hop / files-modes / preview / bookmarks / probe）+ 6 个非 controller 命名文件里的 10 个（`preview-appearance` 3 / `preview-interactions` 3 / `preview-reading` 2 / `pull-to-refresh` / `scroll-jump` / `skill-toolbox`，**这些持 DOM**，非纯函数）。controller 用 **capability-check 协议而非注册表**（view 实现能力才被激活，ADR-0123）。其余为无 DOM 纯函数/浏览器适配（sanitize / marked-math / mermaid-diagram / jsbridge / pdf-compat / cm-core·cm-langs / file-sort·file-type 等）。**组件只留视图与装配**，职责域外迁时新建 controller，不往 `utils/` 加散函数。**注**：`utils/session-memory.ts:13` import 了 `components/diary-calendar`（工具层依赖组件层，方向瑕疵）。
 - **`styles/`** — `tokens.css`（约 200 个 `--cortex-*` 变量，z-index 五档在此，ADR-0109）、`global.css`、`breakpoints.css` 三个 CSS 文件；Lit 样式公共块 `*-styles.ts`（button / chat-view / confirm / empty-state / form / settings-section / shared / spinner / badge）加 `dialog-frame.ts`。组件 `static styles = [公共块, css`…`]` 数组组合，后者覆盖前者。**注**：`shared-styles.ts` 已成空壳（只留注释给 `content-width.spec.ts` 字面断言用）；`dialog-frame.ts` 的 `dialogFrameStyles` 已删，只剩 `dialogCardStyles` + `dialogHeadStyles`。
 - **`api/` · `router/` · `state/`** — `api/` 一个后端路由域一个客户端（search / preview / chat / sessions / employees …）；`router/`（route-map + router）与 `state/`（store + types + session-persistence + recent-skills）；`app.ts` 为根元素装配 activity-bar / tab-bar / history-list / input-box / preview-pane 与各 view。
 
@@ -153,7 +154,7 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 
 ## 前端 · 构建为交付标准
 
-`doclens/web_v2/frontend/src/**` 的改动以 `npm run build` 成功（= `tsc --noEmit && vite build`）为交付标准；Vite 产物在 `doclens/web_v2/static/`，不构建则后端服务旧静态文件。
+`doclens/web_v2/frontend/src/**` 的改动以 `npm run build` 成功（= `tsc -p tsconfig.build.json --noEmit && vite build && node scripts/bump-sw-version.mjs`，**三步**）为交付标准——第三步注入 SW `CACHE_VERSION`，省掉会让移动端 PWA 卡在旧 bundle（ADR-0126）；Vite 产物在 `doclens/web_v2/static/`，不构建则后端服务旧静态文件。
 
 前端设计标尺：`doclens/web_v2/frontend/docs/DESIGN.md`（META 设计系统）。卡片形态弹窗用 `<c-dialog>`（原生 `<dialog>` + `showModal()`，ADR-0110）；样式只用 tokens.css 已有 CSS 变量（`--cortex-accent` 不存在，主按钮用 `--cortex-btn-primary-*`）。
 

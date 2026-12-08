@@ -36,7 +36,7 @@ import {
  * - 行选择（2026-10-05 决议）：行号点击 toggle、Shift+click 区间（IDE 惯例），
  *   升序合并为区间串（"12-40,88-120"）经 selection-change 事件上抛；
  * - 跳顶/跳底 FAB（ScrollJumpController）；
- * - 代码主题三态（ADR-0036/0043）与字号档位（60–200 步长 10）。
+ * - 代码主题三态（ADR-0036/0055）与字号档位（60–200 步长 10）。
  *
  * 对外接口：
  * - properties: content / tokens / fontScalePct / theme

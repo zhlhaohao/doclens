@@ -79,6 +79,12 @@ es2015 target 编译通过（194KB gzip），旧 WebView 内核不构成阻塞�
 
 `cm-editor` 保持 `md-editor` 的事件契约（`save` / `cancel` / `dirty-change`）与公共方法名（`topLine` / `scrollToLine` / `selectionOffsets` / `selectOffsets` / `isAtBottom` / `scrollToBottom` / `discard` / `setError`），`preview-pane` 只改 import 与元素标签名。
 
+> **修订（2026-12-08，按代码实现为准）**：本篇多处把消费方写成 `preview-pane.ts`，
+> 实际**已迁到 `src/components/code-viewer.ts`**——`code-viewer.ts:34` 消费后端 Pygments token 流
+> （ADR-0032）、`:58-65` 处理代码主题。另「CSS 变量两套值」实际实现是 `unsafeCSS` 内联的**自定义属性**。
+> 迁移决策本身（textarea → CM6、懒加载、`whenReady`、5MB 上限、公开方法、三态代码主题、
+> PHP/Elixir/Zig 无映射降级纯文本）仍准确。
+
 API 映射（已逐个验证语义）：
 
 | md-editor | CM6 |

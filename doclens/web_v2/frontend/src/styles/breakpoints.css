@@ -12,7 +12,8 @@
 
 /* 小屏手机（<360px CSS 像素，如 319×677 物理分辨率的设备）：
  * 基础字号整体缩至 90%。App 字号几乎全部走 --cortex-fs-*（px），
- * 仅 Shoelace 组件用 rem——故 token 与 html 根字号需同时覆盖。 */
+ * 仅少量遗留组件用 rem——故 token 与 html 根字号需同时覆盖。
+ * （Shoelace 已弃用，见 ADR-0112；此处原注「仅 Shoelace 组件用 rem」已不成立。） */
 @media (max-width: 359px) {
   html {
     font-size: 90%;

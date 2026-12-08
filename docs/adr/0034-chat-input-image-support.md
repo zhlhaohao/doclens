@@ -9,6 +9,11 @@ Status: accepted（2026-10-05）
 1. **对话图片（会话级附件）**：粘贴图不落知识库目录、不进索引、不参与 Git 同步、不进视觉解析队列；随会话存储于 sessions.db，随会话删除级联消失。与既有「图像文件」（知识库文件）、「内嵌图片」（文档提取）构成三种互斥图像形态。
 2. **视觉路由 = LLM 预设 `vision` 能力位**：LLM 预设新增显式布尔字段（默认 false，保守——未声明视为不支持）。true → image block 原生直通对话模型（provider 层既有通路：Anthropic 原生 / OpenAI-compat 经 tool_translator 译 image_url）；false → 前端发送时拦截（消息不发、输入与附件保留），提示对话框 +「前往设置」跳模型 tab 手动切换（预设热生效，切完回原页重发）。
 3. **消息附件形态**：`message_user` 落库 payload = `{"content": 文字, "images": [{data, media_type}, …]}` 平级数组——**无图消息与旧格式逐字节相同**，旧会话/幂等判断/回退锚点零改动；images 非空时回放才组装块数组发给 LLM。文字必填（空文本不发送）；图是附件，单轮 ≤4 张，格式白名单 png/jpg/jpeg/webp/gif，粘贴即前端压缩（最长边 1600px、q80，复用日记照片参数）。
+
+> **修订（2026-12-08，按代码实现为准）**：「粘贴即前端压缩」**对 GIF 例外**——
+> `src/components/input-box.ts:20-25` 对 `image/gif` 走**原样 base64 透传，不压缩**
+> （canvas 取首帧会丢动画、且透明变黑）。
+> png/jpg/jpeg/webp 仍按最长边 1600px / JPEG q80 压缩。本节其余部分不变。
 4. **上下文三件套**：
    - **回放不衰减图片**：历史图片永驻回放投影，保持与历史真实请求逐字节一致（prompt 前缀缓存的存亡线）；
    - **token 估算按像素**：`estimate_tokens` 对 image block 按像素面积估（数千 tokens/张，与 API 真实计费同量级），不数 base64 字符（防单图误估数十万、击穿 auto-compact 阈值判断）；

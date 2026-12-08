@@ -73,10 +73,6 @@ MAILER_TIMEOUT = 120.0
 # （覆盖最慢的 PDF 路径）。download_many 串行多篇时由工具内部逐篇限时，
 # 条目级上限防 GUI 长挂（>10 篇建议分批）
 ARXIV_TIMEOUT = 180.0
-# semantic_scholar 条目超时（秒）：单次 verify 含限流等待 + 网络往返典型 2–5s；
-# verify_many 串行 N 篇时由工具内部逐篇限时，条目级上限取 300s 防 GUI 长挂
-# （>20 篇建议分批——S2 限流约 1 query/s）
-S2_TIMEOUT = 300.0
 
 
 def builtin_server_configs() -> List[dict]:
@@ -152,20 +148,6 @@ def builtin_server_configs() -> List[dict]:
         "env": base_env,
         "cwd": None,
         "timeout": ARXIV_TIMEOUT,
-        "enabled": True,
-    })
-    # semantic_scholar：免 key，无条件挂载。核实走可计数通道——宿主度量
-    # （count_sources）只认特定工具名，员工用 bash 直调 API 会让核实工作
-    # 不被计入（2026-12-08 真机：32 份资料落盘记成 0 检索量）。
-    configs.append({
-        "id": BUILTIN_ID_PREFIX + "semantic_scholar",
-        "name": "semantic_scholar",
-        "transport": "stdio",
-        "command": sys.executable,
-        "args": ["-m", "doclens.semantic_scholar"],
-        "env": base_env,
-        "cwd": None,
-        "timeout": S2_TIMEOUT,
         "enabled": True,
     })
     # 用户停用：条目**保留**（从 snapshot 消失会被 reconcile 当「已删除」反复
