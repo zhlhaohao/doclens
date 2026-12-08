@@ -903,3 +903,113 @@ def test_loop_review_first_skips_requirements(tmp_path, monkeypatch):
     users = [json.loads(i.payload)["content"] for i in w.store.get_detail("sess-test")
              if i.kind == "message_user"]
     assert not any("<host-measures>" in u for u in users)
+
+
+# ---------------------------------------------------------------------------
+# 4. 派活留档（实验数据）
+# ---------------------------------------------------------------------------
+
+
+def _record(w) -> dict:
+    path = w.artifact_dir / er.ASSIGNMENT_RECORD_FILENAME
+    assert path.exists(), "派活结束应落盘 assignment_record.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_assignment_record_written_on_pass(tmp_path, monkeypatch):
+    """达标结局：留档含结局、分数、迭代数、token 与逐回合记录。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[70, 95], usage_per_turn=1000)
+    asyncio.run(_run_loop(w, CFG))
+    rec = _record(w)
+    assert rec["schema"] == 1
+    assert rec["outcome"] == er.OUTCOME_PASSED
+    assert rec["score"] == 95 and rec["threshold"] == 90
+    assert rec["iterations"] == 2 and rec["max_iterations"] == 3
+    assert rec["tokens_spent"] == 4000          # 4 回合 × 1000
+    assert rec["employee_name"] == "tom" and rec["work_mode"] == er.MODE_WORK_FIRST
+    assert rec["task"] == "写周报"
+    # 回合序列与状态机一致
+    assert [t["kind"] for t in rec["turns"]] == ["work", "review", "work", "review"]
+    # 评审回合记录分数与阈值；工作回合记录申报状态
+    revs = [t for t in rec["turns"] if t["kind"] == "review"]
+    assert [t["score"] for t in revs] == [70, 95]
+    assert all(t["threshold"] == 90 for t in revs)
+    assert all(t["capped"] is False for t in revs)
+    assert all(t["raw_score"] is None for t in revs)
+    assert revs[0]["n_issues"] == 1 and revs[1]["n_issues"] == 0
+    assert all(t["n_checks"] == 1 for t in revs)
+
+
+def test_assignment_record_records_capping(tmp_path, monkeypatch):
+    """封顶：留档同时保留模型原分与封顶后分数，capped 标记为真。"""
+    task = "写周报，不少于 3000 字"
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    _write_artifact(w, "note.md", "字" * 1001)
+    cfg = {**CFG, "max_iterations": 1}
+    asyncio.run(_run_loop(w, cfg, task=task))
+    rec = _record(w)
+    assert rec["outcome"] == er.OUTCOME_EXHAUSTED
+    rev = [t for t in rec["turns"] if t["kind"] == "review"][0]
+    assert rev["capped"] is True
+    assert rev["raw_score"] == 95 and rev["score"] == 89
+    assert rec["score"] == 89
+    # 未达标要求进入留档
+    assert rev["unmet"] and any("3000" in u for u in rev["unmet"])
+    assert rec["requirements"] and rec["requirements"][0]["kind"] == "length"
+
+
+def test_assignment_record_tracks_submission_recovery(tmp_path, monkeypatch):
+    """评审未交卷经独立交卷回合恢复：留档记 recovered_by_submission 与补交 token。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95], usage_per_turn=500,
+                    review_submits=False)
+    asyncio.run(_run_loop(w, CFG))
+    rec = _record(w)
+    rev = [t for t in rec["turns"] if t["kind"] == "review"][0]
+    assert rev["recovered_by_submission"] is True
+    assert rev["submission_turn_tokens"] == 500
+    assert rec["outcome"] == er.OUTCOME_PASSED
+
+
+def test_assignment_record_on_review_failed(tmp_path, monkeypatch):
+    """评审失败（始终不交卷）：留档仍落盘，结局 review_failed。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95],
+                    review_submits=False, fallback_review_submits=False)
+    asyncio.run(_run_loop(w, CFG))
+    rec = _record(w)
+    assert rec["outcome"] == er.OUTCOME_REVIEW_FAILED
+    assert rec["score"] is None
+    rev = [t for t in rec["turns"] if t["kind"] == "review"][0]
+    assert rev["result_kind"] == "failed" and rev["error"]
+    assert rev["recovered_by_submission"] is True   # 独立交卷回合启动过，但仍未提交
+
+
+def test_aggregate_turn_log():
+    """汇总指标：回合数、封顶数、交卷兜底数、分数序列。"""
+    log = [
+        {"kind": "work", "tokens": 10},
+        {"kind": "review", "tokens": 5, "score": 89, "raw_score": 95, "capped": True,
+         "result_kind": "review", "recovered_by_submission": False,
+         "unmet": ["不少于 3000 字"]},
+        {"kind": "work", "tokens": 8},
+        {"kind": "review", "tokens": 6, "score": 95, "raw_score": None, "capped": False,
+         "result_kind": "review", "recovered_by_submission": True, "unmet": []},
+        {"kind": "review", "tokens": 4, "score": None, "raw_score": None, "capped": False,
+         "result_kind": "failed", "recovered_by_submission": True, "unmet": []},
+    ]
+    agg = er._aggregate_turn_log(log)
+    assert agg["n_turns"] == 5
+    assert agg["n_work_turns"] == 2 and agg["n_review_turns"] == 3
+    assert agg["n_capped"] == 1 and agg["n_recovered_by_submission"] == 2
+    assert agg["n_review_failed"] == 1
+    assert agg["n_unmet_rounds"] == 1
+    assert agg["scores"] == [89, 95] and agg["raw_scores"] == [95]
+
+
+def test_write_assignment_record_never_raises(tmp_path):
+    """留档失败不抛（观测手段不能影响派活结局）。"""
+    missing = tmp_path / "不存在的目录"
+    assert er.write_assignment_record(
+        missing, session_id="s", employee={"id": "e", "name": "n"}, task="t",
+        work_mode=er.MODE_WORK_FIRST, outcome=er.OUTCOME_PASSED, score=90, iterations=1,
+        tokens_spent=1, token_budget=0, threshold=90, max_iterations=3, turn_log=[],
+    ) is None

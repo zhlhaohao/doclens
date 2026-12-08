@@ -1,0 +1,130 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage[capitalize]{cleveref}
+\usepackage{booktabs}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage[margin=1in]{geometry}
+\usepackage{url}
+
+% 匿名投稿：不要写作者、机构、致谢
+\newcommand{\ie}{\emph{i.e.}}
+\newcommand{\eg}{\emph{e.g.}}
+
+\title{Digital Employees: Making Unattended Delivery a Verifiable Protocol}
+
+\author{Anonymous Author(s)}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+% TODO: 150–250 词。问题（无人值守多步工作的交付不可判定）→ 方法（把交付与达标改造成宿主强制的协议：结构化终止工具 + 宿主确定性度量 + 独立评审回合 + 分数门控与封顶）→ 结果（3811 行实现、164 个回归测试、四类任务跑通、三个实测负面结果与对策）→ 意义（协议层不绑领域）。
+% 禁止在此处写未实测的结论。
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+% TODO: 写四段。
+% 1. Hook：自主 agent 的瓶颈从「能不能做」转向「做完了能不能被判定」。端到端研究 agent 的写作模块与实验循环紧耦合；综述生成器不产出完整论文。给出两个现有路线的具体局限。
+% 2. Problem Gap：无人值守多步工作的三条现有做法（单次长提示词 / 多 agent 自由对话 / 人工评审）各有硬伤——不交卷、自评通胀、数量可被话术绕过、代价不可控。引用 experimental_log.md §3.1 的两个实测失效（评审做成审计、承认局限刷分）与 §3.2 的检索量盲区作为 gap 的证据。
+% 3. 我们的做法：把交付与达标改造成宿主强制的协议，四层机制（交付契约 / 宿主度量与封顶 / 评审回合化与反作弊 / 隔离与预算）。
+% 4. 贡献与本文结构。贡献必须限定在 experimental_log.md §5「实验设计的诚实边界」允许的范围内：已实现并通过测试、四类任务跑通、三个负面结果与对策。不主张组件边际贡献（无消融）、不主张与外部系统对比。
+
+\section{Related Work}
+\label{sec:related}
+% TODO: 至少 2–4 个 methodology cluster，每个簇按五要素写（簇名 → SOTA 调查 → 局限假设 → 局限检索查询 → The Bridge）。
+% 候选簇（由大纲规划师最终决定）：
+%   2.1 端到端自主研究 agent（AI Scientist v1/v2、CycleResearcher 等）——局限：写作模块与实验循环紧耦合，无法作为独立工具处理人工材料
+%   2.2 检索增强的综述生成（AutoSurvey 类）——局限：求全不求 gap，不会把原始数据变成完整论文
+%   2.3 多 agent 编排与角色分工（团队 Bot、任务板、子代理）——局限：上下文爆炸、收敛无保障、token 不可预测
+%   2.4 LLM-as-a-Judge 与自动评审——局限：评分通胀、位置偏差、评审员无独立核实手段
+% 每个簇的 limitation_hypothesis 必须有文献支撑（检索 limitation_search_queries 找记录该局限的论文）。
+% 严禁凭记忆写引用：citation_hints 只给方向，实际引用由文献综述员工核实后填入。
+% 时间线：研究截止日之前；截止日之后的论文只能当 concurrent work。
+% 不得声称打败任何未在 experimental_log.md 中显式评测过的系统。
+
+\section{Task Formulation}
+\label{sec:task}
+% TODO: 形式化无人值守交付任务。
+% 输入：任务文本 + 员工配置（提示词、工具授权、技能、评审标准、阈值、预算、轮次上限）。
+% 输出：产物目录 + 结构化交付申报 + 评审结果 + 结局。
+% 形式化：P = Φ(task, config) → (artifacts, declaration, review, outcome)。
+% 定义「达标」= outcome == passed（分数 ≥ 阈值，且宿主度量无未达标项）。
+% 定义六种结局及其语义（passed / exhausted / review_failed / stopped / interrupted / budget_exhausted）。
+% 与「端到端研究 agent」的边界：数字员工不跑实验，写作/研究只是它承载的任务类型之一。
+
+\section{Design}
+\label{sec:design}
+% TODO: 按五层写，每层一节。技术依据见 experimental_log.md §1.1 的文件与行号。
+\subsection{Entity and Authorization}
+% 机器级独立实体；六必填字段；工具授权的集合运算（白名单 ∩ 全局 ∪ 注入型 − 黑名单 − 24 个无条件禁用）；技能名字引用 + 白名单门禁 + 加载器禁用名单。
+\subsection{Dispatch and Session}
+% 一派活 = 一员工 + 一独立会话；幂等（来源作用域, 请求键）+ 锁内复查持久事件；同员工串行；产物目录规则；结构化合同消息（<assignment> 包住评审标准与阈值）。
+\subsection{Self-Driven Loop}
+% 工作回合（submit_deliverables 非终止契约、达限保留该工具但不强制）与评审回合（submit_review 强制终止 + 两层兜底）；分数门控；封顶；返工指令的内容顺序（宿主度量在前）；两种工作模式。
+\subsection{Host-Side Measurement}
+% 四类要求解析（四档：明确/弹性/模糊/泛称；裸数字=下限）；四类度量算法（字数 CJK 与英文词分开计、章节双口径宽判定、检索量只数取到正文的调用、图数按路径去重合并）；<host-measures> 段与「未达标，不得判为达标」；封顶 score = max(0, threshold−1)、保留 raw_score。
+\subsection{Isolation, Budget, and Lifecycle}
+% 写入边界三档强度与已知局限（shell 是纵深防御不是沙箱、其余 MCP 写入不受约束）；预算口径（只算 input+output，缓存不计）与 80% 预警；三层停止语义；重启补记中断；事件派生的双向归属（不用 parent_id）。
+
+\section{Experiments}
+\label{sec:exp}
+% TODO: 严格按 experimental_log.md §5 的诚实边界写。
+\subsection{Implementation and Regression Tests}
+% 表：实现 3811 行（8 文件）、测试 2646 行（8 文件）、14 HTTP 端点 + 6 内部端点、5 个编排工具、7 种事件、6 种结局、24 个禁用工具。
+% 164 passed in 10.57s（本次实测，含架构守卫）。
+\subsection{Behavioral Contracts}
+% 表：状态机断言（[70,95]→2 轮达标；[70,80,80]→耗尽；先评后做零问题 iterations==0；评审失败不无限重试）。
+% 表：工具轮上限与保留工具（工作 40/submit_deliverables；评审 15/submit_review）。
+% 表：预算（1000×2 / 预算 1500 → tokens_spent 2000、结局 budget_exhausted）。
+% 表：封顶（评审 95 + 要求 3000 字实测 1001 → score 89、raw_score 95、三轮 [89,89,89]）。
+% 表：强制交卷（反复拒交 → submission_failed、恰 3 次调用、不编造分数）。
+\subsection{Run-Time Observations}
+% 表：五类产物分数（97/97/97/90/90），配置 Kimi-k3 + MiniMax-M3.1-Flash、600 万预算、28/7 轮。
+% 表：万字级任务（721 万 token、首轮 6,918 字、返工额外约 500 万）；泛称检索量 6/10 三轮放过；纯文本标签 19/19；视觉两轮 13 项；8 批 24 张候选。
+\subsection{Negative Results and Design Responses}
+% 三个负面结果与其对策，逐个写成 Observation → Response。数据见 experimental_log.md §3.1–3.3。
+% 这是本文最有价值的部分之一，不要弱化。
+
+\section{Limitations}
+\label{sec:limitations}
+% TODO: 必须写，但注意：这不是「把缺失 baseline 列为局限」式的刷分——每条都要有具体后果与补救方向。
+% 1. 无组件消融（experimental_log.md §6.2）：H5 完全未验证。
+% 2. 派活产物无 outcome/评分/token 留档（§3.7）：2.3 节的分数无法回溯到评审 JSON。
+% 3. 先评后做模式下宿主度量与封顶整体不生效（§3.8 第 4 条）：H2 的全部证据来自先做后评模式。
+% 4. 未交卷率、刷分率等比率指标无统计（§4）。
+% 5. 无外部基线对比（§6.6）。
+% 6. 写入边界对 shell 只是正则扫描，对非内置 MCP 写入不受约束。
+% 7. 停止钩子在派活结束后不注销；幂等复查在副作用之后（崩溃窗口内同键重派会命中旧的已中断派活）。
+% 8. 缓存读取不计预算的修正未同步到 ADR-0065 §9。
+
+\section{Conclusion}
+\label{sec:conclusion}
+% TODO: 一段。复述问题与协议层解法，总结三个可迁移机制（双层强制交卷 / 宿主度量+封顶 / 评审回合化+反作弊），点明定位是辅助工具而非作者，事实准确性与原创性由人负责。
+% 不要在结论里引入未实测的主张。
+
+\section*{Ethics Statement}
+% TODO: 系统定位为加速起草的高级辅助工具，不主张作者身份；人类对事实准确性、原创性与有效性负全责。模型可执行 shell 与联网，隔离与预算的局限已在 Limitations 说明。
+
+\appendix
+\section{Implementation Details}
+\label{app:impl}
+% TODO: 附录放实现细节，不占正文页数。
+% 表：文件清单与行数（experimental_log.md §1.1）。
+% 表：预置员工配置对比（§1.2）。
+% 表：关键配置常量（§1.3）。
+% 派活状态机伪代码。
+% 评审指令与返工指令的标签结构示例（<assignment> / <review-order> / <rework-order> / <host-measures>）。
+
+\section{Reproduction}
+\label{app:repro}
+% TODO: 测试命令与结果；数据采集时间与仓库状态；说明哪些数字来自本次实测、哪些来自历史文档记录。
+
+\bibliographystyle{plain}
+\bibliography{references}
+
+\end{document}

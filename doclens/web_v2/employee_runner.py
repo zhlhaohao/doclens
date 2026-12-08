@@ -111,6 +111,14 @@ SHELL_TOOLS: frozenset[str] = frozenset({"bash", "powershell"})
 #: doclens 注入的知识库工具（工具目录分组用；定义见 kb_tools.py / grep_tools.py）
 KB_TOOL_NAMES: frozenset[str] = frozenset({"search_kb", "read_document", "file_info", "kb_grep"})
 
+#: 宿主内置工具名（技能正文引用校验用）：只收这些名字，避免把技能里的
+#: 普通英文单词（search / read / write）误判为工具引用。
+KNOWN_BUILTIN_TOOLS: frozenset[str] = frozenset({
+    "read_file", "write_file", "edit_file", "grep", "glob",
+    "bash", "powershell", "load_skill", "inspect_image",
+    *KB_TOOL_NAMES,
+})
+
 #: 产物目录内的临时文件子目录
 SCRATCH_SUBDIR = "tmp"
 
@@ -183,6 +191,89 @@ class DispatchError(Exception):
 
 
 # ---------------------------------------------------------------------------
+# 派活留档（实验数据）
+# ---------------------------------------------------------------------------
+
+#: 派活结束时落盘的结构化记录文件名（写进产物目录）。
+ASSIGNMENT_RECORD_FILENAME = "assignment_record.json"
+
+
+def _turn_record(kind: str, index: int, emitter, tokens: int, *,
+                 error: str = "", extra: Optional[dict] = None) -> dict:
+    """单回合留档：标量指标 + 工具调用计数（不存原始调用与输出，体积可控）。"""
+    calls = getattr(emitter, "tool_calls", None) or []
+    by_name: dict[str, int] = {}
+    for c in calls:
+        if isinstance(c, dict) and c.get("name"):
+            by_name[str(c["name"])] = by_name.get(str(c["name"]), 0) + 1
+    return {
+        "index": index,
+        "kind": kind,
+        "tokens": int(tokens),
+        "tool_calls": len(calls),
+        "tool_calls_by_name": by_name,
+        "error": str(error or "")[:500],
+        **(extra or {}),
+    }
+
+
+def write_assignment_record(artifact_dir: Path, *, session_id: str, employee: dict,
+                            task: str, work_mode: str, outcome: str, score: Optional[int],
+                            iterations: int, tokens_spent: int, token_budget: int,
+                            threshold: int, max_iterations: int, turn_log: list[dict],
+                            requirements: Optional[list[dict]] = None,
+                            declared: Optional[list[str]] = None,
+                            error: str = "") -> Optional[Path]:
+    """派活结束落盘结构化记录（实验数据源）。
+
+    失败不抛——留档是观测手段，不能影响派活结局。
+    """
+    try:
+        record = {
+            "schema": 1,
+            "session_id": session_id,
+            "employee_id": employee.get("id"),
+            "employee_name": employee.get("name"),
+            "work_mode": work_mode,
+            "task": task,
+            "outcome": outcome,
+            "score": score,
+            "threshold": threshold,
+            "iterations": iterations,
+            "max_iterations": max_iterations,
+            "tokens_spent": tokens_spent,
+            "token_budget": token_budget,
+            "declared": list(declared or []),
+            "requirements": list(requirements or []),
+            "turns": turn_log,
+            "error": str(error or "")[:1000],
+            "recorded_at": datetime.now(timezone.utc).isoformat(),
+        }
+        path = Path(artifact_dir) / ASSIGNMENT_RECORD_FILENAME
+        path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        return path
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[%s] 派活留档失败: %s", session_id, e)
+        return None
+
+
+def _aggregate_turn_log(turn_log: list[dict]) -> dict:
+    """回合日志 → 汇总指标（供留档与论文统计）。"""
+    reviews = [t for t in turn_log if t.get("kind") in ("review", "pre_review")]
+    return {
+        "n_turns": len(turn_log),
+        "n_work_turns": sum(1 for t in turn_log if t.get("kind") == "work"),
+        "n_review_turns": len(reviews),
+        "n_capped": sum(1 for t in reviews if t.get("capped")),
+        "n_recovered_by_submission": sum(1 for t in reviews if t.get("recovered_by_submission")),
+        "n_review_failed": sum(1 for t in reviews if t.get("result_kind") == "failed"),
+        "n_unmet_rounds": sum(1 for t in reviews if t.get("unmet")),
+        "scores": [t.get("score") for t in reviews if t.get("score") is not None],
+        "raw_scores": [t.get("raw_score") for t in reviews if t.get("raw_score") is not None],
+    }
+
+
+# ---------------------------------------------------------------------------
 # 纯函数层：授权与提示词
 # ---------------------------------------------------------------------------
 
@@ -234,11 +325,16 @@ def assignment_dir(workdir: Path, artifact_root: str, task: str,
 
 def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
                        work_skills: list[str], mode: str = MODE_WORK_FIRST,
-                       review_scope: str = "", task: str = "") -> str:
+                       review_scope: str = "", task: str = "",
+                       skill_tools_available: list[str] | None = None) -> str:
     """专属提示词 + 员工工作规则（追加在精简基础提示词之后；技能按需加载不预载）。
 
     ``task``（ADR-0072）：任务原话里有图表要求时追加出图规则——出图能力由任务
     驱动，不进员工配置。
+
+    ``skill_tools_available``：技能正文点名、且运行时确实注册了的工具。显式
+    告知员工可避免它误判「这些工具不存在」而改用 ``bash`` 自建通道——那会绕过
+    宿主的工具调用计数，使检索量等度量系统性失效（2026-12-08 真机教训）。
     """
     parts: list[str] = ["# Your role\n\n" + prompt.strip()]
     if mode == MODE_REVIEW_FIRST:
@@ -278,6 +374,13 @@ def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
         rules.append(
             "- 工作技能（任务开始前先 load_skill 加载）：" + ", ".join(f"`{s}`" for s in work_skills)
             + "。白名单外的技能不可用。"
+        )
+    if skill_tools_available:
+        rules.append(
+            "- 技能提到的这些工具**已授权且在本运行时确实可用**："
+            + ", ".join(f"`{t}`" for t in skill_tools_available)
+            + "。**优先直接调用它们**，不要因为「不确定是否可用」而改用 `bash` 写脚本"
+            "自建通道——宿主按工具调用统计检索量等度量，走 bash 会让这些工作不被计入。"
         )
     parts.append("\n".join(rules))
     return "\n\n".join(parts)
@@ -985,19 +1088,87 @@ def internal_skill_loader():
     return SkillLoader(root, auto_refresh=False)
 
 
-def _check_internal_skills(cfg: dict, loader) -> None:
-    """派活前校验：引用的内部技能必须存在，否则派活失败（不静默降级）。"""
+#: 技能正文里引用工具名的正则（``mcp__server__tool`` 与裸工具名）。
+#: 技能文档常写「用 mcp__arxiv__search 检索」这类指引，派活前须核对该工具
+#: 是否在员工授权内——否则员工会改用 ``bash`` 自建通道，绕过宿主的工具调用
+#: 计数（2026-12-08 真机：文献综述员因此把 32 份抓取落盘记成 0 检索量，
+#: 被封顶 4 轮耗尽）。
+_SKILL_TOOL_REF = re.compile(r"\b((?:mcp__[a-zA-Z0-9_]+__[a-zA-Z0-9_]+)|(?:[a-z][a-z0-9_]{2,30}))\b")
+
+
+def _skill_referenced_tools(loader, skill_names: list[str]) -> dict[str, set[str]]:
+    """技能正文引用的候选工具名 → {技能名: {工具名}}。
+
+    只收 ``mcp__*``（跨进程、不经写入边界、且宿主度量靠它计数）与已知内置
+    工具名；普通英文单词不当作工具，避免技能正文里的「search」「read」误报。
+    """
+    from doclens.web_v2.employees_store import internal_skills_dir
+
+    root = internal_skills_dir()
+    out: dict[str, set[str]] = {}
+    for name in skill_names:
+        body_path = root / name / "SKILL.md"
+        try:
+            body = body_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        found = {m for m in _SKILL_TOOL_REF.findall(body)
+                 if m.startswith("mcp__") or m in KNOWN_BUILTIN_TOOLS}
+        if found:
+            out[name] = found
+    return out
+
+
+def _check_internal_skills(cfg: dict, loader, runtime=None) -> None:
+    """派活前校验：引用的内部技能必须存在，且技能正文点名的工具必须已授权。
+
+    两者都**不静默降级**——技能缺失或工具未授权都直接拒绝派活。
+
+    另校验工具是否**真在运行时注册**（2026-12-08 真机教训）：文献综述员
+    被授权 ``mcp__arxiv__search``/``download`` 且内置 arxiv server 确实挂载，
+    但它误判「这两个工具在本运行时不存在」，改用 ``bash`` + ``urllib`` 自建
+    检索——请求绕过宿主的工具调用计数通道，32 份抓取落盘被记成 0 检索量，
+    封顶 4 轮耗尽。派活前把「技能点名 → 授权 → 运行时注册」三层对齐，
+    并在系统提示词里显式告知员工「这些工具可用」，可避免该误判。
+    """
     from doclens.web_v2.employees_store import internal_skills_dir
 
     names = set(loader.skills.keys()) if loader is not None else set()
-    missing = [n for n in (cfg.get("skills_allow") or []) if n not in names]
+    wanted = list(cfg.get("skills_allow") or [])
     rs = cfg.get("review_skill")
-    if rs and rs not in names:
-        missing.append(rs)
+    if rs:
+        wanted.append(rs)
+    missing = [n for n in wanted if n not in names]
     if missing:
         raise DispatchError(
             f"内部技能不存在：{', '.join(missing)}（内部技能库：{internal_skills_dir()}）",
             "SKILL_MISSING", 400,
+        )
+
+    # 技能正文点名的工具必须已授权（tools_allow 为空 = 全部授权，跳过校验）
+    allow = set(cfg.get("tools_allow") or [])
+    deny = set(cfg.get("tools_deny") or [])
+    if not allow:
+        return
+    refs = _skill_referenced_tools(loader, [n for n in wanted if n in names])
+    unauthorized: list[str] = []
+    for skill, tools in sorted(refs.items()):
+        for t in sorted(tools):
+            if t in deny or (t.startswith("mcp__") and t not in allow):
+                unauthorized.append(f"{skill} → {t}")
+    if unauthorized:
+        raise DispatchError(
+            "技能正文点名的工具未授权："
+            + "；".join(unauthorized)
+            + "。请在员工授权里补上这些工具，或改写技能正文——"
+            "否则员工会改用 bash 自建通道，绕过宿主的工具调用计数。",
+            "TOOL_NOT_AUTHORIZED", 400,
+        )
+    # 运行时确实注册了哪些工具（用于系统提示词显式告知员工，避免误判不可用）
+    if runtime is not None:
+        available = {t.get("name") for t in (getattr(runtime, "tools", None) or [])}
+        cfg["_skill_tools_available"] = sorted(
+            {t for tools in refs.values() for t in tools if t in available}
         )
 
 
@@ -1170,7 +1341,8 @@ class _TurnRunner:
                  interrupt, tracer, max_rounds: int, review_rounds: int,
                  review_provider, review_model, review_skill: str, task: str, criteria: str,
                  threshold: int, artifact_dir: Path, review_scope: str = "",
-                 work_mode: str = MODE_WORK_FIRST):
+                 work_mode: str = MODE_WORK_FIRST,
+                 tools_allow: list[str] | None = None, tools_deny: list[str] | None = None):
         self.store = store
         self.session_id = session_id
         self.runtime, self.workdir = runtime, workdir
@@ -1193,11 +1365,22 @@ class _TurnRunner:
         )
         self.source_tool_calls: list[dict] = []
         self.declared: Optional[list[str]] = None
+        #: 授权清单（白名单 − 黑名单 − 禁用）。**空白名单 = 全部授权**（ADR-0063），
+        #: 此时 ``None`` 表示「不限制」，封顶判定不得把要求当成不可完成。
+        #: 封顶判定「要求是否机制上可完成」用它而非运行时 tools 列表——后者只反映
+        #: 已注册 schema，不含注入型工具与 MCP 通道。
+        self.authorized_tool_names: set[str] | None = (
+            (set(tools_allow) - set(tools_deny or [])) if tools_allow else None
+        )
+        # 派活留档（实验数据）：逐回合累计，落盘 assignment_record.json。
+        # 只累加标量与摘要，不存原始 tool_calls（体积大且含中间产物路径）。
+        self.turn_log: list[dict] = []
 
     async def work(self, message: str, ensure: bool = True):
         """工作/修复回合。``ensure=False`` 用于首轮（首条消息已由 dispatch 落库）。"""
         if ensure:
             self.store.ensure_message_user(self.session_id, message)
+        spent_before = self.spent
         outcome, emitter = await _run_turn(
             self.store, self.session_id, message, runtime=self.runtime, workdir=self.workdir,
             provider=self.provider, model=self.model,
@@ -1211,6 +1394,11 @@ class _TurnRunner:
         )
         self.spent += sum_usage(emitter.usages)
         self._collect_sources(emitter)
+        self.turn_log.append(_turn_record(
+            "work", len(self.turn_log), emitter, self.spent - spent_before,
+            error=getattr(outcome, "error", None) or "",
+            extra={"declared": bool(self.declared), "tool_rounds_cap": self.max_rounds},
+        ))
         return outcome, emitter
 
     def _remember_declared(self, paths: list[str]) -> None:
@@ -1219,12 +1407,13 @@ class _TurnRunner:
             self.declared = list(paths)
 
     def _collect_sources(self, emitter) -> None:
-        """累计本回合的互联网下载 / 抓取调用（ADR-0072 检索量证据）。"""
+        """累计本回合的互联网下载 / 抓取 / S2 核实调用（ADR-0072 检索量证据）。"""
         if self.requirements and any(r.kind == "sources" for r in self.requirements):
+            countable = (reqs.ARXIV_DOWNLOAD_TOOLS | reqs.WEB_FETCH_TOOLS
+                         | reqs.S2_VERIFY_TOOLS)
             calls = getattr(emitter, "tool_calls", None) or []
             self.source_tool_calls.extend(
-                c for c in calls if isinstance(c, dict)
-                and (c.get("name") in reqs.ARXIV_DOWNLOAD_TOOLS or c.get("name") in reqs.WEB_FETCH_TOOLS)
+                c for c in calls if isinstance(c, dict) and c.get("name") in countable
             )
 
     async def _measure(self) -> Optional[dict]:
@@ -1245,12 +1434,47 @@ class _TurnRunner:
                     "length": None, "sections": None, "sources": None, "figures": None,
                     "unmet": [], "error": f"度量失败：{type(e).__name__}"}
 
+    def _unachievable_requirements(self) -> set[str]:
+        """本派活在授权工具集下**机制上不可能完成**的要求标签。
+
+        2026-12-08 真机教训：文献综述员被要求「检索至少 25 份互联网资料」，
+        但它误判 arxiv MCP 不可用、改用 ``bash`` 自建检索，宿主计数通道看不见
+        → 检索量恒为 0 → 封顶 4 轮耗尽、776,826 token 浪费。
+
+        封顶规则原本是「未达标 → 阈值−1」，上限恰为阈值减一，因此**只要存在
+        不可完成的要求，派活永远无法达标**。这里把这类要求排除在封顶之外
+        （仍照常度量、照常在评审指令与返工指令里报告），只封「可完成但未完成」的。
+
+        判定依据是**授权清单**（``tools_allow``/``tools_deny``），不是运行时
+        ``tools`` 列表：后者只反映已注册的 schema，员工仍可能经注入型工具或
+        MCP 通道完成工作；而授权清单为「白名单 − 黑名单 − 禁用」的结果，
+        是派活前就确定的边界。
+        """
+        if not getattr(self, "requirements", None):
+            return set()
+        # 空白名单 = 全部授权（ADR-0063），不存在「机制上不可完成」的要求；
+        # 属性缺失（测试直接构造 _TurnRunner）同样视为不限制。
+        authorized = getattr(self, "authorized_tool_names", None)
+        if authorized is None:
+            return set()
+        countable = reqs.ARXIV_DOWNLOAD_TOOLS | reqs.WEB_FETCH_TOOLS | reqs.S2_VERIFY_TOOLS
+        out: set[str] = set()
+        for r in self.requirements:
+            if r.kind == "sources" and not (self.authorized_tool_names & countable):
+                out.add(r.label)
+        return out
+
     def _cap_if_unmet(self, result: ReviewResult, measures: Optional[dict]) -> ReviewResult:
-        """封顶兜底（ADR-0072 §1）：明确要求未达标时分数按阈值−1 计，保留模型原分。"""
+        """封顶兜底（ADR-0072 §1）：明确要求未达标时分数按阈值−1 计，保留模型原分。
+
+        **例外**：机制上不可完成的要求不参与封顶（见 :meth:`_unachievable_requirements`），
+        否则分数上限恒为阈值−1，派活永远无法达标。
+        """
         if result.kind == "failed" or result.score is None or not measures:
             return result
         m = reqs.Measures.from_payload(measures)
-        if not m.unmet or result.score < self.threshold:
+        blocking = [u for u in m.unmet if u not in self._unachievable_requirements()]
+        if not blocking or result.score < self.threshold:
             return result
         result.raw_score = result.score
         result.score = max(0, self.threshold - 1)
@@ -1289,11 +1513,13 @@ class _TurnRunner:
         self.spent += sum_usage(emitter.usages)
         label = "预检" if phase == PHASE_PRE_REVIEW else "评审"
         recovered = False
+        submit_turn_tokens = 0
         if catcher.result is None and not outcome.error and not self.interrupt.is_set():
             recovered = True
-            # 独立交卷兜底（ADR-0067 后续）：正常评审即便空响应/文字结束，也再给
-            # 一次只含 submit_review 的机会。Planify required_terminal_tool 会把
-            # 交卷阶段的普通文本再拉回一次；此处不解析自然语言分数、不伪造通过。
+            # 独立交卷兜底（ADR-0101，收窄 ADR-0065 §3「否决催一次」）：正常评审即便
+            # 空响应/文字结束，也再给一次只含 submit_review 的机会。Planify
+            # required_terminal_tool 会把交卷阶段的普通文本再拉回一次；此处不解析
+            # 自然语言分数、不伪造通过、不重跑评审调查。
             logger.warning("[%s] %s未提交，启动独立 submit_review 交卷回合", self.session_id, label)
             submission_message = (
                 "<review-submission-required>\n"
@@ -1316,24 +1542,57 @@ class _TurnRunner:
                 keep_tools_on_force=("submit_review",),
                 required_terminal_tool="submit_review",
             )
-            self.spent += sum_usage(submit_emitter.usages)
+            submit_turn_tokens = sum_usage(submit_emitter.usages)
+            self.spent += submit_turn_tokens
             if submit_outcome.error:
                 outcome = submit_outcome
         if catcher.result is None:
-            return ReviewResult(
+            result = ReviewResult(
                 score=None, passed=False, kind="failed", phase=phase,
                 error=(f"{label}回合未调用 submit_review 就结束。{('错误：' + outcome.error) if outcome.error else '员工最后说：' + (emitter.get_full_text() or '（无）')[:300]}"),
                 measures=measures,
             )
+            self._log_review(phase, emitter, submit_turn_tokens, result, recovered, measures)
+            return result
         try:
             r = _review_result_from_input(catcher.result, self.threshold)
             r.phase = phase
             r.recovered_by_submission = recovered
             r.measures = measures
-            return self._cap_if_unmet(r, measures)
+            capped = self._cap_if_unmet(r, measures)
+            self._log_review(phase, emitter, submit_turn_tokens, capped, recovered, measures)
+            return capped
         except ValueError as e:
-            return ReviewResult(score=None, passed=False, kind="failed", phase=phase, error=str(e),
+            result = ReviewResult(score=None, passed=False, kind="failed", phase=phase, error=str(e),
                                 measures=measures)
+            self._log_review(phase, emitter, submit_turn_tokens, result, recovered, measures)
+            return result
+
+    def _log_review(self, phase: str, emitter, submit_turn_tokens: int,
+                    result: ReviewResult, recovered: bool,
+                    measures: Optional[dict]) -> None:
+        """评审回合留档（含封顶前后分数与交卷兜底标记）。
+
+        回合类型放在 ``kind``（review / pre_review，与工作回合的 work 对齐）；
+        评审结果种类放 ``result_kind``（review / failed）——两者不可共用一个字段，
+        否则失败回合会被记成 kind="failed" 而丢掉「这是评审回合」的信息。
+        """
+        self.turn_log.append(_turn_record(
+            "review" if phase == PHASE_REVIEW else "pre_review",
+            len(self.turn_log), emitter, sum_usage(emitter.usages) + submit_turn_tokens,
+            error=result.error,
+            extra={
+                "score": result.score, "raw_score": result.raw_score,
+                "passed": result.passed, "result_kind": result.kind,
+                "threshold": self.threshold,
+                "capped": result.raw_score is not None and result.raw_score != result.score,
+                "recovered_by_submission": recovered,
+                "submission_turn_tokens": submit_turn_tokens,
+                "unmet": list((measures or {}).get("unmet") or []),
+                "n_issues": len(result.issues), "n_checks": len(result.checks),
+                "tool_rounds_cap": self.review_rounds,
+            },
+        ))
 
 
 def _pick_review_provider(cfg: dict, depth: str, provider, model):
@@ -1426,6 +1685,7 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         review_provider=review_provider, review_model=review_model, review_skill=review_skill,
         task=task, criteria=criteria, threshold=threshold, artifact_dir=artifact_dir,
         review_scope=review_scope, work_mode=mode,
+        tools_allow=cfg.get("tools_allow") or [], tools_deny=cfg.get("tools_deny") or [],
     )
 
     store.append_event(session_id, KIND_START, {
@@ -1465,6 +1725,17 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
             "outcome": outcome, "score": final_score, "iterations": state.iteration,
             "employee_id": state.employee_id, "tokens_spent": runner.spent, "token_budget": budget,
         })
+        # 派活留档（实验数据）：结局落定后写产物目录，失败不影响结局。
+        write_assignment_record(
+            artifact_dir, session_id=session_id,
+            employee={"id": state.employee_id, "name": state.employee_name},
+            task=task, work_mode=mode,
+            outcome=outcome, score=final_score, iterations=state.iteration,
+            tokens_spent=runner.spent, token_budget=budget, threshold=threshold,
+            max_iterations=max_iter, turn_log=runner.turn_log,
+            requirements=[r.__dict__ for r in runner.requirements],
+            declared=runner.declared,
+        )
         with _lock:
             _active.pop(session_id, None)
         try:
@@ -1652,10 +1923,11 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
         loader = internal_skill_loader()
         if loader is None:
             raise DispatchError("内部技能库不存在", "SKILL_MISSING", 400)
-        _check_internal_skills(employee, loader)
 
         agent = get_agent()
         workdir = Path(agent.workdir)
+        # 传 runtime：校验技能点名的工具是否真在运行时注册（避免员工误判不可用）
+        _check_internal_skills(employee, loader, runtime=agent.runtime)
         mode = employee.get("work_mode") or MODE_WORK_FIRST
         review_scope = workdir.as_posix()
         artifact_dir = assignment_dir(workdir, employee["artifact_root"], task)
@@ -1673,6 +1945,7 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
         system_extra = build_system_extra(
             employee.get("prompt") or "", workdir, artifact_dir, employee.get("skills_allow") or [],
             mode=mode, review_scope=review_scope, task=task,
+            skill_tools_available=employee.get("_skill_tools_available"),
         )
         brief = build_brief(
             task, artifact_dir, has_template, int(employee.get("score_threshold") or 90),

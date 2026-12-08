@@ -53,6 +53,12 @@ ARXIV_DOWNLOAD_TOOLS: frozenset[str] = frozenset({
 WEB_FETCH_TOOLS: frozenset[str] = frozenset({
     "mcp__anysearch__extract", "webfetch",
 })
+#: Semantic Scholar 核实工具（2026-12-08）：核实候选论文真实性也是「取到资料」，
+#: 计入检索量。此前员工用 bash 直调 S2 API 时核实工作对宿主不可见——32 份
+#: 资料落盘被记成 0 检索量（见 employee_runner._unachievable_requirements）。
+S2_VERIFY_TOOLS: frozenset[str] = frozenset({
+    "mcp__semantic_scholar__verify", "mcp__semantic_scholar__verify_many",
+})
 
 MEASURABLE_TIERS = frozenset({"strict", "flex", "generic"})
 
@@ -590,10 +596,27 @@ def _web_key(inp: dict) -> Optional[str]:
     return url.split("#", 1)[0] or None
 
 
+def _s2_titles(inp: dict) -> list[str]:
+    """Semantic Scholar 核实工具的标题列表（``title`` 或 ``titles``）。"""
+    out: list[str] = []
+    t = inp.get("title")
+    if isinstance(t, str) and t.strip():
+        out.append(t.strip().lower())
+    for x in inp.get("titles") or []:
+        if isinstance(x, str) and x.strip():
+            out.append(x.strip().lower())
+    return out
+
+
 def count_sources(tool_calls: list[dict]) -> dict:
-    """从工具调用记录统计互联网检索量（按来源去重；出错的调用不算）。"""
+    """从工具调用记录统计互联网检索量（按来源去重；出错的调用不算）。
+
+    三类来源：arXiv 下载（按 id 去版本号）、网页抓取（按 URL 去 fragment）、
+    Semantic Scholar 核实（按标题归一化去重）。
+    """
     arxiv: set[str] = set()
     web: set[str] = set()
+    s2: set[str] = set()
     for tc in tool_calls or []:
         if tc.get("is_error"):
             continue
@@ -605,9 +628,13 @@ def count_sources(tool_calls: list[dict]) -> dict:
             k = _web_key(inp)
             if k:
                 web.add(k)
-    return {"arxiv": len(arxiv), "web": len(web), "total": len(arxiv) + len(web),
+        elif name in S2_VERIFY_TOOLS:
+            s2.update(_s2_titles(inp))
+    return {"arxiv": len(arxiv), "web": len(web), "s2": len(s2),
+            "total": len(arxiv) + len(web) + len(s2),
             "items": [{"kind": "arxiv", "ref": x} for x in sorted(arxiv)]
-                     + [{"kind": "web", "ref": x} for x in sorted(web)]}
+                     + [{"kind": "web", "ref": x} for x in sorted(web)]
+                     + [{"kind": "s2", "ref": x} for x in sorted(s2)]}
 
 
 # ---------------------------------------------------------------------------
