@@ -11,26 +11,28 @@
 | 组件 | 文件 | 行数 |
 |---|---|---|
 | 派活运行时 | `doclens/web_v2/employee_runner.py` | 1903 |
-| 宿主度量 | `doclens/web_v2/employee_requirements.py` | 911 |
+| 宿主度量 | `doclens/web_v2/employee_requirements.py` | 916 |
+| 宿主度量 LLM 语义层 | `doclens/web_v2/employee_requirements_llm.py` | 237 |
 | 派活服务与归属投影 | `doclens/web_v2/employee_service.py` | 356 |
 | 员工配置存储 | `doclens/web_v2/employees_store.py` | 231 |
 | 编排工具 | `doclens/web_v2/employee_tools.py` | 102 |
 | 主会话扩展 | `doclens/web_v2/employee_chat_extension.py` | 78 |
 | stdio MCP 桥 | `doclens/employees/server.py` | 204 |
 | 看图工具 | `doclens/vision_tools.py` | 254 |
-| **实现合计** | | **4039** |
+| **实现合计** | | **4281** |
 
 | 测试文件 | 行数 |
 |---|---|
 | `tests/test_employee_runner.py` | 1015 |
-| `tests/test_employee_requirements.py` | 625 |
+| `tests/test_employee_requirements.py` | 647 |
+| `tests/test_employee_requirements_llm.py` | 204 | **LLM 语义解析层**：可疑语境分流、输出校验、容差展开、快路径/兜底/降级三条链路 |
 | `tests/test_employee_orchestration.py` | 340 |
 | `tests/test_employees_api.py` | 224 |
 | `tests/test_employees_stdio_mcp.py` | 214 |
 | `tests/test_minimal_base_prompt.py` | 206 |
 | `tests/test_required_terminal_tool.py` | 135 |
 | `tests/test_turn_extensions.py` | 116 |
-| **测试合计** | | **2875** |
+| **测试合计** | | **3101** |
 
 接口：14 个 HTTP 端点 + 6 个内部端点（stdio 桥转发，非环回 403）。
 
@@ -61,7 +63,7 @@
 
 命令：`pytest tests/test_employee_runner.py tests/test_employee_requirements.py tests/test_employee_orchestration.py tests/test_employees_api.py tests/test_employees_stdio_mcp.py tests/test_minimal_base_prompt.py tests/test_required_terminal_tool.py tests/test_turn_extensions.py tests/test_architecture.py -q`
 
-结果：**257 passed, 3 warnings in 24.57s**（本轮收官实测：数字员工全层 + arxiv + arxiv stdio e2e + mcp_client + builtin_mcp_toggle + 架构红线）。
+结果：**276 passed, 3 warnings in 143.59s**（本轮收官实测：数字员工全层 + arxiv + arxiv stdio e2e + mcp_client + builtin_mcp_toggle + 架构红线）。
 
 其中 `tests/test_employee_requirements.py` 43 个（修复前 32 个，新增 11 个固化 9 处正则修复）、`tests/test_employee_runner.py` 48 个（含 6 个留档测试）。
 
@@ -376,6 +378,76 @@ NOCAND intro AEMA: Verifiable Evaluation Framework            ← S2 无匹配
 | 视觉核验 | 4 次 429 → OCR 替代 | 正常（MiniMax-M3） |
 | 编排纪律 | 主会话用 `bash` + `curl` 探路 | 全程编排工具 |
 
+### 2.4 第二轮端到端：LLM 语义解析层生效后（2026-12-08 20:46 收官）
+
+**与 2.3 节的差异**：本轮加载了 `employee_requirements_llm`（正则快路径 + LLM 语义复核）。
+环境同 2.3（DeepSeek-Flash 工作/评审、MiniMax-M3 视觉）。
+
+#### 2.4.1 四阶段结果
+
+| 阶段 | 员工 | 结局 | 分数/阈值 | 迭代 | tokens | 交付申报 | LLM 解析要求 |
+|---|---|---|---|---|---|---|---|
+| ① | 大纲规划师 | passed | 90/85 | 1 | 192,387 | 1 项 | 0 项 |
+| ② | 文献综述员 | passed | 71/70 | 2 | 531,780 | 4 项 | 1 项 |
+| ② | 配图设计师 | passed | 92/90 | 1 | 189,772 | 11 项 | 1 项 |
+| ③ | 论文执笔人 | passed | 94/85 | 2 | 677,108 | 5 项 | 3 项 |
+| | **合计** | **4/4 passed** | — | **6** | **1,591,047** | 21 项 | **5 项** |
+
+#### 2.4.2 LLM 解析层在真实派活中补提的 5 项要求
+
+正则全部漏掉、LLM 从 task 文本提取出的要求（留档 `requirements[]` 原文）：
+
+| 员工 | LLM 解析结果 | quote（任务原文） | 为何正则漏 |
+|---|---|---|---|
+| 文献综述员 | `sources / flex / 20–30` | `引用库规模目标：20–30 篇（Introduction 10–20 篇` | 区间上界被当硬下限（2.3.3 的死锁根因） |
+| 配图设计师 | `figures / strict / 不少于 6 张图` | `**优先完成前 6 张**（plan 共 9 张` | 口语表述「前 N 张」无匹配规则 |
+| 论文执笔人 | `length / strict / 150–250 词` | `Abstract 按模板 TODO 要求填（150–250 词）` | 区间 + 英文词单位 |
+| 论文执笔人 | `figures / strict / 8–8 张图` | `用上 figures_list 的全部 8 张图且不合并` | 「全部 N 张」无匹配规则 |
+| 论文执笔人 | `length / vague` | `正文目标不超过 9 页（不含 references 与 appendix）` | **正则会把「9 页」当「9 字」**（「页」不在单位表） |
+
+**第五项最关键**：宿主度量的单位表只有 `字/词/章节/篇/张/份/条`，没有「页」。正则会把
+「不超过 9 页」解析成 `length strict max=9 chars`——一个**必然未达标**的要求（论文正文远超 9 字）。
+LLM 正确判成 vague（页数宿主无法度量，不参与封顶）。
+
+#### 2.4.3 ③ 的封顶：真实未达标（非误判）
+
+| 轮 | 评审分 | 封顶 | issues | checks |
+|---|---|---|---|---|
+| 1 | **84** | **✓** | 3 | 14 |
+| 2 | **94** | ✗ | 2 | 15 |
+
+第 1 轮封顶是**真实要求未达标**（`Abstract 150–250 词` 或 `8 张图全引用`），返工后补齐。
+**与 2.3.3 的死锁不同**：那轮是「不少于 50000 字」这种不可完成的要求，本轮是可完成但未完成。
+
+#### 2.4.4 与 2.3 节（纯正则）的对比
+
+| | 2.3（纯正则） | 2.4（LLM 解析层） |
+|---|---|---|
+| ③ 派活次数 | **3 次**（84 分死锁） | **1 次** |
+| ③ tokens | 946,030 + 512,151 + 220,813 | **677,108** |
+| 误封顶次数 | 3 次 | **1 次**（真实未达标） |
+| 文献综述员 | passed 70/70、3 轮 | passed 71/70、**2 轮** |
+| 配图设计师 | passed 92/90、1 轮 | passed 92/90、1 轮（13 张图） |
+| ① 大纲规划师 | passed 90/85、1 轮、246,967 | passed 90/85、1 轮、**192,387** |
+| LLM 解析要求 | 0（未启用） | **5 项**（正则全漏） |
+| 论文规模 | 526 行 / 34 section / 28 引用 | **1215 行 / 24 section / 30 引用** |
+
+**③ 派活次数从 3 次降到 1 次**是本轮最重要的改进——它直接来自 LLM 层把
+「估算约 5.0 万字符」判成 flex、把「不超过 9 页」判成 vague。
+
+#### 2.4.5 论文产物
+
+| 项 | 数值 |
+|---|---|
+| `template.tex` | 1215 行 / 77.5 KB |
+| `\section` | 24 个 |
+| `\cite` | 48 处（30 篇，bib 零缺失） |
+| 图 | 8 张（`includegraphics` 8 处，全部被引用） |
+| TODO 残留 | 0 |
+| `references.bib` | 30 条 |
+| `abstract.md` | 1.5 KB |
+| `worklog.json` | 4.4 KB |
+
 ### 2.6 派活状态机的确定性断言（测试内固定数值）
 
 **达标判定与轮次**
@@ -503,8 +575,8 @@ NOCAND intro AEMA: Verifiable Evaluation Framework            ← S2 无匹配
 
 | 项 | 数值 |
 |---|---|
-| 实现代码 | 4039 行（8 文件） |
-| 测试代码 | 2875 行（8 文件） |
+| 实现代码 | 4281 行（9 文件） |
+| 测试代码 | 3101 行（9 文件） |
 | HTTP 端点 / 内部端点 | 14 / 6 |
 | 主会话编排工具 | 5 个 |
 | 事件类型 | 7 种 |
@@ -557,8 +629,11 @@ NOCAND intro AEMA: Verifiable Evaluation Framework            ← S2 无匹配
 ## 5. 实验设计的诚实边界
 
 **可主张**：
-- 运行时已实现并通过 **257 个回归测试**，状态机、封顶、强制交卷、预算、归属投影有确定性断言
-- **完整四段式流水线端到端跑通**（见 2.3）：四员工全部 passed（90 / 70 / 92 / 97 分），总消耗 1,073,261 token，6 轮迭代
+- 运行时已实现并通过 **276 个回归测试**，状态机、封顶、强制交卷、预算、归属投影有确定性断言
+- **完整四段式流水线两轮端到端跑通**（见 2.3 / 2.4）：四员工全部 passed
+  - 2.3（纯正则）：90 / 70 / 92 / 97 分，1,073,261 token，③ 派活 3 次
+  - 2.4（LLM 解析层）：90 / 71 / 92 / 94 分，1,591,047 token，**③ 派活 1 次**
+- **LLM 语义解析层在真实派活中补提 5 项正则全漏的要求**（见 2.4.2），其中「不超过 9 页」被正则误判为「不超过 9 字」
 - 五类任务在真实模型上跑通，有分数记录（97/97/97/90/90、93、100、94、69、90、70、92、97）与 token 记录
 - **四份端到端留档覆盖 11 个机制**：自驱闭环、返工有效、评审核实、强制交卷、交付申报、宿主度量封顶、预算控制、结局枚举、并行派活、产物路径传递、编排纪律
 - **双钥引用制的实证**：40 条核实中 36 条通过、3 条查不到、1 条被 Levenshtein 51.2 < 70 拦截（避免 2019 年水下机器人论文进入 Related Work）
@@ -661,7 +736,7 @@ NOCAND intro AEMA: Verifiable Evaluation Framework            ← S2 无匹配
 | S2 MCP | `tests/test_semantic_scholar.py`（18 用例） | 通过 |
 | MCP 客户端 | `test_mcp_client` / `test_builtin_mcp_toggle` | 通过 |
 | 架构红线 | `test_architecture` | 通过 |
-| **合计** | **257 passed**（修复前 170） | — |
+| **合计** | **276 passed**（修复前 170） | — |
 
 ### 6.5 跨领域横向评测
 
