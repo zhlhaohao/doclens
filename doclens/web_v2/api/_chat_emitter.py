@@ -336,11 +336,20 @@ class ChatEventEmitter(EventEmitter):
         elif event.event_type == StreamEventType.PROGRESS:
             # 生成进度心跳（2026-12-07）：长生成期间按时间节流直推 SSE，
             # 纯展示层存活信号——不积累不落库（刷新后消失）。
+            # round_*（2026-12-08）整回合累计口径透传，前端占位行优先显示。
             self._push(
                 progress_event(
                     tokens=int(event.data.get("tokens", 0) or 0),
                     elapsed_sec=float(event.data.get("elapsed_sec", 0.0) or 0.0),
                     phase=str(event.data.get("phase", "generating") or "generating"),
+                    round_tokens=(
+                        int(event.data["round_tokens"])
+                        if event.data.get("round_tokens") is not None else None
+                    ),
+                    round_elapsed_sec=(
+                        float(event.data["round_elapsed_sec"])
+                        if event.data.get("round_elapsed_sec") is not None else None
+                    ),
                 )
             )
 

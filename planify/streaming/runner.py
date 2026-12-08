@@ -245,17 +245,39 @@ class ProgressTicker:
       生成长度无关，长生成也不会刷爆 SSE；
     - emitter 无 emit_progress（旧宿主/鸭子类型）时静默跳过；
     - 首个事件不立即发（避免短调用白推一条）——只有累计到 interval 才发。
+    - **回合累计**（2026-12-08）：``tokens`` / ``elapsed_sec`` 是**本次调用**
+      口径（工具链每次重新调用都从 0 起），宿主占位行若直接显示会在工具
+      轮之间「归零复位」。传入 ``round_chars_base`` / ``round_t0`` 可让事件
+      额外携带 ``round_tokens`` / ``round_elapsed_sec``（本回合所有调用累计），
+      宿主展示层用累计口径即不复位。
     """
 
-    __slots__ = ("_emitter", "_interval", "_chars", "_t0", "_last", "_phase")
+    __slots__ = (
+        "_emitter", "_interval", "_chars", "_t0", "_last", "_phase",
+        "_round_chars_base", "_round_t0",
+    )
 
-    def __init__(self, emitter: Any, interval: float = 3.0) -> None:
+    def __init__(
+        self,
+        emitter: Any,
+        interval: float = 3.0,
+        round_chars_base: int = 0,
+        round_t0: Optional[float] = None,
+    ) -> None:
         self._emitter = emitter
         self._interval = interval
         self._chars = 0
         self._t0 = time.monotonic()
         self._last = self._t0
         self._phase = "generating"
+        # 回合累计基线：调用方维护「此前所有调用已累计字符数」与「回合起点」
+        self._round_chars_base = int(round_chars_base)
+        self._round_t0 = self._t0 if round_t0 is None else float(round_t0)
+
+    @property
+    def chars(self) -> int:
+        """本次调用已收累计字符数（调用方在调用结束后加到回合基线）。"""
+        return self._chars
 
     async def feed(self, n_chars: int, phase: str = "generating") -> None:
         """累加增量字符数；达到节流间隔则发一次 progress。"""
@@ -276,6 +298,8 @@ class ProgressTicker:
                 tokens=max(1, self._chars // 4),
                 elapsed_sec=now - self._t0,
                 phase=self._phase,
+                round_tokens=max(1, (self._round_chars_base + self._chars) // 4),
+                round_elapsed_sec=now - self._round_t0,
             )
         except Exception:  # noqa: BLE001
             # 进度心跳是纯展示层信号，绝不能因宿主实现问题中断主流程
@@ -437,6 +461,12 @@ class StreamingAgent:
         # 失效条件：auto_compact 整体替换历史（见压缩分支）；suppress_tools
         # 的终答调用不更新（tools 置空会使 total_input 偏小）。
         self._usage_baseline: Optional[Tuple[int, int]] = None
+
+        # 生成进度回合累计（2026-12-08）：ProgressTicker 按次调用，这里维护
+        # 跨调用的累计字符数与回合起点，事件携带 round_tokens / round_elapsed_sec
+        # 供宿主占位行显示；run() 每轮重置（CLI/TUI 复用实例时按轮隔离）。
+        self._round_progress_chars = 0
+        self._round_progress_t0 = time.monotonic()
 
     def get_system_prompt(self) -> str:
         """
@@ -635,6 +665,10 @@ class StreamingAgent:
         # （chat.py 每请求新建实例天然隔离；CLI/TUI 复用 agent 时防串轮）
         self.last_compaction = None
         self.round_cleared_tool_use_ids = []
+        # 生成进度回合累计（2026-12-08）：占位行显示的 token 数 / 秒表按
+        # **整回合**累计，工具链多次调用之间不归零（调用级 tokens 仍单算）。
+        self._round_progress_chars = 0
+        self._round_progress_t0 = time.monotonic()
         # 兜底切换记账按轮隔离（CLI/TUI 复用实例时防串轮）。_fallback_label
         # 回到轮首主模型：宿主注入了可见名就用它（与候选 label 同口径），
         # 否则清空——上轮切到的兜底不得被当成本轮「从谁切走」
@@ -1477,117 +1511,130 @@ class StreamingAgent:
         # 避免「十几分钟无任何事件 → 用户误判系统挂起」。估算 token 数 =
         # 已收 text/thinking/tool 参数增量长度 ÷4（ASCII 口径，与 estimate_tokens
         # 同量级）；真实 output_tokens 在调用结束才由 usage 给出。
-        progress_ticker = ProgressTicker(self.emitter, interval=3.0)
-        async with aclosing(
-            self.provider.astream(
-                messages=messages,
-                system=system,
-                tools=tool_defs,
-                max_tokens=self.config.max_tokens,
-                tracer=self.tracer,
-            )
-        ) as stream:
-            async for event in stream:
-                # 检查中断
-                if self._interrupt_event and self._interrupt_event.is_set():
-                    self.logger.info("[StreamingAgent] 流式调用被中断")
-                    break
+        # 回合累计基线（2026-12-08）：带上此前调用累计字符数与回合起点，事件
+        # 额外携带 round_tokens / round_elapsed_sec，宿主展示不复位。
+        progress_ticker = ProgressTicker(
+            self.emitter,
+            interval=3.0,
+            round_chars_base=self._round_progress_chars,
+            round_t0=self._round_progress_t0,
+        )
+        # 调用结束把本次字符数并入回合基线（2026-12-08）：下次调用的 ticker
+        # 在此基础上累计，事件里的 round_tokens 不在工具轮之间归零。finally：
+        # 中断 / 半途失败也计入用户已看到的部分——纯展示信号，不计代价。
+        try:
+            async with aclosing(
+                self.provider.astream(
+                    messages=messages,
+                    system=system,
+                    tools=tool_defs,
+                    max_tokens=self.config.max_tokens,
+                    tracer=self.tracer,
+                )
+            ) as stream:
+                async for event in stream:
+                    # 检查中断
+                    if self._interrupt_event and self._interrupt_event.is_set():
+                        self.logger.info("[StreamingAgent] 流式调用被中断")
+                        break
 
-                event_type = event.type
+                    event_type = event.type
 
-                if event.usage:
-                    for k, v in event.usage.items():
-                        if v and v > call_usage.get(k, 0):
-                            call_usage[k] = v
+                    if event.usage:
+                        for k, v in event.usage.items():
+                            if v and v > call_usage.get(k, 0):
+                                call_usage[k] = v
 
-                if event_type == "content_block_start":
-                    index = event.block_index
-                    if index is None:
-                        continue
-                    block_type = event.block_type
-                    if block_type == "text":
-                        block_text_parts.setdefault(index, [])
-                    elif block_type == "tool_use":
-                        # 工具调用开始
-                        self._tool_call_states[index] = ToolCallState(
-                            tool_use_id=event.tool_use_id or "",
-                            name=event.tool_name or "",
-                        )
-                        block_tool_states[index] = self._tool_call_states[index]
-                        # 发射工具调用开始事件（直接 await：emit 是轻操作且天然保序）
-                        await self.emitter.emit_tool_call(
-                            tool_use_id=event.tool_use_id or "",
-                            name=event.tool_name or "",
-                            input_data={},
-                            is_complete=False,
-                        )
+                    if event_type == "content_block_start":
+                        index = event.block_index
+                        if index is None:
+                            continue
+                        block_type = event.block_type
+                        if block_type == "text":
+                            block_text_parts.setdefault(index, [])
+                        elif block_type == "tool_use":
+                            # 工具调用开始
+                            self._tool_call_states[index] = ToolCallState(
+                                tool_use_id=event.tool_use_id or "",
+                                name=event.tool_name or "",
+                            )
+                            block_tool_states[index] = self._tool_call_states[index]
+                            # 发射工具调用开始事件（直接 await：emit 是轻操作且天然保序）
+                            await self.emitter.emit_tool_call(
+                                tool_use_id=event.tool_use_id or "",
+                                name=event.tool_name or "",
+                                input_data={},
+                                is_complete=False,
+                            )
 
-                elif event_type == "content_block_delta":
-                    index = event.block_index
-                    if index is None:
-                        continue
-                    if event.text_delta:
-                        text = event.text_delta
-                        cur_text += text
-                        self._streamed_text += text
-                        block_text_parts.setdefault(index, []).append(text)
-                        # 发射文本事件
-                        await self.emitter.emit_text(text, is_end=False)
-                        await progress_ticker.feed(len(text))
-                    elif event.thinking_delta:
-                        # 思考流增量（2026-10-05）：getattr 防御鸭子类型 emitter
-                        # （旧宿主未实现 emit_thinking 时静默跳过，协议默认
-                        # 实现只惠及显式继承 EventEmitter 的实现类）
-                        emit_thinking = getattr(self.emitter, "emit_thinking", None)
-                        if emit_thinking is not None:
-                            await emit_thinking(event.thinking_delta)
-                        await progress_ticker.feed(len(event.thinking_delta), phase="thinking")
-                    elif event.input_json_delta:
-                        # 工具参数增量
-                        if index in self._tool_call_states:
-                            state = self._tool_call_states[index]
-                            state.append_chunk(event.input_json_delta)
-                        await progress_ticker.feed(len(event.input_json_delta))
+                    elif event_type == "content_block_delta":
+                        index = event.block_index
+                        if index is None:
+                            continue
+                        if event.text_delta:
+                            text = event.text_delta
+                            cur_text += text
+                            self._streamed_text += text
+                            block_text_parts.setdefault(index, []).append(text)
+                            # 发射文本事件
+                            await self.emitter.emit_text(text, is_end=False)
+                            await progress_ticker.feed(len(text))
+                        elif event.thinking_delta:
+                            # 思考流增量（2026-10-05）：getattr 防御鸭子类型 emitter
+                            # （旧宿主未实现 emit_thinking 时静默跳过，协议默认
+                            # 实现只惠及显式继承 EventEmitter 的实现类）
+                            emit_thinking = getattr(self.emitter, "emit_thinking", None)
+                            if emit_thinking is not None:
+                                await emit_thinking(event.thinking_delta)
+                            await progress_ticker.feed(len(event.thinking_delta), phase="thinking")
+                        elif event.input_json_delta:
+                            # 工具参数增量
+                            if index in self._tool_call_states:
+                                state = self._tool_call_states[index]
+                                state.append_chunk(event.input_json_delta)
+                            await progress_ticker.feed(len(event.input_json_delta))
 
-                elif event_type == "content_block_stop":
-                    index = event.block_index
-                    if index is None:
-                        continue
-                    if index in block_tool_states:
-                        # 工具调用完成
-                        state = block_tool_states[index]
-                        complete_input = state.get_complete_input()
+                    elif event_type == "content_block_stop":
+                        index = event.block_index
+                        if index is None:
+                            continue
+                        if index in block_tool_states:
+                            # 工具调用完成
+                            state = block_tool_states[index]
+                            complete_input = state.get_complete_input()
 
-                        # 发射工具调用完成事件
-                        await self.emitter.emit_tool_call(
-                            tool_use_id=state.tool_use_id,
-                            name=state.name,
-                            input_data=complete_input,
-                            is_complete=True,
-                        )
-                        assistant_content.append({
-                            "type": "tool_use",
-                            "id": state.tool_use_id,
-                            "name": state.name,
-                            "input": complete_input,
-                        })
-                    elif index in block_text_parts:
-                        # 文本块完成
-                        text = "".join(block_text_parts[index])
-                        if text:
+                            # 发射工具调用完成事件
+                            await self.emitter.emit_tool_call(
+                                tool_use_id=state.tool_use_id,
+                                name=state.name,
+                                input_data=complete_input,
+                                is_complete=True,
+                            )
                             assistant_content.append({
-                                "type": "text",
-                                "text": text,
+                                "type": "tool_use",
+                                "id": state.tool_use_id,
+                                "name": state.name,
+                                "input": complete_input,
                             })
+                        elif index in block_text_parts:
+                            # 文本块完成
+                            text = "".join(block_text_parts[index])
+                            if text:
+                                assistant_content.append({
+                                    "type": "text",
+                                    "text": text,
+                                })
 
-                elif event_type == "message_delta":
-                    # 消息级别更新
-                    if event.stop_reason:
-                        cur_stop_reason = event.stop_reason
+                    elif event_type == "message_delta":
+                        # 消息级别更新
+                        if event.stop_reason:
+                            cur_stop_reason = event.stop_reason
 
-                elif event_type == "message_stop":
-                    # 消息结束
-                    break
+                    elif event_type == "message_stop":
+                        # 消息结束
+                        break
+        finally:
+            self._round_progress_chars += progress_ticker.chars
         return cur_stop_reason, cur_text
 
     async def _stream_llm_call(

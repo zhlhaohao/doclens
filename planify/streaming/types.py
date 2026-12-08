@@ -284,7 +284,13 @@ class EventEmitter(Protocol):
         )
 
     async def emit_progress(
-        self, tokens: int, elapsed_sec: float, phase: str = "generating"
+        self,
+        tokens: int,
+        elapsed_sec: float,
+        phase: str = "generating",
+        *,
+        round_tokens: Optional[int] = None,
+        round_elapsed_sec: Optional[float] = None,
     ) -> None:
         """发射生成进度心跳（长思考/长生成期间的存活信号）。
 
@@ -302,16 +308,21 @@ class EventEmitter(Protocol):
             elapsed_sec: 本次调用已耗时（秒）
             phase: "generating"（生成中）/ "thinking"（推理中，仅当端点透传
                 thinking 时区分；默认 generating）
+            round_tokens: **整回合**累计估算 token 数（2026-12-08）——工具链
+                多次调用之间不归零；缺省不携带（宿主回退到调用级 tokens）
+            round_elapsed_sec: 整回合已耗时（秒），同上
         """
+        data: Dict[str, Any] = {
+            "tokens": int(tokens),
+            "elapsed_sec": round(float(elapsed_sec), 1),
+            "phase": phase,
+        }
+        if round_tokens is not None:
+            data["round_tokens"] = int(round_tokens)
+        if round_elapsed_sec is not None:
+            data["round_elapsed_sec"] = round(float(round_elapsed_sec), 1)
         await self.emit(
-            StreamEvent(
-                event_type=StreamEventType.PROGRESS,
-                data={
-                    "tokens": int(tokens),
-                    "elapsed_sec": round(float(elapsed_sec), 1),
-                    "phase": phase,
-                },
-            )
+            StreamEvent(event_type=StreamEventType.PROGRESS, data=data)
         )
 
     async def emit_notice(

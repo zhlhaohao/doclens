@@ -21,6 +21,19 @@ function fmt(n: number): string {
   return String(Math.round(n));
 }
 
+/** 生成耗时秒数 → 分段显示：<60s 显示 "59s"；≥60 显示 "1m05s"；≥1h 显示
+ *  "1h02m03s"。长生成（实测十几分钟）纯秒数位数过长，分秒更易读。
+ *  非有限 / 负数 → "0s"（服务端字段缺失兜底）。 */
+export function formatElapsed(sec: number): string {
+  const total = Number.isFinite(sec) && sec > 0 ? Math.floor(sec) : 0;
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return `${h}h${String(m).padStart(2, "0")}m${String(s).padStart(2, "0")}s`;
+  if (m > 0) return `${m}m${String(s).padStart(2, "0")}s`;
+  return `${s}s`;
+}
+
 /** 秒级 Unix 时间戳 → 相对时间；null → null。 */
 export function formatRelative(ts: number | null | undefined): string | null {
   if (ts == null) return null;

@@ -10,7 +10,7 @@ import type { ChatMessage, ToolStep } from "../state/types";
 import { isCoarsePointer } from "../utils/device";
 import { copyText, createCopiedFlash, COPY_FEEDBACK_MS } from "../utils/clipboard";
 import { traceStepsOf } from "./chat-tool-trace";
-import { formatTokens } from "../utils/format";
+import { formatElapsed, formatTokens } from "../utils/format";
 import { assignmentCardsOf } from "../utils/assignment-cards";
 import "./ask-card";
 import "./assignment-card";
@@ -299,19 +299,18 @@ export class ChatMessageEl extends LitElement {
       color: var(--cortex-text-subtle);
       font-style: italic;
     }
-    /* 耗时计数（P2 反馈）：纯生成期秒表——长静默不再像卡死 */
+    /* 耗时计数（P2 反馈）：纯生成期秒表——长静默不再像卡死。
+       分隔符「·」随文本节点走（不再用 margin 造间距），单行拼成
+       「模型 · 59s · 3.5k tokens」。 */
     .thinking .elapsed {
       font-variant-numeric: tabular-nums;
       font-style: normal;
-      margin-left: 4px;
     }
     /* 生成进度（2026-12-07）：后端时间节流推 progress——长生成期间显示
-       「已生成约 N tokens」，与秒表同行为视觉补充（秒表只说"在走"，
-       token 数说"走了多少"）。 */
+       token 数，与秒表同行为视觉补充（秒表只说"在走"，token 数说"走了多少"）。 */
     .thinking .progress {
       font-variant-numeric: tabular-nums;
       font-style: normal;
-      margin-left: 8px;
       color: var(--cortex-text-subtle);
     }
     /* 思考流双行尾部滑窗（2026-10-05 二修）：可滚动容器 + JS 锚定尾部
@@ -452,7 +451,7 @@ export class ChatMessageEl extends LitElement {
    *  （无本地 SSE 流，5s 轮询接管——秒表仍走，给「仍在进行」的进展感）。 */
   @property({ type: Boolean }) recovering = false;
   /** 当前 AI 模型名（来自 /api/status.model_name：激活 LLM 预设名优先，回退 model id）。
-   *  assistant 思考中占位会展示「{modelName} 思考中...」，空串/null 时仅显示「思考中...」。 */
+   *  assistant 占位行会展示「{modelName} · 59s · 3.5k tokens」，空串/null 时仅显示「思考中...」。 */
   @property({ attribute: false }) modelName: string | null = null;
   /** 复制成功后的瞬时反馈：图标由 copy 变 check，1.5s 后恢复 */
   @state() private _copied = false;
@@ -702,27 +701,33 @@ export class ChatMessageEl extends LitElement {
       // 快照带出，派活/断开续跑同样可见）时照常展示模型思考；没有流才
       // 退回后台续跑说明。
       const stream = this.message?.thinking;
+      // 文案精简（2026-12-08）：占位行只留「模型 · 秒表 · token 数」，去掉
+      // 「思考中 / 推理中 / 生成中 / 已生成约」等状态词——思考流滑窗、秒表
+      // 走动与递增的 token 数已足够表达"在跑"，状态词只是重复信息。
       const prefix = stream
-        ? (this.modelName ? `${this.modelName} 思考中` : "思考中")
+        ? (this.modelName ?? "思考中")
         : this.recovering
           ? "正在后台继续生成（每 5 秒检查）"
-          : this.modelName
-            ? `${this.modelName} 思考中`
-            : "思考中";
+          : (this.modelName ?? "思考中");
       // 思考流（2026-10-05）：占位期间以双行尾部滑窗展示被动接收的推理增量；
       // 无思考流（服务端不发）退化为静态「思考中...」占位。
       // 耗时计数（P2 反馈）：秒表随 generating 走——长静默有进展感。
       // 生成进度（2026-12-07）：后端按时间节流推 progress——长思考/长生成
-      // （实测单次 7.7 万 token 耗时十几分钟）期间显示「已生成 N tokens」，
+      // （实测单次 7.7 万 token 耗时十几分钟）期间显示 token 数，
       // 否则界面近乎静止、误判为挂起。tokens 是估算值（增量字符数 ÷4）。
       const prog = this.message?.progress;
+      // 口径（2026-12-08）：优先整回合累计（round_*，工具链多次调用之间不
+      // 归零）；旧 runner 不携带时回退调用级 tokens / elapsed_sec，再退回本地
+      // setInterval 计数。
+      const elapsed = prog
+        ? (prog.round_elapsed_sec ?? prog.elapsed_sec)
+        : (this._elapsedTimer !== undefined ? this._elapsedSec : null);
+      const tokens = prog ? (prog.round_tokens ?? prog.tokens) : null;
       return html`
-        <div class="thinking">${prefix}${stream ? "" : "..."}${this._elapsedTimer !== undefined
-          ? html`<span class="elapsed">${this._elapsedSec}s</span>`
-          : null}${prog
-          ? html`<span class="progress">${
-              prog.phase === "thinking" ? "推理中" : "生成中"
-            } · 已生成约 ${formatTokens(prog.tokens)} tokens</span>`
+        <div class="thinking">${prefix}${stream ? "" : "..."}${elapsed !== null
+          ? html`<span class="elapsed"> · ${formatElapsed(elapsed)}</span>`
+          : null}${tokens !== null
+          ? html`<span class="progress"> · ${formatTokens(tokens)} tokens</span>`
           : null}</div>
         ${stream
           ? html`<div class="thinking-stream"><span>${stream}</span></div>`

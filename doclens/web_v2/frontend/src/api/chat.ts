@@ -13,6 +13,13 @@ export interface UsagePayload {
   context_window: number;
 }
 
+/** 生成进度心跳（2026-12-07）；round_*（2026-12-08）为整回合累计口径，
+ *  旧 runner 不携带时缺省。 */
+export type ProgressEvent = {
+  type: "progress"; tokens: number; elapsed_sec: number; phase: "generating" | "thinking";
+  round_tokens?: number; round_elapsed_sec?: number;
+};
+
 export type ChatStreamEvent =
   | { type: "token"; text: string }
   | { type: "thinking"; delta: string }
@@ -32,7 +39,7 @@ export type ChatStreamEvent =
     }
   | { type: "user_seq"; seq: number }
   | { type: "cache_miss"; hit_ratio: number; cache_read: number; total_input: number; baseline_input: number; reason: "expired" | "no_cache_field" }
-  | { type: "progress"; tokens: number; elapsed_sec: number; phase: "generating" | "thinking" }
+  | ProgressEvent
   | { type: "done"; reason?: string }
   | { type: "error"; detail: string };
 
@@ -197,12 +204,16 @@ export async function* chatStream(
       // 生成进度心跳（2026-12-07）：长生成期间给占位气泡存活信号
       const d = parseData("progress", ev.data);
       if (d) {
-        yield {
+        // 整回合累计口径（2026-12-08）：有则透传，无则不出键（旧 runner / 子代理）
+        const p: ProgressEvent = {
           type: "progress",
           tokens: Number(d.tokens ?? 0),
           elapsed_sec: Number(d.elapsed_sec ?? 0),
           phase: d.phase === "thinking" ? "thinking" : "generating",
         };
+        if (d.round_tokens !== undefined && d.round_tokens !== null) p.round_tokens = Number(d.round_tokens);
+        if (d.round_elapsed_sec !== undefined && d.round_elapsed_sec !== null) p.round_elapsed_sec = Number(d.round_elapsed_sec);
+        yield p;
       }
     } else if (ev.event === "done") {
       // reason 仅对话式提问（ADR-0033）终止时携带（waiting_user）；

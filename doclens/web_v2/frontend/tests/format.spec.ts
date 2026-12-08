@@ -1,7 +1,25 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
-  formatBytes, formatRelative, truncatePathMiddle, summarizeFileTypes,
+  formatBytes, formatElapsed, formatRelative, truncatePathMiddle, summarizeFileTypes,
 } from "../src/utils/format";
+
+describe("formatElapsed", () => {
+  it("<60s → 纯秒；≥60 → m:ss；≥1h → h:mm:ss（占位行秒表口径）", () => {
+    expect(formatElapsed(0)).toBe("0s");
+    expect(formatElapsed(59)).toBe("59s");
+    expect(formatElapsed(59.9)).toBe("59s");          // 向下取整，不四舍五入
+    expect(formatElapsed(60)).toBe("1m00s");
+    expect(formatElapsed(125)).toBe("2m05s");
+    expect(formatElapsed(812)).toBe("13m32s");        // 实测长生成量级
+    expect(formatElapsed(3723)).toBe("1h02m03s");
+  });
+
+  it("非有限 / 负数 → 0s（服务端字段缺失兜底）", () => {
+    expect(formatElapsed(NaN)).toBe("0s");
+    expect(formatElapsed(Infinity)).toBe("0s");
+    expect(formatElapsed(-5)).toBe("0s");
+  });
+});
 
 describe("formatBytes", () => {
   it("formats B / KB / MB / GB", () => {

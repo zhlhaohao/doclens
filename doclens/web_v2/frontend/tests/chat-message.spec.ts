@@ -157,6 +157,73 @@ describe("<chat-message> thinking stream tail window", () => {
   });
 });
 
+/** 占位行文案精简（2026-12-08）：一行拼成「模型 · 59s · 3.5k tokens」——
+ *  去掉「思考中 / 推理中 / 生成中 / 已生成约」状态词（滑窗 + 秒表 + 递增
+ *  token 数已表达"在跑"，状态词是重复信息）。 */
+describe("<chat-message> placeholder line: model · elapsed · tokens", () => {
+  function mount(message: Record<string, unknown>, props: { modelName?: string | null; recovering?: boolean; generating?: boolean } = {}): Promise<ChatMessageEl> {
+    return fixture(
+      html`<chat-message role="assistant" .message=${{ role: "assistant", content: "", ...message } as any}
+        .modelName=${props.modelName ?? null} .recovering=${props.recovering ?? false} .generating=${props.generating ?? false}></chat-message>`,
+    ) as Promise<ChatMessageEl>;
+  }
+  const text = (el: ChatMessageEl): string => el.shadowRoot!.querySelector(".thinking")!.textContent ?? "";
+
+  it("with model name + stream + progress → 'GLM-5.4-pro · 59s · 3.5k tokens'", async () => {
+    const el = await mount(
+      { thinking: "推理片段", progress: { tokens: 3500, elapsed_sec: 59, phase: "thinking" } },
+      { modelName: "GLM-5.4-pro", generating: true },
+    );
+    await el.updateComplete;
+    expect(text(el)).toContain("GLM-5.4-pro");
+    expect(text(el)).toContain("59s");
+    expect(text(el)).toContain("3.5k tokens");
+    expect(text(el)).not.toContain("思考中");
+    expect(text(el)).not.toContain("生成中");
+    expect(text(el)).not.toContain("已生成约");
+  });
+
+  it("without model name → falls back to '思考中' prefix", async () => {
+    const el = await mount({ thinking: "推理片段" });
+    await el.updateComplete;
+    expect(text(el)).toContain("思考中");
+  });
+
+  it("prefers round_* (turn-cumulative) over per-call tokens / elapsed_sec", async () => {
+    // 工具链每次 LLM 调用归零的调用级字段不得直接显示——有 round_* 时优先
+    const el = await mount(
+      { thinking: "推理片段", progress: {
+        tokens: 200, elapsed_sec: 3, phase: "generating",
+        round_tokens: 35000, round_elapsed_sec: 125,
+      } },
+      { modelName: "GLM-5.4-pro", generating: true },
+    );
+    await el.updateComplete;
+    const t = text(el);
+    expect(t).toContain("2m05s");          // 125s → 分秒显示
+    expect(t).toContain("35.0k tokens");
+    expect(t).not.toContain("3s");
+    expect(t).not.toContain("200");
+  });
+
+  it("falls back to per-call fields when round_* absent (old runner)", async () => {
+    const el = await mount(
+      { thinking: "推理片段", progress: { tokens: 3500, elapsed_sec: 59, phase: "thinking" } },
+      { modelName: "GLM-5.4-pro", generating: true },
+    );
+    await el.updateComplete;
+    expect(text(el)).toContain("59s");
+    expect(text(el)).toContain("3.5k tokens");
+  });
+
+  it("recovering without stream → background notice, no '思考中'", async () => {
+    const el = await mount({}, { recovering: true });
+    await el.updateComplete;
+    expect(text(el)).toContain("正在后台继续生成");
+    expect(text(el)).not.toContain("思考中");
+  });
+});
+
 /** 代码块复制钮（2026-11-25）：AI 气泡的围栏代码块右上角注入「复制」钮，
  *  点击复制该块 code 文本（不含按钮自身文字），短暂反馈「已复制」；inline
  *  code 不受影响。 */

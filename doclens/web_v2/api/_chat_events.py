@@ -9,7 +9,7 @@ token / tool_call / tool_result / ask / toast / compact / error / usage / done
 
 线格式（SSE data JSON）与队列事件同构，chat.py 透传字段不做改名。
 """
-from typing import Any, Dict, List, Optional, TypedDict, Union
+from typing import Any, Dict, List, NotRequired, Optional, TypedDict, Union
 
 
 class TokenEvent(TypedDict):
@@ -137,11 +137,17 @@ class ProgressEvent(TypedDict):
     用户误判系统挂起并插话。本事件按时间节流（runner 默认 3s）发射。
 
     tokens 是**估算**（已收增量字符数 ÷4），真实 output_tokens 调用结束才由
-    usage 给出——但足以传达「在动、动了多少」。"""
+    usage 给出——但足以传达「在动、动了多少」。
+
+    round_tokens / round_elapsed_sec（2026-12-08）：**整回合**累计口径——
+    tokens / elapsed_sec 是调用级（工具链每次调用归零），宿主占位行用累计
+    口径显示才不会在工具轮之间复位。缺省不携带（旧 runner / 子代理）。"""
     type: str  # "progress"
     tokens: int
     elapsed_sec: float
     phase: str  # "generating" | "thinking"
+    round_tokens: NotRequired[int]
+    round_elapsed_sec: NotRequired[float]
 
 
 class FallbackEvent(TypedDict, total=False):
@@ -275,14 +281,28 @@ def cache_miss_event(
     }
 
 
-def progress_event(tokens: int, elapsed_sec: float, phase: str = "generating") -> ProgressEvent:
-    """生成进度心跳（仅当轮 SSE，不落库——长生成期间给界面存活信号）。"""
-    return {
+def progress_event(
+    tokens: int,
+    elapsed_sec: float,
+    phase: str = "generating",
+    *,
+    round_tokens: int | None = None,
+    round_elapsed_sec: float | None = None,
+) -> ProgressEvent:
+    """生成进度心跳（仅当轮 SSE，不落库——长生成期间给界面存活信号）。
+
+    round_* 为整回合累计口径，有则透传；无则不出键（前端回退调用级字段）。"""
+    ev: ProgressEvent = {
         "type": "progress",
         "tokens": int(tokens),
         "elapsed_sec": round(float(elapsed_sec), 1),
         "phase": phase,
     }
+    if round_tokens is not None:
+        ev["round_tokens"] = int(round_tokens)
+    if round_elapsed_sec is not None:
+        ev["round_elapsed_sec"] = round(float(round_elapsed_sec), 1)
+    return ev
 
 
 def done_event(reason: str) -> DoneEvent:
