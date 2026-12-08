@@ -139,6 +139,51 @@ describe("ChatSessionOpsController（AP-1 会话操作域外迁）", () => {
     expect(c.deleteTurnDialog?.errorMessage).toBe("boom");
   });
 
+  it("重问末条 user 消息：先删轮再刷新会话", async () => {
+    const { deleteTurn } = await import("../src/api/sessions");
+    const msgs = [
+      { role: "user", content: "a", seq: 1 },
+      { role: "assistant", content: "b", seq: 2 },
+      { role: "user", content: "c", seq: 3 }, // 末条（无回复）
+    ];
+    let reloaded = 0;
+    const { c } = makeController({ messages: () => msgs, reloadSession: () => { reloaded++; } });
+    await c.reaskLastTurn(3);
+    expect(deleteTurn).toHaveBeenCalledWith("s1", 3);
+    expect(reloaded).toBe(1);
+  });
+
+  it("重问非末条 user 消息：只回填不删轮", async () => {
+    const { deleteTurn } = await import("../src/api/sessions");
+    const msgs = [
+      { role: "user", content: "a", seq: 1 },
+      { role: "assistant", content: "b", seq: 2 },
+    ];
+    const { c } = makeController({ messages: () => msgs });
+    await c.reaskLastTurn(1);
+    expect(deleteTurn).not.toHaveBeenCalled();
+  });
+
+  it("重问无 seq（流式占位/老数据）或无会话：不删轮", async () => {
+    const { deleteTurn } = await import("../src/api/sessions");
+    const { c } = makeController({ messages: () => [{ role: "user", content: "a" }] });
+    await c.reaskLastTurn(undefined);
+    const { c: c2 } = makeController({ currentSessionId: () => null });
+    await c2.reaskLastTurn(1);
+    expect(deleteTurn).not.toHaveBeenCalled();
+  });
+
+  it("重问末条：删轮失败 toast 报错，不抛出", async () => {
+    const { deleteTurn } = await import("../src/api/sessions");
+    (deleteTurn as never as { mockRejectedValueOnce: (e: Error) => void })
+      .mockRejectedValueOnce(new Error("网络错误"));
+    const msgs = [{ role: "user", content: "a", seq: 1 }];
+    const { c, toasts } = makeController({ messages: () => msgs });
+    await c.reaskLastTurn(1);
+    expect(toasts[0]?.level).toBe("error");
+    expect(toasts[0]?.message).toContain("网络错误");
+  });
+
   it("孪生复制：确认后刷新历史并进入副本会话", async () => {
     const entered: string[] = [];
     const { c, toasts } = makeController({

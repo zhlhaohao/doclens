@@ -613,13 +613,14 @@ export class ChatMessageEl extends LitElement {
     );
   };
 
-  /** 点击「重问」：把该用户问题内容冒泡给上层（chat-view 写入输入框）。 */
+  /** 点击「重问」：把该用户问题内容冒泡给上层（chat-view 写入输入框）。
+   *  带上 seq 锚点——chat-view 据此判定该消息是否为末条（末条则先删轮再回填）。 */
   private _emitReask = (e: Event): void => {
     e.stopPropagation();
     const content = this.message?.content ?? "";
     this.dispatchEvent(
       new CustomEvent("reask", {
-        detail: { content, images: this.message?.images },
+        detail: { content, images: this.message?.images, seq: this.message?.seq },
         bubbles: true,
         composed: true,
       }),

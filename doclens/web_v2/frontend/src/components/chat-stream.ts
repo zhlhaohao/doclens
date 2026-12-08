@@ -624,7 +624,7 @@ export class ChatStream extends LitElement {
     const m = lastUser.message;
     this.dispatchEvent(
       new CustomEvent("reask", {
-        detail: { content: m.content, images: m.images },
+        detail: { content: m.content, images: m.images, seq: m.seq },
         bubbles: true,
         composed: true,
       }),

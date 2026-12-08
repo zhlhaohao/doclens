@@ -523,6 +523,29 @@ export class ChatSessionOpsController implements ReactiveController {
     this._touch();
   }
 
+  // ---------------------------------------------------------------- 重问
+
+  /** 「重问」末条 user 消息：该消息之后没有任何回复（失败/中断/待发送）——
+   *  先删掉这一轮（服务端）再由宿主回填输入框；非末条只回填不删。
+   *  删轮失败不阻塞回填：toast 报错，旧轮留在原地，用户可直接重发。 */
+  async reaskLastTurn(seq: number | undefined): Promise<void> {
+    const sessionId = this.opts.currentSessionId();
+    const msgs = this.opts.messages();
+    // 末条判定：锚点之后没有任何消息（含 assistant / tool 轨迹）才算末条
+    const isLast = seq !== undefined
+      && sessionId !== null
+      && !msgs.some((m) => m.seq !== undefined && (m.seq as number) > seq);
+    if (!isLast) return;
+    try {
+      await deleteTurn(sessionId as string, seq as number);
+      await this.opts.reloadSession();
+    } catch (err) {
+      this.opts.toast(
+        `删除旧轮失败：${(err as Error)?.message || String(err)}`, "error", 5000,
+      );
+    }
+  }
+
   // ---------------------------------------------------------------- 删除会话
 
   /** 历史列表行内「删除」：弹确认框（不可撤销，不直接执行）。 */

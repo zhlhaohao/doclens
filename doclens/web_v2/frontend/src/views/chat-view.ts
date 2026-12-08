@@ -1857,10 +1857,14 @@ export class ChatView extends LitElement {
     });
   }
 
-  /** 点击 user 气泡的「重问」：把问题内容拷回输入框（不自动发送，留给用户编辑/发送）。 */
-  private _onReask(e: CustomEvent<{ content: string; images?: { data: string; media_type: string }[] }>): void {
+  /** 点击 user 气泡的「重问」：把问题内容拷回输入框（不自动发送，留给用户编辑/发送）。
+   *  若该 user 消息是末条（其后没有 AI 回复：失败 / 中断 / 待发送），先删掉这一轮
+   *  再回填——删除与回填在 _ops.reaskLastTurn。错误卡「重试」也走本通道，但带
+   *  的 seq 同样参与末条判定。 */
+  private async _onReask(e: CustomEvent<{ content: string; images?: { data: string; media_type: string }[]; seq?: number }>): Promise<void> {
     const content = e.detail?.content ?? "";
     if (!content) return;
+    // 先同步回填（问题立刻出现在输入框），删轮是异步的、不影响编辑
     this.draft = content;
     this._pendingImages = e.detail?.images ?? [];
     this.requestUpdate();
@@ -1869,6 +1873,7 @@ export class ChatView extends LitElement {
       const ib = this.renderRoot.querySelector("input-box") as { focus?: () => void } | null;
       ib?.focus?.();
     }
+    await this._ops.reaskLastTurn(e.detail?.seq);
   }
 
 
