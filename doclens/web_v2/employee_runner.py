@@ -1359,10 +1359,11 @@ class _TurnRunner:
         self.review_scope = review_scope
         self.work_mode = work_mode
         self.spent = 0
-        # ADR-0072：任务明示要求（仅先做后评）与全派活累计的互联网检索记录
-        self.requirements: list[reqs.Requirement] = (
-            reqs.parse_requirements(task) if work_mode == MODE_WORK_FIRST else []
-        )
+        # ADR-0072：任务明示要求（仅先做后评）与全派活累计的互联网检索记录。
+        # 解析走「正则快路径 + LLM 语义复核」：正则命中可疑语境（序数/编号/陈述性
+        # 前缀/区间/英文标识符紧邻）或零命中时，交给 LLM 复核——纯正则有表述空间
+        # 无穷的固有缺陷（已修 10 处误解析）。LLM 不可用则回退正则，绝不阻断派活。
+        self.requirements: list[reqs.Requirement] = self._parse_requirements(task, work_mode)
         self.source_tool_calls: list[dict] = []
         self.declared: Optional[list[str]] = None
         #: 授权清单（白名单 − 黑名单 − 禁用）。**空白名单 = 全部授权**（ADR-0063），
@@ -1375,6 +1376,34 @@ class _TurnRunner:
         # 派活留档（实验数据）：逐回合累计，落盘 assignment_record.json。
         # 只累加标量与摘要，不存原始 tool_calls（体积大且含中间产物路径）。
         self.turn_log: list[dict] = []
+
+    def _parse_requirements(self, task: str, work_mode: str) -> list:
+        """任务明示要求解析：正则快路径 + LLM 语义复核（失败回退正则）。"""
+        if work_mode != MODE_WORK_FIRST:
+            return []
+        from doclens.web_v2 import employee_requirements_llm as reqs_llm
+
+        def _call_llm(system: str, user: str):
+            # 用工作模型解析（与员工同一 provider）。非流式单次调用，thinking_depth
+            # 显式剥掉——机械转写不吃深度思考，省 token 省时。
+            resp = self.provider.chat(
+                [{"role": "user", "content": user}], system, [],
+                max_tokens=2000, thinking_depth="off",
+            )
+            # LLMResponse.content 是 ContentBlock 列表——取所有 text 块拼接
+            parts: list[str] = []
+            for blk in getattr(resp, "content", None) or []:
+                t = blk.get("text") if isinstance(blk, dict) else getattr(blk, "text", None)
+                if t:
+                    parts.append(str(t))
+            return "".join(parts)
+
+        try:
+            parsed = reqs_llm.parse_requirements_llm(task, call_llm=_call_llm)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[%s] 要求解析 LLM 层异常，回退正则：%s", self.session_id, e)
+            parsed = None
+        return parsed if parsed is not None else reqs.parse_requirements(task)
 
     async def work(self, message: str, ensure: bool = True):
         """工作/修复回合。``ensure=False`` 用于首轮（首条消息已由 dispatch 落库）。"""
@@ -1409,8 +1438,8 @@ class _TurnRunner:
     def _collect_sources(self, emitter) -> None:
         """累计本回合的互联网下载 / 抓取 / S2 核实调用（ADR-0072 检索量证据）。"""
         if self.requirements and any(r.kind == "sources" for r in self.requirements):
-            countable = (reqs.ARXIV_DOWNLOAD_TOOLS | reqs.WEB_FETCH_TOOLS
-                         | reqs.S2_VERIFY_TOOLS)
+            countable = (reqs.ARXIV_DOWNLOAD_TOOLS | reqs.ARXIV_VERIFY_TOOLS
+                         | reqs.WEB_FETCH_TOOLS)
             calls = getattr(emitter, "tool_calls", None) or []
             self.source_tool_calls.extend(
                 c for c in calls if isinstance(c, dict) and c.get("name") in countable
@@ -1457,7 +1486,8 @@ class _TurnRunner:
         authorized = getattr(self, "authorized_tool_names", None)
         if authorized is None:
             return set()
-        countable = reqs.ARXIV_DOWNLOAD_TOOLS | reqs.WEB_FETCH_TOOLS | reqs.S2_VERIFY_TOOLS
+        countable = (reqs.ARXIV_DOWNLOAD_TOOLS | reqs.ARXIV_VERIFY_TOOLS
+                     | reqs.WEB_FETCH_TOOLS)
         out: set[str] = set()
         for r in self.requirements:
             if r.kind == "sources" and not (self.authorized_tool_names & countable):
