@@ -655,7 +655,10 @@ class _SessionPortability(_StorePart):
     _IMPORT_COPY_SUFFIX = "（导入副本）"
 
     def export_session(
-        self, session_id: str, upto_seq: Optional[int] = None
+        self,
+        session_id: str,
+        upto_seq: Optional[int] = None,
+        workdir: Optional[str] = None,
     ) -> Optional[dict]:
         """单会话全保真导出（ADR-0038）——sessions 行 + **全部**
         session_items 原始行（含死段、compacted/rewound 边界、usage、
@@ -668,6 +671,10 @@ class _SessionPortability(_StorePart):
         的条目（锚点为一条活 message_user，调用方校验），产物是**新 id 的
         独立快照**而非源会话本体（见 ``_truncate_snapshot``）；空 = 原全量
         导出，语义与 ADR-0038 完全一致。
+
+        ``workdir``（2026-12-08）：导出方当前工作目录，写入产物
+        ``source_workdir`` 字段——导入端据此判断「目录是否变了」，
+        同目录导入时不再追加目录切换提示轮（见 import_session）。
         """
         with self._lock, self._conn() as conn:
             row = conn.execute(
@@ -691,11 +698,15 @@ class _SessionPortability(_StorePart):
         rows = [dict(i) for i in items]
         if upto_seq is not None:
             session = self._truncate_snapshot(session, rows, upto_seq)
-        return {
+        out: dict = {
             "format": self.EXPORT_FORMAT_VERSION,
             "session": session,
             "items": rows,
         }
+        src = (workdir or "").strip()
+        if src:
+            out["source_workdir"] = src
+        return out
 
     @staticmethod
     def _truncate_snapshot(session: dict, rows: list, upto_seq: int) -> dict:
@@ -813,6 +824,7 @@ class _SessionPortability(_StorePart):
         session_row: dict,
         item_rows: list,
         workdir: Optional[str],
+        source_workdir: Optional[str] = None,
     ) -> list:
         """构造导入目录切换提示轮的 session_items 行（锁内调用）。
 
@@ -820,11 +832,18 @@ class _SessionPortability(_StorePart):
         续聊语义，不追加。seq 在文件原 items 的 MAX(seq) 之上续排，
         created_at 取导入时刻（这轮是导入动作产生的，非源会话时序）。
 
+        ``source_workdir``（2026-12-08）：导出文件里记录的源工作目录。
+        与当前 workdir 归一化后相同（同目录导入）时**不追加**——历史里的
+        绝对路径依然有效，声明「已作废」反而是错报。缺字段（旧文件 /
+        旧调用方）按「目录变了」处理，保持既有行为。
+
         Returns:
             行列表（通常 2 条）；不满足条件返回 []。
         """
         wd = (workdir or "").strip()
         if not wd or session_row.get("type") != SessionType.CHAT.value:
+            return []
+        if self._same_workdir(wd, source_workdir):
             return []
         max_seq = max((r["seq"] for r in item_rows), default=-1)
         now = datetime.now(timezone.utc).isoformat()
@@ -855,6 +874,29 @@ class _SessionPortability(_StorePart):
             },
         ]
 
+    @staticmethod
+    def _norm_workdir(path: Optional[str]) -> str:
+        """工作目录归一化比较键：去空白、分隔符统一为 /、去尾部 /、小写。
+
+        Windows 路径大小写不敏感、且 ``D:\\kb`` 与 ``D:/kb`` 等价；跨平台
+        导出（Win 导、Linux 导）不比较驱动器语义，仅做字面归一化——够用于
+        「同一台机同一目录」的判定，不误伤真实目录变更。
+        """
+        p = (path or "").strip().replace("\\", "/")
+        while len(p) > 1 and p.endswith("/"):
+            p = p[:-1]
+        return p.lower()
+
+    @classmethod
+    def _same_workdir(
+        cls, workdir: Optional[str], source_workdir: Optional[str]
+    ) -> bool:
+        """导出目录与当前目录是否同一目录（缺一侧信息时一律 False）。"""
+        src = cls._norm_workdir(source_workdir)
+        if not src:
+            return False
+        return src == cls._norm_workdir(workdir)
+
     def import_session(
         self,
         data: dict,
@@ -867,6 +909,10 @@ class _SessionPortability(_StorePart):
         （message_user + message_ai，见 _DIR_SWITCH_USER_TMPL），message_count
         相应 +2——把「目录已改」的事实注入续聊回放，防模型沿用导出文件里
         的旧绝对路径继续写旧目录。
+
+        **同目录导入不追加**（2026-12-08）：产物带 ``source_workdir`` 且与
+        当前 workdir 归一化后相同 → 历史绝对路径依然有效，不注入提示轮，
+        保持全保真往返（见 _same_workdir）。
 
         时间戳（2026-10-29 调整）：``created_at`` 保留源值，``updated_at``
         一律置为导入时刻——历史列表按 updated_at 排序，导入即置顶，让用户
@@ -902,7 +948,10 @@ class _SessionPortability(_StorePart):
                 }
             session_row["updated_at"] = now_iso
             extra_rows = self._dir_switch_rows(
-                session_row, item_rows, workdir
+                session_row,
+                item_rows,
+                workdir,
+                data.get("source_workdir"),
             )
             if extra_rows:
                 session_row["message_count"] = (
@@ -2143,9 +2192,12 @@ class SessionsStore(_StorePart):
     # ---- 委托：导出 / 导入（_SessionPortability）----
 
     def export_session(
-        self, session_id: str, upto_seq: Optional[int] = None
+        self,
+        session_id: str,
+        upto_seq: Optional[int] = None,
+        workdir: Optional[str] = None,
     ) -> Optional[dict]:
-        return self._portability.export_session(session_id, upto_seq)
+        return self._portability.export_session(session_id, upto_seq, workdir)
 
     def import_session(
         self,

@@ -669,7 +669,7 @@ async def export_session(
             raise CortexAPIError(
                 400, "INVALID_ANCHOR", "导出锚点无效（须为可见的用户消息）"
             )
-    data = store.export_session(session_id, upto_seq)
+    data = store.export_session(session_id, upto_seq, str(_get_workdir()))
     if data is None:
         raise CortexAPIError(404, "SESSION_NOT_FOUND", f"会话不存在: {session_id}")
     title = data["session"]["title"]

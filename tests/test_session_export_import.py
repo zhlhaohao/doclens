@@ -374,6 +374,65 @@ class TestImportDirSwitch:
                [(i.seq, i.kind, i.payload) for i in src]
 
 
+class TestImportSameWorkdir:
+    """同目录导入不追加注意事项（2026-12-08）。
+
+    导出产物带 ``source_workdir``；导入端当前目录与之相同（归一化后）
+    时，历史绝对路径依然有效，不注入目录切换提示轮。
+    """
+
+    def _live_export(self, store, workdir=None):
+        now = datetime.now(timezone.utc)
+        store.create(SessionSummary(
+            id="LIVE", type=SessionType.CHAT, title="活", preview="",
+            created_at=now, updated_at=now,
+        ))
+        store._append_item("LIVE", "message_user", {"content": "q"})
+        store._append_item("LIVE", "message_ai", {"content": "a"})
+        store.update_count_and_time("LIVE", 2)
+        return store.export_session("LIVE", workdir=workdir)
+
+    def test_export_records_source_workdir(self, store):
+        data = self._live_export(store, workdir="D:/kb")
+        assert data["source_workdir"] == "D:/kb"
+
+    def test_export_omits_when_no_workdir(self, store):
+        data = self._live_export(store)
+        assert "source_workdir" not in data
+
+    def test_same_workdir_no_extra_turn(self, store, store2):
+        data = self._live_export(store, workdir="D:/kb")
+        assert store2.import_session(data, workdir="D:/kb") is True
+        assert [i.kind for i in store2.get_detail("LIVE")] == [
+            "message_user", "message_ai",
+        ]
+        assert store2.get("LIVE").message_count == 2
+
+    def test_same_workdir_normalized(self, store, store2):
+        """分隔符 / 尾部斜杠 / 大小写差异仍判同目录。"""
+        data = self._live_export(store, workdir="D:\\KB\\")
+        assert store2.import_session(data, workdir="d:/kb") is True
+        assert [i.kind for i in store2.get_detail("LIVE")] == [
+            "message_user", "message_ai",
+        ]
+
+    def test_different_workdir_still_appends(self, store, store2):
+        data = self._live_export(store, workdir="D:/kb")
+        assert store2.import_session(data, workdir="E:/other") is True
+        assert [i.kind for i in store2.get_detail("LIVE")] == [
+            "message_user", "message_ai", "message_user", "message_ai",
+        ]
+
+    def test_legacy_file_without_source_workdir_appends(self, store, store2):
+        """旧导出文件无 source_workdir：按目录变了处理（既有行为不变）。"""
+        data = self._live_export(store, workdir="D:/kb")
+        data.pop("source_workdir")
+        assert store2.import_session(data, workdir="D:/kb") is True
+        assert [i.kind for i in store2.get_detail("LIVE")] == [
+            "message_user", "message_ai", "message_user", "message_ai",
+        ]
+
+
 class TestImportValidation:
     def test_unknown_format_rejected(self, store):
         with pytest.raises(ValueError, match="版本不支持"):
@@ -485,6 +544,7 @@ class TestExportEndpointUpto:
     def _patch(self, monkeypatch, store):
         from doclens.web_v2.api import sessions as sessions_api
         monkeypatch.setattr(sessions_api, "_get_store", lambda: store)
+        monkeypatch.setattr(sessions_api, "_get_workdir", lambda: "/kb")
         return sessions_api
 
     def _seed(self, st, sid="UPTO"):
