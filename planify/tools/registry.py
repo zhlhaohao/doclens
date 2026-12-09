@@ -229,6 +229,8 @@ def build_tool_registry(
                 "读取文件内容（纯文本），输出带行号前缀（行号<TAB>内容，1-based）。"
                 "大文件用 offset/limit 按行分块读取；不传时从头读，"
                 "超输出预算按行截断并提示续读位置。"
+                "超长 Markdown 未指定范围时返回标题结构摘要（各节行号范围），"
+                "按行号用 offset/limit 读取所需章节。"
             ),
             "input_schema": {
                 "type": "object",

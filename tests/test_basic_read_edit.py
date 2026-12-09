@@ -96,6 +96,65 @@ def test_read_no_truncation_marker_when_complete(workdir, sample):
     assert "内容已截断" not in out
 
 
+# -------------------- read_file: 超长 Markdown 结构摘要 --------------------
+
+
+def _write_big_md(workdir: Path, name="big.md") -> Path:
+    """~11000 当量词的 md：3 个 ### 节，每节 ~5000 词，围栏内藏一个伪标题。"""
+    para = ("word " * 5000).strip()  # 5000 词
+    body = (
+        "# Title\n\n"
+        "## Section A\n\n"
+        f"### A1\n\n{para}\n\n"
+        "```bash\n# not a heading\n```\n\n"
+        "### A2\n\n" + ("x" * 2000) + "\n\n"
+        "## Section B\n\n"
+        f"### B1\n\n{para}\n\n"
+    )
+    p = workdir / name
+    p.write_text(body, encoding="utf-8")
+    return p
+
+
+def test_read_big_md_returns_outline(workdir):
+    _write_big_md(workdir)
+    out = run_read("big.md", workdir)
+    assert out.startswith("[Markdown 结构摘要] big.md")
+    assert "# Title" in out and "## Section A" in out and "### A2" in out
+    assert "(L" in out and "行, ~" in out          # 叶子节附行范围与词量
+    assert "not a heading" not in out               # 围栏内的 # 不算标题
+    assert "word word" not in out                   # 正文不进摘要
+    assert "内容已截断" not in out                  # 不是预算截断路径
+
+
+def test_read_big_md_with_limit_reads_body(workdir):
+    """显式 limit 是模型自己开的窗，不触发摘要，走原逻辑。"""
+    _write_big_md(workdir)
+    out = run_read("big.md", workdir, limit=3)
+    assert out == "1\t# Title\n2\t\n3\t## Section A"
+
+
+def test_read_big_non_md_not_affected(workdir):
+    _write_big_md(workdir, "big.txt")
+    out = run_read("big.txt", workdir)
+    assert "[Markdown 结构摘要]" not in out
+    assert out.startswith("1\t# Title")
+
+
+def test_read_big_md_outline_is_fast(workdir):
+    import time
+
+    _write_big_md(workdir)
+    t0 = time.perf_counter()
+    run_read("big.md", workdir)
+    assert time.perf_counter() - t0 < 0.5
+
+
+def test_read_small_md_not_affected(workdir):
+    (workdir / "small.md").write_text("# A\n\nhello\n", encoding="utf-8")
+    assert run_read("small.md", workdir) == "1\t# A\n2\t\n3\thello"
+
+
 # -------------------- edit_file --------------------
 
 

@@ -18,6 +18,7 @@
 import logging
 import os
 import platform
+import re
 import shutil
 import subprocess
 import threading
@@ -608,6 +609,87 @@ READ_FILE_MAX_WORDS = 50000
 # 当量词权重（口径副本，勿跨包引用 doclens.word_window——分层红线）
 _CJK_WORD_WEIGHT = 0.5
 
+# 超长 Markdown 结构摘要（2026-12-09）：.md 被「无 offset 无 limit」首读且全文
+# 超过阈值时，不默认读到预算上限，而是返回标题树 + 每节行范围/词量，让模型
+# 一步定位到目标章节。发行版实测 CONTEXT.md（462 行 / 220 KB）两次顶格读取
+# 各 4.3 万 / 5.8 万当量词；read_file 的 p99 仅 6648，8000 以上的 md 读取
+# 全是标题结构清晰的文档，标题树足够定位。显式 offset/limit 是模型自己开的
+# 窗，不打扰（对齐 budget_truncated 的约定）。
+MD_OUTLINE_THRESHOLD_WORDS = 8000
+# 标题树自身的输出上限（当量词）：极端上千标题的文件只列到 ## 级
+MD_OUTLINE_MAX_WORDS = 3000
+_MD_EXTS = (".md", ".markdown")
+_ATX_HEADING_RE = re.compile(r"^(#{1,6})\s*(.*?)\s*#*\s*$")
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
+def _md_headings(lines: list[str]) -> list[tuple[int, int, str]]:
+    """扫描 ATX 标题行，跳过围栏代码块内的 ``#`` 行。
+
+    Returns:
+        [(行号 1-based, 级别, 标题文本)]，按出现顺序
+    """
+    out: list[tuple[int, int, str]] = []
+    fence: str | None = None
+    for i, line in enumerate(lines, 1):
+        m = _FENCE_RE.match(line)
+        if m:
+            marker = m.group(1)
+            if fence is None:
+                fence = marker
+            elif marker[0] == fence[0] and len(marker) >= len(fence):
+                fence = None
+            continue
+        if fence is not None:
+            continue
+        h = _ATX_HEADING_RE.match(line)
+        if h:
+            out.append((i, len(h.group(1)), h.group(2)))
+    return out
+
+
+def _md_outline(path: str, lines: list[str], total: int, full_words: float) -> str:
+    """渲染 Markdown 结构摘要：标题树 + 每个叶子节的行范围与当量词。"""
+    headings = _md_headings(lines)
+    if not headings:
+        # 没有标题的巨型 md：无法定位，退回默认整读（预算截断 + 续读提示）
+        return ""
+    # 标题树自身超上限时逐级降档（6 级 → 5 级 → … → 1 级），取放得下的最深一档
+    for min_level in range(6, 0, -1):
+        kept = [h for h in headings if h[1] <= min_level]
+        if kept and sum(_line_equivalence_words(h[2]) for h in kept) <= MD_OUTLINE_MAX_WORDS:
+            headings = kept
+            break
+    else:
+        return ""
+
+    # 叶子节 = 下一个标题级别不深于它的标题之前；父标题（有更深的子标题紧随）
+    # 不单独附行范围
+    bounds: list[tuple[int, int, int, str, bool]] = []
+    for idx, (ln, lvl, text) in enumerate(headings):
+        end = (headings[idx + 1][0] - 1) if idx + 1 < len(headings) else total
+        has_child = idx + 1 < len(headings) and headings[idx + 1][1] > lvl
+        bounds.append((ln, end, lvl, text, has_child))
+
+    width = len(str(total))
+    rows: list[str] = []
+    for ln, end, lvl, text, has_child in bounds:
+        title = "#" * lvl + " " + text
+        if has_child:
+            rows.append(f"{str(ln).rjust(width)}  {title}")
+        else:
+            words = sum(_line_equivalence_words(l) for l in lines[ln - 1 : end])
+            nlines = end - ln + 1
+            rows.append(
+                f"{str(ln).rjust(width)}  {title}   (L{ln}–{end}, {nlines} 行, ~{int(words):,} 词)"
+            )
+    return (
+        f"[Markdown 结构摘要] {path} — {total} 行，约 {int(full_words):,} 当量词。\n"
+        "标题树如下（行号 1-based；括号内为该节的行范围与词量）。全文超预算，未默认整读。\n"
+        "用 offset/limit 读取指定行范围；只需要某一节时按行号读取。\n\n"
+        + "\n".join(rows)
+    )
+
 
 def _line_equivalence_words(line: str) -> float:
     """单行文本的当量词数（轻量实现，供行级预算累计）。"""
@@ -657,6 +739,14 @@ def run_read(
             return "（文件为空。）"
         lines = content.splitlines()
         total = len(lines)
+
+        # 超长 Markdown 首读（无 offset/limit）→ 结构摘要（见常量注释）
+        if offset is None and limit is None and path.lower().endswith(_MD_EXTS):
+            full_words = sum(_line_equivalence_words(l) for l in lines)
+            if full_words > MD_OUTLINE_THRESHOLD_WORDS:
+                outline = _md_outline(path, lines, total, full_words)
+                if outline:
+                    return outline
 
         start = max(offset or 1, 1)
         if start > total:
