@@ -20,3 +20,19 @@ status: accepted
 - **只在派活会话上标记员工身份**：不解决「属于谁」，主会话里仍是不可点击的 JSON，用户核心困惑未解。
 - **导出连带派活会话**：用户裁决不连带——主会话导出保持单会话语义（ADR-0038），跨实例链接失效以显式提示处理，优于隐式打包多个会话改变导出文件结构。
 - **删除主会话时保留进行中派活继续跑**：派活失去编排者与等待者，结局无人消费且持续消耗预算，故级联停止；会话与产物保留可审计。
+
+## Consequences
+
+### 查询代价与索引（2026-12-07）
+
+不设 `parent_id` 对当前场景是对的：来源有三种形态（`session:` / `http:` / `mcp:`），单列 `parent_id` 表达不了后两种；关系在创建时定下且永不变，无重挂、无级联删；写入点与幂等键是同一个事件。代价落在**查询**而不是模型：`find_event_by_payload` / `sessions_with_open_event` 都是 `json_extract` 全表扫描，且 `running_for_origin` 每个主会话回合结束都会调。
+
+修法是表达式索引：`idx_items_origin (json_extract(payload,'$.origin_scope'), kind)` + `idx_items_kind (kind)`。20 万行实测，归属反查 60–104 ms → 0.009 ms，进行中派活查询 70–113 ms → 2.5 ms。
+
+**踩坑**：只加 `origin_scope` 索引时 `sessions_with_open_event` 反而更慢（70 → 114 ms）——该查询的驱动条件是 `kind`，而表达式索引首列是 `origin_scope`，没有首列等值条件就用不上第二列，所以 `kind` 必须单独建索引。守卫 `test_origin_lookup_queries_use_indexes_not_full_scan`（`tests/test_turn_extensions.py`）断言 `EXPLAIN QUERY PLAN`，而不是断言索引存在。
+
+**否决**：给查询加 `origin_scope IS NOT NULL` 强行走索引——会往中性存储层塞领域假设并改变语义，SQL 保持原样。
+
+**尚未做**：列表投影跨页时 `origin_title` 缺失（只在父会话同页时补）、`running_for_origin` 的 N+1、跨页折叠失效。
+
+**真正需要 `parent_id` 的信号**：按主会话分页反查全部派活、子会话权限继承、来源类型收敛为一种、折叠与面包屑要跨页工作。出现其中之一时重新评估。

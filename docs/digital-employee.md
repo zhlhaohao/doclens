@@ -1,0 +1,109 @@
+# 数字员工：代码地图与踩坑清单
+
+> 实现说明，配套设计决策看 ADR。动 `doclens/web_v2/employee_*` 之前读这一份，
+> 不必再翻记忆。设计与决策的真相源在 ADR，这里只放「去哪找」和「别踩」。
+
+| 主题 | ADR |
+|---|---|
+| 独立实体 + 「工作 → 评审 → 返工」循环 | 0063 预加载技能与工具授权 / 0064 minimal 基础提示 / 0065 评审为同会话回合 / **0070 总纲** |
+| 先评后做（预检 → 修复 → 复审） | 0071 |
+| 主会话编排（五工具串并行派活） | 0067 |
+| 派活归属呈现（派活卡 / 面包屑 / 历史子行） | 0068（含表达式索引踩坑） |
+| 任务明示要求宿主度量（字数 / 章节 / 检索量 / 图表） | 0072 |
+| 员工对外 MCP 仅 stdio | 0069 |
+
+## 模块地图
+
+```
+doclens/web_v2/
+├── employee_runner.py        派活执行：_TurnRunner（work/review 回合）/ _loop / dispatch / prepare_dispatch / start_prepared_dispatch
+│                             纯函数层：resolve_tools · build_brief · build_system_extra · build_review_order · build_fix_order
+│                             build_rework_order · bind_write_boundary · internal_skill_loader
+├── employee_service.py       统一服务：主会话工具与对外 MCP 共用；归属投影 _origin_ref / _assignment_fact /
+│                             enrich_session_list / enrich_session_detail
+├── employee_tools.py         主会话五工具：list_employees / dispatch_employee / get_assignment / wait_assignment / stop_assignment
+├── employee_chat_extension.py 会话级扩展：回合结束级联停止、orchestration_notice、_SubmitDeliveryCatcher
+├── employee_requirements.py  任务明示要求：parse_requirements / _normalize_cn_numerals / measure / heading_tree / count_sources / figures
+├── employees_store.py        员工配置读写；internal_skills_dir() / internal_skill_names() / _decorate（派生 skills_missing）
+├── models/employee.py        Employee 模型：work_mode / review_scope / token_budget / review_tool_rounds / tools_allow / tools_deny / skills_allow
+├── api/employees.py          CRUD；api/internal_employees.py 内部技能
+└── chat_runner.py            attach_emitter / detach_emitter（派活会话思考流）
+
+doclens/employee_presets/     预置员工模板（researcher / code-fixer / paperbanana / …）——整目录未接线，见 ADR-0116
+~/.doclens/employee_skills/   内部技能（开发版 ~/.cortex/，两处 junction 同一份）；独立 SkillLoader，用户调用面不可达
+~/.doclens/digital_employees.json  装机版员工配置，每次 _load 读盘
+
+frontend/src/
+├── components/review-card.ts          评审卡：checks / 宿主度量区 / 预检徽标 / order·rework 折叠
+├── components/assignment-card.ts      派活卡 + utils/assignment-cards.ts
+├── views/chat-timeline.ts             摘出 <review-order> <rework-order> <pre-review-order> <fix-order> 挂到对应卡片
+├── views/chat-view.ts                 _assignmentPollTimer / _syncAssignmentPoll / _origin 面包屑 / _renderEmployeeBar
+└── utils/chat-history-controller.ts   有归属且未加星的派活会话折叠为子行
+```
+
+## 踩坑清单
+
+### 回合与落库顺序
+
+- **`ensure_message_user` 幂等只看末条**。`_loop` 开头 `append_event(START)` 后再 ensure 会重复落。约定：`_run_turn` 不 ensure，由 `_loop` 负责（首轮不落、返工/评审轮落）。重写时踩过两次。
+- **`runner.review()` 的 ensure 幂等**：先评后做的预检指令已由 dispatch 落库，`_loop_review_first` 调 `review(ensure=False)`，否则 START 事件后 ensure 会重复落。
+- **预检 / 修复指令连续落库、中间不跑模型**：dispatch 先落 brief 再落预检指令，不靠「说明里写等待预检」的模型自觉。
+- 会话条目**回合结束才落库**；中途看进度用 `GET /api/chat/trace?session_id=`。
+
+### 线程与事件循环
+
+- `runner.prepare_dispatch` 在 `asyncio.to_thread`（模板 / 目录 / SQLite / agent 装配），`start_prepared_dispatch` 回 ASGI loop 创建 task。别把整个 dispatch 塞 to_thread（NO_LOOP）。
+- 同员工检查 + reserved 预留在同一 `_lock`。
+- `_measure`（宿主度量）**必须 `asyncio.to_thread`**——treesearch 解析器内部同步驱动用 `asyncio.run`。
+- `SessionItem.created_at` 是 datetime，进工具 JSON 前 `isoformat()`。
+- `GET /employees/{id}/running` 无任务须原生 `Response(204)`；`JSONResponse(204, None)` + GZip 会报 "Response content longer than Content-Length"。
+
+### 评审发散
+
+- MiniMax-M3 + thinking low 组合下评审把「抽查」做成「审计」（29 次 bash、80 万 token 仍未调 `submit_review`）。三层防线：员工配置 `review_tool_rounds`（默认 15）；评审指令明示上限 + 「抽查不是审计」；planify `StreamingConfig.force_answer_keep_tools`——强制终答时保留 `submit_review`，否则到阈值 tools 置空，想交卷也调不了。
+- 评审技能 SKILL.md 顶部铁律：≤8 次调用、先提交再完善、不确定的写进 issues。
+- 工作技能同样需要「范围纪律」。`week-report` 原技能 `git log --all` 在多 worktree 仓库上爆炸（40+ 分支），内部技能已改为当前分支 + 调用上限。
+- 日志里没有 `[employee:]` 行不代表没在跑——它只在结束时写。
+
+### 写入边界与交付申报
+
+- `validate_delivery_declaration` 相对路径**先按工作目录、不存在再按产物目录**试，命中产物目录的规范化为工作目录相对路径（与结局卡 reference-click、宿主度量 `collect_files` 同口径）。只按工作目录解析时，员工以产物目录为根的申报全部 `verified=False`，结局卡整卡划线。
+- `_SubmitDeliveryCatcher` 以首次申报为准。
+- `bind_write_boundary` 对 `mcp__arxiv__download*` 是**参数级**边界（MCP 在子进程写文件，handler 拦不住，只能管 `output_dir`）：缺省 / 越界 → 强制 `<产物目录>/论文/`。
+- bash `mkdir -p` 写含全角冒号的路径会被 `shell_write_targets` 误拦——已知粗糙点，员工可换 `write_file`。
+
+### 宿主度量
+
+- Markdown 相对图片路径相对 **.md 所在目录**而非 workdir，`_norm_ref` 先按 `p.parent` 解析再回退。
+- 中文数字「万」前有阿拉伯数字时是量级词（「2 万字」），`_RE_CN_NUM` 要加 `(?<![\d.])` 后顾，否则重复解析。
+- 度量给评审员的事实必须**自解释**：「正文另引用 0 张」会让评审员怀疑正确数据并要求返工；改成分项明细 + 「不要因引用数产生疑问」。
+- 提示词约束模型行为不可靠（「首轮写够」注入了没起作用）；真保险是不限预算。
+
+### SkillLoader
+
+- `SkillLoader.skills[name]["meta"]["description"]`（description 在 meta 下）；`descriptions()` 是多行文本带目录说明。
+- 内部技能装机版是 CRLF，与 git HEAD 比对用 `diff --strip-trailing-cr`。
+
+### 前端
+
+- `npm run build` 是 `tsc && vite build`，tsc 报错时退出 0 短路、产物不更新但看起来像成功——验收产物要 `grep 新文案 static/assets/*.js`。
+- Git Bash 下 `npx vite build` 零输出，用 `node node_modules/vite/bin/vite.js build`。
+- worktree 的 `frontend/node_modules` 可能是坏的空占位（`.bin` 为空）——`npm ci` 重装；别去主仓库借。
+- icon.ts 映射表用无引号键，grep 带引号查不到。icon 集无 `search-check` / `scan-search`，用 `search`。
+- 架构守卫禁 hex 色；`rgba()` 没被抓但精神一致，用 tokens 变量。
+- vitest 断言里 `encodeURIComponent` 不编码 `/`。
+
+### 环境与工具链
+
+- `../cortex/.venv` 的 editable 指向主仓库，在 worktree 里 `import doclens.*` 要 `PYTHONPATH=.`。
+- 员工经 bash 跑 `python` 走系统解释器，不走 venv；matplotlib 装在系统 Python 3.13。
+- 模拟员工 shell 一律 `find_bash_path()`，别裸调 `bash`（见记忆 wsl-bash-alias-trap）。
+- `read_file` 读 PNG 会吐二进制垃圾；验证字体字形用 `findfont` + `FT2Font.get_charmap()`。
+- `Path.as_posix()` 对 Windows 绝对路径保留 `C:`，塞进 bash 命令会被当相对路径。
+- heredoc 里的 `\n` 会被 bash 工具层吃掉——写含 `\n` 的 Python 用 `write_file`。
+
+## 验收纪律
+
+- 结局卡必须真点：交付物 `exists` / `verified` 是必查项，「图落盘 + 评审过」不等于用户能打开。
+- 设置页员工列表是只读，员工配置走 API（`POST /api/employees`）或直接改 JSON。
+- 模板（`employee_presets/`）不自动同步到装机版 `digital_employees.json`；改模板后装机版要单独改。
