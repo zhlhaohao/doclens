@@ -230,7 +230,8 @@ def build_tool_registry(
                 "大文件用 offset/limit 按行分块读取；不传时从头读，"
                 "超输出预算按行截断并提示续读位置。"
                 "超长 Markdown 未指定范围时返回标题结构摘要（各节行号范围），"
-                "按行号用 offset/limit 读取所需章节。"
+                "超长 .py/.ts 返回类/函数/方法签名摘要，"
+                "按行号用 offset/limit 读取所需章节或函数。"
             ),
             "input_schema": {
                 "type": "object",

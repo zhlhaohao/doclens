@@ -155,6 +155,127 @@ def test_read_small_md_not_affected(workdir):
     assert run_read("small.md", workdir) == "1\t# A\n2\t\n3\thello"
 
 
+# -------------------- read_file: py/ts 签名摘要 --------------------
+
+
+def _pad(src: str, target_lines: int = 520) -> str:
+    """把源码补到超过 CODE_OUTLINE_THRESHOLD_LINES 行（尾部加注释行）。"""
+    n = src.count("\n")
+    return src + "\n" + "# padding\n" * max(0, target_lines - n)
+
+
+def _write_big(workdir: Path, name: str, src: str) -> None:
+    (workdir / name).write_text(_pad(src), encoding="utf-8")
+
+
+def test_read_big_py_returns_outline(workdir):
+    src = (
+        "import os\n\n"
+        "def helper(a, b):\n"
+        "    return a + b\n\n"
+        "@dataclass\n"
+        "class Foo(Base):\n"
+        "    x: int = 0\n\n"
+        "    def method(self):\n"
+        "        pass\n\n"
+        "    @property\n"
+        "    def prop(self):\n"
+        "        return 1\n\n"
+        "    async def run(self):\n"
+        "        pass\n\n"
+        "async def top_async():\n"
+        "    pass\n"
+    )
+    _write_big(workdir, "big.py", src)
+    out = run_read("big.py", workdir)
+    assert out.startswith("[Python 结构摘要] big.py")
+    assert "def helper(...)" in out
+    assert "@dataclass class Foo(Base)" in out
+    assert "    def method(...)" in out          # 方法缩进一级
+    assert "    @property def prop(...)" in out
+    assert "    async def run(...)" in out
+    assert "async def top_async(...)" in out
+    assert "x: int = 0" not in out               # 字段不列
+    assert "return a + b" not in out             # 函数体不进摘要
+    # 行范围：helper 到 dataclass 前一行
+    import re
+
+    m = re.search(r"def helper\(\.\.\.\)\s+\(L(\d+)–(\d+)\)", out)
+    assert m and m.group(1) == "3" and m.group(2) == "4"
+
+
+def test_read_big_py_with_limit_reads_body(workdir):
+    _write_big(workdir, "big.py", "def a():\n    pass\n")
+    out = run_read("big.py", workdir, limit=2)
+    assert out == "1\tdef a():\n2\t    pass"
+
+
+def test_read_small_py_not_affected(workdir):
+    (workdir / "small.py").write_text("def a():\n    pass\n", encoding="utf-8")
+    assert "结构摘要" not in run_read("small.py", workdir)
+
+
+def test_read_big_py_syntax_error_falls_back(workdir):
+    """ast 解析失败 → 退回原逻辑（预算截断），不报错。"""
+    _write_big(workdir, "bad.py", "def broken(:\n    pass\n")
+    out = run_read("bad.py", workdir)
+    assert "结构摘要" not in out
+    assert out.startswith("1\tdef broken(:")
+
+
+def test_read_big_ts_returns_outline(workdir):
+    src = (
+        "import { LitElement } from 'lit';\n\n"
+        "export function applyEvent(ev) {\n  return ev;\n}\n\n"
+        "interface State {\n  x: number;\n}\n\n"
+        "const CONFIG = { a: 1 };\n\n"
+        "@customElement('x-view')\n"
+        "export class XView extends LitElement {\n"
+        "  static readonly KEY = 'k';\n\n"
+        "  @state() private draft = '';\n\n"
+        "  private _ops = new Controller(this, {\n    onChange: () => this._run(),\n  });\n\n"
+        "  async run() {\n    if (x) {\n      this.y = 1;\n    }\n  }\n\n"
+        "  render() {\n    return html`<div></div>`;\n  }\n\n"
+        "  connectedCallback() {\n    super.connectedCallback();\n  }\n"
+        "}\n"
+    )
+    _write_big(workdir, "big.ts", src)
+    out = run_read("big.ts", workdir)
+    assert out.startswith("[TypeScript 结构摘要] big.ts")
+    assert "function applyEvent" in out
+    assert "interface State" in out
+    assert "const CONFIG" in out
+    assert "@customElement('x-view') class XView" in out
+    assert "    static readonly KEY" in out
+    assert "    @state private draft" in out
+    assert "    private _ops" in out
+    assert "    async run" in out
+    assert "    render" in out
+    assert "    connectedCallback" in out
+    # 噪声：对象字面量回调、控制流、interface 字段、函数体不进摘要
+    assert "onChange" not in out
+    assert "if (" not in out
+    assert "x: number" not in out
+    assert "return html" not in out
+
+
+def test_read_big_ts_with_offset_reads_body(workdir):
+    _write_big(workdir, "big.ts", "export const A = 1;\n")
+    out = run_read("big.ts", workdir, offset=1, limit=1)
+    assert out == "1\texport const A = 1;"
+
+
+def test_read_code_outline_is_fast(workdir):
+    import time
+
+    _write_big(workdir, "big.py", "def f():\n    pass\n")
+    _write_big(workdir, "big.ts", "export class A {\n  m() {}\n}\n")
+    t0 = time.perf_counter()
+    run_read("big.py", workdir)
+    run_read("big.ts", workdir)
+    assert time.perf_counter() - t0 < 0.5
+
+
 # -------------------- edit_file --------------------
 
 

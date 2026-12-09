@@ -622,6 +622,153 @@ _MD_EXTS = (".md", ".markdown")
 _ATX_HEADING_RE = re.compile(r"^(#{1,6})\s*(.*?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 
+# 代码签名摘要（2026-12-09）：py/ts 超过行数阈值且无 offset/limit 首读时，返回
+# 顶层符号（类 / 函数 / 方法 / interface）+ 行范围，模型按行号精读目标符号，
+# 不再从第 1 行开始分几十块通读。发行版实测 runner.py 在 8 个会话里被分块
+# 通读 40+ 次、chat-view.ts 50 次——每次新会话都重新建立同一份结构认知。
+# 签名从代码现算，不存在地图过时问题。行数阈值按「一次读完更好」划：
+# 500 行以内不触发。
+CODE_OUTLINE_THRESHOLD_LINES = 500
+CODE_OUTLINE_MAX_WORDS = 4000
+_PY_EXTS = (".py",)
+_TS_EXTS = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".mts", ".cts")
+
+
+def _py_outline(path: str, lines: list[str], total: int) -> str:
+    """Python 签名摘要：ast 解析顶层 Class / Function 及其方法，附装饰器与行范围。"""
+    import ast
+
+    try:
+        tree = ast.parse("\n".join(lines))
+    except SyntaxError:
+        return ""
+    rows: list[str] = []
+    width = len(str(total))
+
+    def emit(node: ast.stmt, indent: str = "") -> None:
+        end = getattr(node, "end_lineno", None) or node.lineno
+        deco = ""
+        if getattr(node, "decorator_list", None):
+            names = []
+            for d in node.decorator_list:
+                target = d.func if isinstance(d, ast.Call) else d  # type: ignore[attr-defined]
+                names.append(("@" + ast.unparse(target)) if hasattr(ast, "unparse") else "@…")
+            deco = " ".join(names) + " "
+        if isinstance(node, ast.ClassDef):
+            bases = ""
+            if node.bases:
+                bases = "(" + ", ".join(ast.unparse(b) for b in node.bases) + ")"
+            rows.append(f"{str(node.lineno).rjust(width)}  {indent}{deco}class {node.name}{bases}   (L{node.lineno}–{end})")
+            for child in node.body:
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    emit(child, indent + "    ")
+        else:
+            prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+            rows.append(f"{str(node.lineno).rjust(width)}  {indent}{deco}{prefix} {node.name}(...)   (L{node.lineno}–{end})")
+
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            emit(node)
+    if not rows:
+        return ""
+    return (
+        f"[Python 结构摘要] {path} — {total} 行。未默认整读；按行号用 offset/limit 读取目标类/函数。"
+        "方法缩进一级。\n\n" + "\n".join(rows)
+    )
+
+
+# TS/JS 签名摘要的行规则。只认「顶层」声明（列 0）与「类成员」（恰 2 格缩进且带修饰符）。
+_TS_TOP_RE = re.compile(
+    r"^(?:export\s+)?(?:default\s+)?(?:abstract\s+)?"
+    r"(?P<kind>class|function|async\s+function|interface|type|enum|const|let|var)\s+(?P<name>[A-Za-z_$][\w$]*)"
+)
+_TS_MEMBER_RE = re.compile(
+    r"^  (?P<mods>(?:(?:public|private|protected|static|override|readonly|abstract|get|set|async)\s+)+)"
+    r"(?P<name>[A-Za-z_$][\w$]*)\s*(?:[<(=]|$)"
+)
+# 同一行「@decorator(...) 修饰符 name = ...」：Lit 类字段常见写法
+_TS_DECO_MEMBER_RE = re.compile(
+    r"^  (?P<deco>@[A-Za-z_][\w.]*)\s*(?:\([^)]*\))?\s+"
+    r"(?P<mods>(?:(?:public|private|protected|static|override|readonly)\s+)*)"
+    r"(?P<name>[A-Za-z_$][\w$]*)\s*(?:[<(=]|$)"
+)
+# 无修饰符的类方法：恰 2 格缩进 + name(...) + { ，排除控制流关键字
+_TS_METHOD_RE = re.compile(r"^  (?P<name>[A-Za-z_$][\w$]*)\s*(?:<[^>]*>)?\([^)]*\)\s*(?::\s*[^{;]+)?\{")
+_TS_DECOR_RE = re.compile(r"^  @[A-Za-z_][\w.]*")
+_TS_CONTROL = {"if", "for", "while", "switch", "catch", "return", "else", "do", "try", "with"}
+
+
+def _ts_outline(path: str, lines: list[str], total: int) -> str:
+    """TS/JS 签名摘要：顶层 class/function/interface/type/const + 两格缩进的类成员（方法/访问器/字段）。"""
+    rows: list[str] = []
+    width = len(str(total))
+    pending_deco: list[str] = []
+    pending_member_deco: list[str] = []
+    marks: list[tuple[int, int, str, str]] = []  # (lineno, indent_level, text, deco)
+
+    for i, line in enumerate(lines, 1):
+        m = _TS_TOP_RE.match(line)
+        if m:
+            marks.append((i, 0, f"{m.group('kind')} {m.group('name')}", " ".join(pending_deco)))
+            pending_deco = []
+            pending_member_deco = []
+            continue
+        dm = _TS_DECO_MEMBER_RE.match(line)
+        if dm and dm.group("name") not in _TS_CONTROL:
+            pending_member_deco = []
+            mods = (dm.group("mods") or "").strip()
+            text = f"{mods} {dm.group('name')}" if mods else dm.group("name")
+            marks.append((i, 1, text, dm.group("deco")))
+            continue
+        if _TS_DECOR_RE.match(line):
+            # 单独一行的类成员装饰器（下一行是声明）；只留最近一条
+            pending_member_deco = [line.strip().split("(")[0]]
+            continue
+        mm = _TS_MEMBER_RE.match(line)
+        if not mm:
+            meth = _TS_METHOD_RE.match(line)
+            if meth and meth.group("name") not in _TS_CONTROL:
+                mm = meth
+                mods = ""
+            else:
+                mm = None
+        if mm:
+            deco = " ".join(pending_member_deco)
+            pending_member_deco = []
+            mods = mm.groupdict().get("mods") or ""
+            mods = mods.strip() if isinstance(mods, str) else ""
+            text = f"{mods} {mm.group('name')}" if mods else mm.group("name")
+            # 字段声明只保留名字（不含初始化表达式）；方法/访问器保留修饰符
+            marks.append((i, 1, text, deco))
+            continue
+        if line and not line[0].isspace():
+            pending_deco = [line.strip()] if line.startswith("@") else []
+            if not line.startswith(("/", "}", ")", "]")):
+                pending_member_deco = []
+        elif line.startswith("    ") and pending_member_deco:
+            pending_member_deco = []  # 装饰器后面跟的是多行初始化而不是声明，丢弃
+
+    if not marks:
+        return ""
+    # 行范围：当前标记到下一个同级或更浅标记之前
+    for idx, (ln, lvl, text, deco) in enumerate(marks):
+        end = total
+        for ln2, lvl2, _t, _d in marks[idx + 1 :]:
+            if lvl2 <= lvl:
+                end = ln2 - 1
+                break
+        prefix = f"{str(ln).rjust(width)}  " + ("    " if lvl else "")
+        deco_s = f"{deco} " if deco else ""
+        rows.append(f"{prefix}{deco_s}{text}   (L{ln}–{end})")
+
+    body = "\n".join(rows)
+    if len(body) > CODE_OUTLINE_MAX_WORDS * 6:  # 粗略词→字符
+        return ""
+    return (
+        f"[TypeScript 结构摘要] {path} — {total} 行。未默认整读；按行号用 offset/limit 读取目标符号。"
+        "类成员缩进一级。\n\n" + body
+    )
+
 
 def _md_headings(lines: list[str]) -> list[tuple[int, int, str]]:
     """扫描 ATX 标题行，跳过围栏代码块内的 ``#`` 行。
@@ -741,10 +888,20 @@ def run_read(
         total = len(lines)
 
         # 超长 Markdown 首读（无 offset/limit）→ 结构摘要（见常量注释）
-        if offset is None and limit is None and path.lower().endswith(_MD_EXTS):
-            full_words = sum(_line_equivalence_words(l) for l in lines)
-            if full_words > MD_OUTLINE_THRESHOLD_WORDS:
-                outline = _md_outline(path, lines, total, full_words)
+        if offset is None and limit is None:
+            ext = path.lower().rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] else ""
+            if ext in ("md", "markdown"):
+                full_words = sum(_line_equivalence_words(l) for l in lines)
+                if full_words > MD_OUTLINE_THRESHOLD_WORDS:
+                    outline = _md_outline(path, lines, total, full_words)
+                    if outline:
+                        return outline
+            elif ext == "py" and total > CODE_OUTLINE_THRESHOLD_LINES:
+                outline = _py_outline(path, lines, total)
+                if outline:
+                    return outline
+            elif ext in ("ts", "tsx", "js", "mjs", "cjs", "mts", "cts") and total > CODE_OUTLINE_THRESHOLD_LINES:
+                outline = _ts_outline(path, lines, total)
                 if outline:
                     return outline
 
