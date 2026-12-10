@@ -57,3 +57,11 @@ def test_guidance_pins_whitelist_and_quoting():
     assert "不要写 `graph TD`" in DIAGRAM_GUIDANCE
     assert "相对工作目录" in DIAGRAM_GUIDANCE and "不要用绝对路径" in DIAGRAM_GUIDANCE
     assert "Microsoft YaHei" in DIAGRAM_GUIDANCE  # 中文字体防方块
+    # 主动配图触发条件（原全局 AGENTS.md「回答配图准则」，已整体并入此处）
+    assert "主动" in DIAGRAM_GUIDANCE and "不必等用户要求" in DIAGRAM_GUIDANCE
+    for trigger in ("对比表或分组柱状图", "有分支 / 并行 / 回路", "2 个以上角色", "占比、分布", "概念体系"):
+        assert trigger in DIAGRAM_GUIDANCE, trigger
+    # 不画的情形 + 一图一解释
+    assert "少于 3 个节点" in DIAGRAM_GUIDANCE
+    assert "单纯列举" in DIAGRAM_GUIDANCE and "简单事实" in DIAGRAM_GUIDANCE
+    assert "不要只丢图不解释" in DIAGRAM_GUIDANCE
