@@ -248,6 +248,7 @@ You are a coding agent. Use tools to solve tasks.
             # 提问模式与工具行为同源联动（延迟 import 避免模块级依赖；
             # 每次构建重读 env，改配置下一轮 prompt 生效——同 guard 模式）
             from .core.config import get_ask_mode
+            from .tools.user_interaction import ASK_MAX_QUESTIONS
 
             specific_prompt += (
                 "- Use ask_user_question to request user input when needed\n"
@@ -256,7 +257,8 @@ You are a coding agent. Use tools to solve tasks.
                 specific_prompt += (
                     "- ask_user_question 当前为对话式模式（chat）：提问会作为"
                     "普通消息发送给用户并**结束当前回合**，用户的下一条消息才"
-                    "是答案。因此一次调用把所有待决问题问全（最多 4 问），不要"
+                    "是答案。因此一次调用把所有待决问题问全（最多 "
+                    f"{ASK_MAX_QUESTIONS} 问），不要"
                     "挤牙膏式多轮提问；本回合不要再重复调用提问工具。\n"
                 )
 

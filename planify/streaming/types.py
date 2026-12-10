@@ -204,7 +204,7 @@ class EventEmitter(Protocol):
 
         Args:
             request_id: 请求 ID
-            questions: 结构化问题数组（1-4 问，每问 2-4 选项）
+            questions: 结构化问题数组（1-2 问，每问 2-4 选项）
         """
         await self.emit(
             StreamEvent(

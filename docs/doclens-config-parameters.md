@@ -77,7 +77,7 @@ Agent 工具集与交互行为的开关（planify 层）。
 | `PLANIFY_ENABLED_TOOLS` | 空（全部注册） | 工具白名单（逗号分隔）。GUI 模式下 `ask_user_question` 是唯一用户交互通道，即使漏列也会强制保留 | `planify/tools/registry.py` |
 | `PLANIFY_DISABLED_TOOLS` | 空（不屏蔽） | 工具黑名单（逗号分隔）。与白名单同时设置时黑名单优先（先按白名单保留再剔除） | `planify/tools/registry.py` |
 | `PLANIFY_OUTSIDE_WORKDIR` | `ask` | 外部访问门禁（ADR-0021，仅 GUI 链路）：AI 工具读写工作目录以外路径的处置。`ask` = 弹安全确认卡片（本会话按目录授权，读/写分账）；`allow` = 直接放行；`block` = 直接拦截。子代理/后台线程无交互渠道，未授权一律 block（fail-closed） | `planify/tools/guard.py`、`guard_pipeline.py` |
-| `PLANIFY_ASK_MODE` | `interactive` | 提问模式（ADR-0033）：`interactive` = 弹交互答题卡阻塞等待（300s 超时）；`chat` = 对话式提问（问题作为普通消息送达并结束回合，适合无人值守/移动端）。每次调用重读 env，保存即生效 | `planify/tools/user_interaction.py` |
+| `PLANIFY_ASK_MODE` | `interactive` | 提问模式（ADR-0033）：`interactive` = 弹交互答题卡阻塞等待（300s 超时）；`chat` = 对话式提问（问题作为普通消息送达并结束回合，适合无人值守/移动端）。**两种模式每次均最多 2 问**。每次调用重读 env，保存即生效 | `planify/tools/user_interaction.py` |
 | `PLANIFY_LLM_TRACE` | `0`（关） | LLM 追踪落盘（调试/算缓存命中率）：>0 = 保留天数。每次 LLM 调用的实发请求体与实收原生响应追加到 `{工作目录}/.planify/llm_trace/<日期>-<会话id>.md`。改后需重启 | `planify/core/llm/`（tracer） |
 | `PLANIFY_LLM_TRACE_DIR` | 空（默认 `.planify/llm_trace/`） | LLM trace 输出目录覆盖 | 同上 |
 | `CORTEX_MEMORY_DISABLE` | 空（启用） | 长期记忆整体关停（ADR-0042）：`1`/`true` = 不注入记忆索引、不建库。每次构造 agent 现读，保存即热生效 | `doclens/memory.py` |

@@ -7,13 +7,15 @@
 这些工具需要运行时绑定事件发射器和响应等待器。
 
 ask_user_question 复制 Claude Code AskUserQuestion 的结构化问答方案：
-1-4 个问题一次打包、每问 2-4 个选项（label + description）、单选/多选、
+1-2 个问题一次打包、每问 2-4 个选项（label + description）、单选/多选、
 推荐项首位约定。GUI（web SSE）链路真实交互；旧 ask_user 保留给 TUI/CLI。
+问题数上限两种提问模式统一为 ASK_MAX_QUESTIONS=2（原 4 问过多，2026-12-10
+用户裁决）。
 """
 
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from ..core.config import get_ask_mode
 from ..skills.access_state import get_current_session_id
@@ -21,7 +23,9 @@ from ..skills.access_state import get_current_session_id
 logger = logging.getLogger(__name__)
 
 # 结构化问答常量（与 AskUserQuestion 原版对齐）
-ASK_MAX_QUESTIONS = 4
+# 问题数上限：interactive / chat 两种提问模式统一（原 4 问过多，
+# 2026-12-10 用户裁决）
+ASK_MAX_QUESTIONS = 2
 ASK_MIN_QUESTIONS = 1
 ASK_MAX_OPTIONS = 4
 ASK_MIN_OPTIONS = 2
@@ -73,8 +77,9 @@ def get_ask_user_question_tool() -> Dict[str, Any]:
         "description": (
             "Use this tool ONLY when you are blocked on a decision that is "
             "genually the user's to make: one you cannot resolve from the "
-            "request, the code, or sensible defaults. Package 1-4 related "
-            "questions into a single call to minimize interruptions. For each "
+            "request, the code, or sensible defaults. Package up to "
+            f"{ASK_MAX_QUESTIONS} related questions into a single call to "
+            "minimize interruptions. For each "
             "question provide 2-4 mutually exclusive options (or multi-select "
             "when choices are not exclusive) with a short label and a "
             "description of consequences. If you recommend a specific option, "
@@ -160,7 +165,8 @@ def validate_ask_questions(questions: Any) -> List[Dict[str, Any]]:
         ASK_MIN_QUESTIONS <= len(questions) <= ASK_MAX_QUESTIONS
     ):
         raise ValueError(
-            f"questions must be a list of {ASK_MIN_QUESTIONS}-{ASK_MAX_QUESTIONS} items"
+            f"questions must be a list of "
+            f"{ASK_MIN_QUESTIONS}-{ASK_MAX_QUESTIONS} items"
         )
 
     cleaned: List[Dict[str, Any]] = []

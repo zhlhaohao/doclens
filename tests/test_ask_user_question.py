@@ -18,6 +18,7 @@ from planify.core.config import ASK_MODE_CHAT, ASK_MODE_INTERACTIVE, get_ask_mod
 from planify.core.llm.types import StreamEvent
 from planify.streaming.waiter import GlobalResponseWaiter
 from planify.tools.user_interaction import (
+    ASK_MAX_QUESTIONS,
     ASK_TIMEOUT_SECONDS,
     CHAT_ASK_RESULT_PREFIX,
     format_chat_questions,
@@ -48,9 +49,23 @@ def test_tool_schema_shape():
     assert tool["name"] == "ask_user_question"
     props = tool["input_schema"]["properties"]
     assert "questions" in props
-    assert props["questions"]["maxItems"] == 4
+    assert props["questions"]["maxItems"] == 2
     opt_items = props["questions"]["items"]["properties"]["options"]["items"]
     assert set(opt_items["required"]) == {"label", "description"}
+
+
+def test_question_cap_is_mode_independent(monkeypatch):
+    """问题数上限是单一标准（ASK_MAX_QUESTIONS=2，2026-12-10 裁决：原 4 问
+    过多）：schema 与校验都不随提问模式变化。"""
+    assert ASK_MAX_QUESTIONS == 2
+    for raw in ("interactive", "chat", "cht"):
+        monkeypatch.setenv("PLANIFY_ASK_MODE", raw)
+        tool = get_ask_user_question_tool()
+        assert tool["input_schema"]["properties"]["questions"]["maxItems"] == 2, raw
+        assert "up to 2 related questions" in tool["description"], raw
+        with pytest.raises(ValueError, match="1-2 items"):
+            validate_ask_questions([_valid_question()] * 3)
+        assert len(validate_ask_questions([_valid_question()] * 2)) == 2
 
 
 def test_default_registry_excludes_new_tool():
@@ -80,9 +95,36 @@ def test_validate_ok_multi_questions():
     assert cleaned[1]["multiSelect"] is True
 
 
+def test_validate_chat_mode_caps_at_two_questions(monkeypatch):
+    """chat 模式沿用同一上限：3 问被拒（错误文案带上限 2）。"""
+    monkeypatch.setenv("PLANIFY_ASK_MODE", "chat")
+    with pytest.raises(ValueError, match="1-2 items"):
+        validate_ask_questions([_valid_question()] * 3)
+    assert len(validate_ask_questions([_valid_question()] * 2)) == 2
+
+
+@pytest.mark.asyncio
+async def test_handler_chat_mode_rejects_third_question(monkeypatch):
+    """chat 模式下模型仍按旧习惯发 3 问：handler 以错误字符串回填（不发正文、
+    不断回合），模型可裁到 2 问重试。"""
+    from planify.tools.user_interaction import bind_ask_user_question_handler
+
+    monkeypatch.setenv("PLANIFY_ASK_MODE", "chat")
+    waiter = _fresh_waiter()
+    emitter = _TextStubEmitter()
+    handlers = {}
+    bind_ask_user_question_handler(handlers, emitter, waiter)
+
+    result = await handlers["ask_user_question"](questions=[_valid_question()] * 3)
+
+    assert result.startswith("Error: invalid ask_user_question input")
+    assert emitter.texts == []
+    assert waiter.get_pending_count() == 0
+
+
 @pytest.mark.parametrize("bad,reason", [
     ([], "空列表"),
-    ([_valid_question()] * 5, "超过 4 问"),
+    ([_valid_question()] * 3, "超过 2 问"),
     ("not-a-list", "非列表"),
     ([{"question": "q", "header": "h", "options": "x"}], "options 非列表"),
     ([_valid_question(options=[{"label": "A", "description": "a"}])], "仅 1 选项"),

@@ -155,7 +155,7 @@ Todo nag 插在 tool_result **首位**（:296-299，违反「提醒在 tool_resu
 | 文件/命令 | `bash`、`powershell`、`read_file`、`write_file`、`edit_file` | `safe_path` 防逃逸、危险命令过滤、**120s 超时**（`PLANIFY_SHELL_TIMEOUT`）、50k 字符预算、read 行号 + offset/limit、edit 唯一性校验 + `replace_all`（ADR-0024）；powershell 仅 Windows |
 | 检索 | `grep`、`glob` | **条件注册**（rg 缺失不注册，ADR-0022/0023） |
 | 网页 | `webfetch` | trafilatura → Playwright 降级，含 SSRF 校验（`web_search` 已废弃不注册） |
-| 用户交互 | `ask_user`、`user_confirm`、`ask_user_question` | Claude Code AskUserQuestion 复刻（1-4 问 × 2-4 选项）；chat 模式哨兵 `[waiting-user-reply]`（ADR-0033） |
+| 用户交互 | `ask_user`、`user_confirm`、`ask_user_question` | Claude Code AskUserQuestion 复刻（每次 1-2 问 × 2-4 选项）；chat 模式哨兵 `[waiting-user-reply]`（ADR-0033） |
 | 团队协作 | `spawn_teammate`、`list_teammates`、`send_message`、`read_inbox`、`broadcast` | 委托 TeammateManager + MessageBus |
 | 协议 | `shutdown_request`、`plan_approval`、`idle` | MessageBus 转发；`idle` 恒返回 "Lead does not idle." |
 | 任务板 | `task_create/get/update/list`、`claim_task` | 转发 TaskManager |

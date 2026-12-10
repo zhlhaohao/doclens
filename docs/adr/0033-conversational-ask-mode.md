@@ -94,3 +94,26 @@ interactive）。chat 模式走「断回合」方案：**
   两者必须同步演化。
 - planify 改动需发版（`publish-pypi.ps1 planify`）并提升 doclens 依赖
   下限，否则发行版停在旧版。
+
+## 修订：问题数上限收窄为 2（2026-12-10）
+
+用户实测：对话式提问一次问 4 个问题过多，最多 2 个足够；随即裁决交互式
+提问同样收窄为 2。chat 模式的负担更重——全部问题降维成**一条 Markdown
+正文**，4 问连同选项是一面文字墙，阅读负担重、作答易漏。原第 4 条「问全
+所有待决问题（最多 4 问）」的攒批提示是为压低断回合次数，与可答性权衡后
+收窄。
+
+- `ASK_MAX_QUESTIONS = 2`（`planify/tools/user_interaction.py`）——interactive
+  与 chat **统一一个标准**，不按模式分叉（用户裁决）。
+- **上限三处同源**：工具 schema 的 `maxItems` 与描述文案
+  （`get_ask_user_question_tool` 构建）、handler 入参校验
+  （`validate_ask_questions`）、system prompt 攒批提示
+  （`planify/prompts.py`）都读 `ASK_MAX_QUESTIONS`。
+- **热生效的时间差**：schema 在工具注册时构建（每轮启动 agent）。上限是
+  模块常量、不读 env，故与 `PLANIFY_ASK_MODE` 切换无关；handler 校验与
+  schema 同源，正常不会出现「schema 放行、校验拒绝」。
+- 未做：把上限做成可配置项。用户裁决是固定值 2，暂无第二取值需求。
+- **前端未改**：`<ask-card>` 按收到的 questions 数组渲染，不校验上限；
+  e2e `ask-card.spec.ts` 仍用 4 问语料验证移动端内部滚动——那是组件对
+  任意长度输入的布局契约（门禁确认等其它来源也复用该卡），不受后端上限
+  约束，语料与断言保留。
