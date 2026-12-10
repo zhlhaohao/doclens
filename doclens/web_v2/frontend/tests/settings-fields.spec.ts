@@ -3,11 +3,12 @@ import {
   SETTINGS_FIELDS,
   SETTINGS_TABS,
   SETTINGS_TAB_LABELS,
+  IMPLICIT_DEFAULTS,
 } from "../src/views/settings-fields";
 
 describe("SETTINGS_FIELDS", () => {
-  it("has exactly 21 fields (network + 百度天气 AK + 即梦文生图×4 + 图像自动旋转 + 提问方式 + 外部访问门禁 + 思考深度 + 兜底预检阈值×2 + 工作目录覆盖 + shell 超时/轮数/trace/记忆；模型/搜索参数/兜底清单由预设区块接管)", () => {
-    expect(SETTINGS_FIELDS).toHaveLength(21);
+  it("has exactly 19 fields (network + 百度天气 AK + 即梦文生图×4 + 图像自动旋转 + 提问方式 + 外部访问门禁 + 思考深度 + 工作目录覆盖 + shell 超时/轮数/trace/记忆；模型/搜索参数/兜底清单由预设区块接管，兜底预检阈值不进界面)", () => {
+    expect(SETTINGS_FIELDS).toHaveLength(19);
   });
 
   it("every field has a unique envVar", () => {
@@ -46,7 +47,7 @@ describe("SETTINGS_FIELDS", () => {
     expect(SETTINGS_TABS).toEqual(["ai", "search", "network", "mcp", "skills", "employees", "misc"]);
   });
 
-  it("AI tab has 百度天气 AK + 即梦文生图×4 + 图像自动旋转 + 提问方式 + 外部访问门禁 + 思考深度 + 兜底预检阈值×2 字段 (模型配置/兜底清单由预设区块接管)", () => {
+  it("AI tab has 百度天气 AK + 即梦文生图×4 + 图像自动旋转 + 提问方式 + 外部访问门禁 + 思考深度 字段 (模型配置/兜底清单由预设区块接管；兜底预检阈值不进界面)", () => {
     const ai = SETTINGS_FIELDS.filter((f) => f.tab === "ai");
     expect(ai.map((f) => f.envVar)).toEqual([
       "BAIDU_WEATHER_AK",
@@ -58,9 +59,10 @@ describe("SETTINGS_FIELDS", () => {
       "PLANIFY_ASK_MODE",
       "PLANIFY_OUTSIDE_WORKDIR",
       "PLANIFY_THINKING_DEPTH",
-      "CORTEX_FALLBACK_WINDOW_USED_PCT",
-      "CORTEX_FALLBACK_BALANCE_MIN",
     ]);
+    // 兜底预检阈值不提供界面入口，也不进隐式默认镜像
+    expect(SETTINGS_FIELDS.some((f) => f.envVar.startsWith("CORTEX_FALLBACK_"))).toBe(false);
+    expect(Object.keys(IMPLICIT_DEFAULTS).some((k) => k.startsWith("CORTEX_FALLBACK_"))).toBe(false);
   });
 
   it("search tab has no SETTINGS_FIELDS (由 <search-presets-section> 接管)", () => {
