@@ -16,7 +16,7 @@
     rel="stylesheet"
   />
   <title>Doclens</title>
-  <!-- 应用主题 FOUC 防护（ADR-0043）：同步读 localStorage 先挂 <html data-theme>，
+  <!-- 应用主题 FOUC 防护（ADR-0055）：同步读 localStorage 先挂 <html data-theme>，
        深夜/暖纸用户刷新不闪白帧。必须在应用 CSS/JS 之前执行；与 sw.js 缓存无关
        （HTML 是 network-first）。值域见 utils/app-theme.ts。 -->
   <script>
@@ -30,11 +30,11 @@
        （v1 曾被 App 缓存过错误响应——SPA fallback 返回的 HTML 冒充 JS，URL 不变永远不回源）。
        来源：../cortex/docs/jsbridge/web/jsbridge.js（与 App 内置 assets/webpage/jsbridge.js 同源） -->
   <script src="/jsbridge.js?v=4"></script>
-  <script type="module" crossorigin src="/assets/index.DG0C9Sqp.js"></script>
+  <script type="module" crossorigin src="/assets/index.xLqp6JCx.js"></script>
   <link rel="stylesheet" crossorigin href="/assets/index.BOBJgMm0.css">
 </head>
 <body>
-  <cortex-app></cortex-app>
+  <cortex-app></cortex-app>
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {

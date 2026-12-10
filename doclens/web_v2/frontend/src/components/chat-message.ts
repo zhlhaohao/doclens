@@ -774,14 +774,14 @@ export class ChatMessageEl extends LitElement {
   private _renderCacheMiss() {
     const cm = this.message?.cacheMiss;
     if (!cm) return null;
-    const pct = (cm.hit_ratio * 100).toFixed(1);
+    // 徽标只写结论不写百分比（2026-12-08 用户决策）：命中率数字需要解释
+    // （分母口径 / 残留命中 / 半命中形态），放徽标上反而让人追问「这百分比
+    // 什么意思」。明细（命中/总输入/基线）留在 hover tip 供需要时查看。
     const tip =
       cm.reason === "no_cache_field"
         ? `本轮首次调用未收到缓存字段（cache_read=0）。上一轮末尾总输入 ${cm.baseline_input} tokens。`
-        : `本轮首次调用仅命中 ${cm.cache_read} / ${cm.total_input} tokens（${pct}%），上一轮末尾总输入 ${cm.baseline_input} tokens——前缀缓存已冷，本轮输入按全价重算。`;
-    return html`<div class="cache-miss" title=${tip}><doclens-icon name="zap-off"></doclens-icon>${
-      cm.reason === "no_cache_field" ? "缓存未命中（0%）" : `缓存未命中（${pct}%）`
-    }</div>`;
+        : `本轮首次调用命中 ${cm.cache_read} / ${cm.total_input} tokens，上一轮末尾总输入 ${cm.baseline_input} tokens——前缀缓存已冷，本轮输入按全价重算。`;
+    return html`<div class="cache-miss" title=${tip}><doclens-icon name="zap-off"></doclens-icon>缓存未命中</div>`;
   }
 
   render() {
