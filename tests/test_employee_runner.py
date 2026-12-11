@@ -278,12 +278,37 @@ def test_resolve_tools_allow_deny_forbidden():
     assert "load_skill" not in er.FORBIDDEN_TOOLS
 
 
-def test_assignment_dir_slug_and_collision(tmp_path):
+def test_assignment_dir_hash_and_collision(tmp_path):
+    """目录名 = YYYYMMDD-<sha1 前 6 位>：定长、纯 ASCII、无标点（2026-12-11）。"""
     d1 = er.assignment_dir(tmp_path, "调研", "搜索最新的 agent 技术")
-    assert d1.parent == tmp_path / "调研" and "-搜索最新的-agent-技术" in d1.name
+    assert d1.parent == tmp_path / "调研"
+    stamp, digest = d1.name.split("-")
+    assert stamp.isdigit() and len(stamp) == 8
+    assert len(digest) == er.HASH_LEN and all(c in "0123456789abcdef" for c in digest)
+    # 稳定：同任务同日期 → 同名；碰撞时追加序号
     d1.mkdir(parents=True)
-    assert er.assignment_dir(tmp_path, "调研", "搜索最新的 agent 技术").name.endswith("-2")
-    assert er.slugify("a/b:c*?") == "a-b-c"
+    assert er.assignment_dir(tmp_path, "调研", "搜索最新的 agent 技术").name == f"{d1.name}-2"
+    # 不同任务 → 不同哈希
+    assert er.assignment_dir(tmp_path, "调研", "另一个任务").name != d1.name
+    # 中文标点不再进目录名
+    weird = er.assignment_dir(tmp_path, "调研", "任务：写「竞品分析」（含：标点，与。句号）")
+    assert all(c in "0123456789abcdef" for c in weird.name.split("-")[1])
+    assert er.slugify("a/b:c*?") == "a-b-c"          # 仍可用于人读短名
+
+
+def test_write_task_note_records_original_task(tmp_path):
+    """目录名是哈希 → 任务原文落 _task.md（人打开目录能看出这次要做什么）。"""
+    d = er.assignment_dir(tmp_path, "员工产物/x", "写一份竞品分析：三家对比")
+    d.mkdir(parents=True)
+    er.write_task_note(d, task="写一份竞品分析：三家对比",
+                       employee={"name": "研究员", "id": "e1"},
+                       request_id="competitive-1", origin_scope="session:s1")
+    note = (d / er.TASK_NOTE).read_text(encoding="utf-8")
+    assert "写一份竞品分析：三家对比" in note
+    assert "研究员" in note and "competitive-1" in note and "session:s1" in note
+    # 写失败不抛（目录只读等）——不得阻断派活
+    er.write_task_note(tmp_path / "nope", task="t", employee={}, request_id="r",
+                       origin_scope="s")
 
 
 def test_build_brief_rework_review_order():

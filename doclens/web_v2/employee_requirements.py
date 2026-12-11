@@ -25,6 +25,9 @@ FLEX_TOLERANCE = 0.10
 #: 不计入字数与章节的产物目录子目录（临时文件、下载的论文工作副本）
 EXCLUDED_SUBDIRS: frozenset[str] = frozenset({"tmp", "论文"})
 
+#: 产物目录内的宿主元数据文件（不参与计数）——目录名是任务哈希，任务原文写在这里
+EXCLUDED_FILES: frozenset[str] = frozenset({"_task.md"})
+
 #: 可直接按文本读的扩展名
 TEXT_EXTS: frozenset[str] = frozenset({".md", ".markdown", ".txt", ".rst"})
 
@@ -242,9 +245,12 @@ def collect_files(artifact_dir: Path, workdir: Path, declared: Optional[list[str
             return
         if rp.is_dir():
             for q in sorted(rp.rglob("*")):
-                if q.is_file() and not any(part in EXCLUDED_SUBDIRS for part in q.relative_to(rp).parts):
+                if (q.is_file() and q.name not in EXCLUDED_FILES
+                        and not any(part in EXCLUDED_SUBDIRS for part in q.relative_to(rp).parts)):
                     _add(q)
             return
+        if rp.name in EXCLUDED_FILES:
+            return                                  # 宿主元数据（_task.md）不计入字数/章节
         if not any(part in EXCLUDED_SUBDIRS for part in rp.parts):
             seen.add(rp)
             files.append(rp)

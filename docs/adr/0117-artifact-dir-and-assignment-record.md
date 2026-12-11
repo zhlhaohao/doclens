@@ -94,3 +94,22 @@ MCP 工具全部视为可写（保守计，:291-293 的 `is_writing_tool`）。
 - **验证**：`tests/test_employee_runner.py`、`tests/test_employee_requirements.py`、
   `tests/test_employee_orchestration.py`。
   **`assignment_record.json` 的 schema 与字段无专门测试**。
+
+## 修订（2026-12-11）：目录名改为日期 + 任务哈希
+
+**原文**：`<artifact_root>/<YYYYMMDD>-<slug>`，slug 保留 CJK、截断 40 字符。
+
+**实测问题**（本机 28 个产物目录）：全部 48–51 字符，26 个含中文标点
+（`：，。（）「」`），且 40 字符截断总落在句子中间——`20261205-调研「AI-agent-的多智能体
+协作框架」现状，写一份调研报告。要求：报告不少-2`，可读性等于没有。中文标点进路径还会
+拖累正则（参考资料提取）、URL 编码、shell 引用。
+
+**决策**：目录名 = `<artifact_root>/<YYYYMMDD>-<sha1(task)[:6]>`，定长 15 字符、纯 `[0-9a-f]`。
+唯一性由哈希保证，同日同任务重复派活才追加 `-2`/`-3`。
+
+**语义改由文件承载**：任务原文写入产物目录的 `_task.md`（员工 / request_id / 来源会话 /
+开始时间 / 任务全文）。该文件是宿主元数据，**不参与字数与章节计数**
+（`employee_requirements.EXCLUDED_FILES`）。
+
+**并存**：旧目录（`YYYYMMDD-中文…`）与新目录同时存在，扫描逻辑都按 `YYYYMMDD-` 前缀，
+无需迁移。`slugify()` 保留但不再用于建目录（仅人读短名场合）。

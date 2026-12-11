@@ -29,6 +29,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -122,6 +123,12 @@ KNOWN_BUILTIN_TOOLS: frozenset[str] = frozenset({
 
 #: 产物目录内的临时文件子目录
 SCRATCH_SUBDIR = "tmp"
+
+#: 产物目录内的任务原文文件名（目录名是哈希，语义在这份文件里）
+TASK_NOTE = "_task.md"
+
+#: 产物目录名的任务哈希长度（sha1 前 N 位十六进制）
+HASH_LEN = 6
 
 #: 内置 arXiv MCP 的下载类工具（参数级写入边界）：``output_dir`` 缺省或越界时
 #: 强制指向产物目录——MCP 工具在独立子进程写文件，handler 层拦不住，只能管参数。
@@ -303,7 +310,11 @@ def is_writing_tool(name: str) -> bool:
 
 
 def slugify(text: str, max_len: int = _SLUG_MAX) -> str:
-    """任务文本 → 目录安全 slug（保留 CJK；去路径非法字符；空则 fallback）。"""
+    """任务文本 → 目录安全 slug（保留 CJK；去路径非法字符；空则 fallback）。
+
+    **产物目录已改用哈希命名**（见 :func:`assignment_dir`），本函数保留给
+    需要人读短名的场合（如派活卡标题、日志）。不再用于建目录。
+    """
     s = re.sub(r"[\\/:*?\"<>|\r\n\t]+", " ", text).strip()
     s = re.sub(r"\s+", "-", s)
     s = s[:max_len].strip("-_ ")
@@ -312,16 +323,59 @@ def slugify(text: str, max_len: int = _SLUG_MAX) -> str:
 
 def assignment_dir(workdir: Path, artifact_root: str, task: str,
                    now: Optional[datetime] = None) -> Path:
-    """产物目录 = <产物路径>/<YYYYMMDD>-<slug>（绝对路径）；重名时追加 -2/-3。"""
+    """产物目录 = ``<artifact_root>/<YYYYMMDD>-<hash6>``（绝对路径）。
+
+    2026-12-11 改为**日期 + 任务哈希**（原为「日期 + 任务文本 slug 截断」）：
+
+    - 旧形态的 slug 保留中文与中文标点、固定顶格 40 字符，实测 28 个目录
+      全部 48–51 字符且 26 个含 ``：，。（）「」``——路径进正则（参考资料提取）、
+      URL、shell 时都要转义，截断还总落在句子中间（``…要求：报告不少``）。
+    - 哈希取任务文本的 ``sha1`` 前 6 位十六进制：纯 ``[0-9a-f]``，无标点无空格，
+      定长。唯一性由哈希保证；**碰撞时**（同日同任务重复派活）才追加 ``-2``/``-3``。
+    - 任务原文写到产物目录的 ``TASK_NOTE``（``_task.md``），由调用方在 mkdir 后写入
+      ——目录名不再承载语义，语义在文件里。
+
+    旧目录（``YYYYMMDD-中文…``）不受影响：两种形态并存，扫描逻辑都按 ``YYYYMMDD-`` 前缀。
+    """
     root = Path(artifact_root)
     root = root if root.is_absolute() else workdir / root
     stamp = (now or datetime.now()).strftime("%Y%m%d")
-    base = root / f"{stamp}-{slugify(task)}"
+    digest = hashlib.sha1((task or "").encode("utf-8")).hexdigest()[:HASH_LEN]
+    base = root / f"{stamp}-{digest}"
     candidate, n = base, 2
     while candidate.exists():
         candidate = base.with_name(f"{base.name}-{n}")
         n += 1
     return candidate
+
+
+def task_note_path(artifact_dir: Path) -> Path:
+    """产物目录内的任务原文文件路径（``_task.md``）。"""
+    return artifact_dir / TASK_NOTE
+
+
+def write_task_note(artifact_dir: Path, *, task: str, employee: dict,
+                    request_id: str, origin_scope: str,
+                    now: Optional[datetime] = None) -> None:
+    """把任务原文写进产物目录（``_task.md``）。
+
+    目录名是哈希，语义在这里：任务全文、员工、派活键、来源会话、开始时间。
+    失败不抛——写不进去不影响派活本身（正文与留档里都有任务）。
+    """
+    stamp = (now or datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
+    body = (
+        f"# 派活任务原文\n\n"
+        f"- 员工：{employee.get('name', '')}（{employee.get('id', '')}）\n"
+        f"- request_id：{request_id}\n"
+        f"- 来源会话：{origin_scope}\n"
+        f"- 开始时间：{stamp}\n"
+        f"- 产物目录：{artifact_dir.name}\n\n"
+        f"## 任务\n\n{(task or '').strip()}\n"
+    )
+    try:
+        task_note_path(artifact_dir).write_text(body, encoding="utf-8")
+    except OSError as e:  # noqa: BLE001
+        logger.warning("写任务原文失败 %s: %s", artifact_dir, e)
 
 
 def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
@@ -2134,6 +2188,9 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
         artifact_dir = assignment_dir(workdir, employee["artifact_root"], task)
         artifact_dir.mkdir(parents=True, exist_ok=True)
         (artifact_dir / SCRATCH_SUBDIR).mkdir(exist_ok=True)
+        # 目录名是任务哈希：任务原文落 _task.md，人打开目录能看到这次要做什么
+        write_task_note(artifact_dir, task=task, employee=employee,
+                        request_id=request_id, origin_scope=origin_scope)
         has_template = False
         if mode != MODE_REVIEW_FIRST:
             try:

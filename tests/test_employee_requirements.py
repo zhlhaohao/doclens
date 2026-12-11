@@ -450,3 +450,21 @@ def test_review_payload_roundtrip_measures():
     assert p["measures"] == m and p["raw_score"] == 95 and p["score"] == 89
     # 旧事件无 measures/raw_score → 前端按缺省处理（payload 里显式 None）
     assert er.ReviewResult(90, True).to_payload(1, 90)["measures"] is None
+
+
+def test_task_note_excluded_from_counting(tmp_path):
+    """产物目录里的 _task.md（任务原文）不参与字数/章节计数。
+
+    目录名改成任务哈希后，任务原文落 _task.md；它是宿主元数据不是交付物，
+    计入字数会让「不少于 N 字」凭空多出几百字。
+    """
+    art = tmp_path / "员工产物" / "x" / "20261211-abc123"
+    art.mkdir(parents=True)
+    (art / "tmp").mkdir()
+    (art / "_task.md").write_text("# 派活任务原文\n\n" + "任务" * 300, encoding="utf-8")
+    (art / "报告.md").write_text("字" * 500, encoding="utf-8")
+    files = rq.collect_files(art, tmp_path, None)
+    assert [f.name for f in files] == ["报告.md"]
+    m = rq.measure(art, tmp_path, [R("length", lo=300, quote="不少于 300 字")],
+                   declared=None, tool_calls=[])
+    assert m.length["cjk"] == 500
