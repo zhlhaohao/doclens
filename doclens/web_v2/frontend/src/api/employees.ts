@@ -50,12 +50,6 @@ export interface SkillCatalogItem {
   description: string;
 }
 
-export interface DispatchResult {
-  session_id: string;
-  employee_id: string;
-  artifact_dir: string;
-}
-
 export interface RunInfo {
   session_id: string;
   started_at: string;
@@ -162,13 +156,6 @@ export interface AssignmentEndEvent {
   employee_id: string | null;
   tokens_spent?: number;
   token_budget?: number;
-}
-
-export async function dispatchEmployee(id: string, task: string): Promise<DispatchResult> {
-  return request<DispatchResult>(`/api/employees/${encodeURIComponent(id)}/dispatch`, {
-    method: "POST",
-    json: { task },
-  });
 }
 
 /** 派活状态投影（ADR-0068 派活卡轮询用）：get_assignment 服务语义。 */

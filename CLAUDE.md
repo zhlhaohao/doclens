@@ -64,7 +64,7 @@ python -m playwright install chromium --only-shell   # webfetch 二级降级需�
 doclens/                          # 业务宿主：分层见「模块边界」
 ├── web_v2/                       # Web UI
 │   ├── app.py · deps.py          # FastAPI 应用与依赖注入
-│   ├── api/                      # 路由：search / preview(+assets/mutations/synth/common) / grep / chat / sessions / status / config / presets / auth / diary / git / mcp / skills / vision / translate / workdir / files(+browse) / employees(+internal_employees) / ask / pst / reindex / watch / image_compress / probe_jimeng；_chat_* / _grouping / _pathutil / _auto_rotate 为内部模块
+│   ├── api/                      # 路由：search / preview(+assets/mutations/synth/common) / grep / chat / sessions / status / config / presets / auth / diary / git / mcp / skills / vision / translate / workdir / files(+browse) / employees / ask / pst / reindex / watch / image_compress / probe_jimeng；_chat_* / _grouping / _pathutil / _auto_rotate 为内部模块
 │   ├── models/                   # Pydantic 请求/响应模型（ask/auth/chat/config/diary/employee/files/git/mcp_server/preset/preview/pst/search/session/skill/vision）
 │   ├── references.py · refs_{curator,parser}.py   # 引用解析（**`refs_retry.py` 已退化为单常量 `FALLBACK_TOAST`**，原重试逻辑在 AP-26 删除；策展三路见 ADR-0107）
 │   ├── auth_{gate,middleware,challenge,credentials,password,rate_limit}.py · swap_middleware.py
@@ -78,7 +78,6 @@ doclens/                          # 业务宿主：分层见「模块边界」
 ├── tui/                          # 终端界面（Textual）：app.py · commands.py · command_registry.py · theme.py · renderers/ · widgets/——**已过时不再维护**；其中搜索与对话功能已过时不再维护
 ├── skills/                       # 内置技能源（21 个：anti-patterns / ask-files / caveman / code-explain / deep-read / ego-remote / employee-orchestrator / gen-readme / ignore_rules / knowledge_base / megacave / memory-audit / open-window / paper-writing-pipeline / plan / rag-bench / release / repo-wiki / slides-gen / ultracave / wiki-maintain）——**无 book-to-skill 目录**（已由 deep-read 取代）
 ├── employee_presets/             # 数字员工预置 **7 个**：researcher / code-fixer / paperbanana / social-media / literature-reviewer / outline-planner / paper-writer（各含 employee.json + skills/；**整目录未接线、不被任何代码加载**，见 ADR-0116）
-├── employees/                    # 员工独立入口（server.py · __main__.py）
 ├── arxiv/ · jimeng/ · mailer/ · vendor_pdf2zh/   # MCP 服务与内置第三方（arXiv 下载 / 即梦生图 / SMTP 发信 / PDF 翻译）
 ├── config.py · cortex_cli.py · __main__.py · runtime_info.py · worker_lifecycle.py   # cortex_cli 的离线子命令（`search` / `read_document` / `ai` / `index`）**均已过时不再维护**，只有 `gui` 仍在用
 ├── index_manager.py · index_probe.py · file_watcher.py · event_bus.py · events.py · search_targets.py · formatting.py
@@ -103,7 +102,7 @@ doclens 决策索引（ADR）：
 - 引用与搜索：0107（策展三路 A1/A2/A3）· 0114（宿主五因子重排 / fts 取文档最大值 / 降级链）· 0045（按文件分组）· 0090（引擎三模式）
 - 前端：0123（架构骨架 / hash 路由 / keep-alive / 极简 store）· 0121（md 渲染管线与 XSS 边界）· 0122（API 客户端两套约定与 401 盲区）· 0124（登录态与守卫 fail-open）· 0125（PDF 适配三件 + pdf-compat）· 0126（构建即交付 / SW 缓存）· 0127（轮询体系）· 0128（JSBridge）· 0129（手势阈值与让渡）· 0130（断点与移动端）· 0131（测试体系与三项守卫缺口）· 0132（滚动锚点与书签）
 - 前端样式与层叠：0109（z-index 五档 AP-4）· 0110（`<c-dialog>` top-layer AP-3）· 0111（预览 overlay 与全屏两个陷阱）· 0112（Shoelace 弃用）· 0113（SSE 事件契约 / token 缓冲 / cache_miss）· 0055（主题包）· 0046（CodeMirror）· 0031/0036/0029（预览）· 0016（技能直发）· 0034（对话图片）· 0032（服务端分词）· 0030（diary 守卫）· 0041（深读面板）
-- 数字员工：0116（派活并发与失败语义）· 0117（产物目录与实验留档）· 0119（度量细节与幂等键）· 0101（独立交卷回合）· 0070 · 0065 · 0071 · 0072 · 0063 · 0067 · 0068 · 0069 · 0073
+- 数字员工：**0133（派活唯一入口 = 编排技能；可数要求由编排者提取、用户确认后传 requirements，宿主不解析 task）** · 0116（派活并发与失败语义）· 0117（产物目录与实验留档）· 0119（度量细节与幂等键）· 0101（独立交卷回合）· 0070 · 0065 · 0071 · 0072（度量口径仍有效，解析层已废）· 0063 · 0067 · 0068 · 0069（stdio 暴露面，已作废）· 0073
 - 技能：0120（安装 zip bomb 双上限 / 换名原子性 / 删除顺序 AP-38）· 0015 · 0041 · 0078
 - 索引宿主侧：0115（file_watcher 七项可靠性修复）· 0018 · 0019 · 0020 · 0088（索引咨询锁）
 - 记忆/日记/Git：0042（纯纪律记忆）· 0007/0008/0030（日记）· 0006（git ours-wins）
@@ -182,7 +181,7 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 | planify 工具层（`tools/**`） | `pytest tests/test_grep_tool.py tests/test_glob_tool.py tests/test_basic_read_edit.py tests/test_guard.py tests/test_guard_pipeline.py tests/test_process_guard.py tests/test_tool_blacklist.py tests/test_tool_whitelist.py tests/test_tool_translator.py tests/test_tool_round_budget.py tests/test_tool_duplicate_names.py tests/test_file_tasks_update_guard.py -q` |
 | planify 流式互斥/子代理/后台（`streaming/interjection`、`subagent/`、`managers/`、`tools/baidu_weather`） | `pytest tests/test_interjection.py tests/test_subagent_tools.py tests/test_subagent_round_budget.py tests/test_teammate_manager.py tests/test_background_tree_kill.py tests/test_shell_tree_kill.py tests/test_shell_timeout.py tests/test_ask_user_question.py -q` |
 | planify LLM 健壮性（`core/llm/` 重试/超时/trace、`core/logging_*`） | `pytest tests/test_llm_retry.py tests/test_llm_timeouts.py tests/test_llm_trace.py tests/test_anthropic_stream_close.py tests/test_logging_capture.py tests/test_cleanup_messages.py tests/test_readback_loop.py -q` |
-| 数字员工（`employee_*`、`employees_store.py`、`api/{employees,internal_employees}.py`、`employees/server.py`） | `pytest tests/test_employee_runner.py tests/test_employee_orchestration.py tests/test_employee_requirements.py tests/test_employees_api.py tests/test_employees_stdio_mcp.py -q` |
+| 数字员工（`employee_*`、`employees_store.py`、`api/employees.py`） | `pytest tests/test_employee_runner.py tests/test_employee_orchestration.py tests/test_employee_requirements.py tests/test_employees_api.py -q` |
 | 会话/对话（`sessions_store.py`、`api/{chat,sessions}.py`） | `pytest tests/test_chat_disconnect.py tests/test_session_export_import.py tests/test_sessions_store_history.py tests/test_rewind.py tests/test_sessions_conn_lifecycle.py tests/test_sessions_ts_normalization.py tests/test_session_search.py tests/test_session_duplicate.py tests/test_session_detail_window.py tests/test_session_append_api.py tests/test_session_delete_stops_agent.py tests/test_manual_compact_api.py tests/test_turn_extensions.py tests/test_session_backup.py tests/test_chat_usage_event.py -q` |
 | 技能引文/引用解析（`skill_refs.py`、`references.py`、`refs_*.py`） | `pytest tests/test_skill_refs.py tests/test_refs_curator.py -q` |
 | 兜底模型（`fallback_resolver.py`、`api/_chat_*`） | `pytest tests/test_fallback_resolver.py tests/test_fallback_switch.py -q` |

@@ -1,8 +1,14 @@
 # 数字员工 MCP 暴露面收敛为 stdio
 
 ---
-status: accepted
+status: superseded（ADR-0133：stdio server 与 /api/internal 内部通道整体移除，数字员工不再对外暴露派活接口）
 ---
+
+> **修订（2026-12-11，ADR-0133）**：`python -m doclens.employees` stdio server、
+> `doclens/web_v2/api/internal_employees.py` 及 `/api/internal` 的登录闸门豁免**已全部删除**。
+> 派活的唯一入口是主会话编排技能；没有用户在场的外部客户端无法承担「确认可数要求」的义务，
+> 故不再提供对外派活能力。`doclens/runtime_info.py`（实例注册表）保留，当前无进程内消费方。
+> 本篇仅作历史记录。
 
 数字员工的对外 MCP 暴露面只有 **stdio**（`python -m doclens.employees`），**不经网络端口**。原挂在 HTTP MCP server（`doclens/mcp_server.py`，Streamable HTTP）上的 5 个员工工具（`list_employees` / `dispatch_employee` / `get_assignment` / `wait_assignment` / `stop_assignment`）已移除。
 

@@ -14,10 +14,6 @@ from doclens.web_v2.auth_gate import COOKIE_MAX_AGE, COOKIE_NAME, SESSION_TTL_HO
 
 _EXEMPT_PATHS = frozenset({"/api/health"})
 _EXEMPT_PREFIXES = ("/api/auth",)
-#: 内部通道（ADR-0069）：数字员工 stdio 桥 → GUI 的转发落点。走**环回来源**
-#: 判定（``internal_employees._assert_loopback``），不走 cookie 会话——
-#: 桥是本机子进程，没有浏览器会话可带。
-_INTERNAL_PREFIX = "/api/internal"
 
 
 def _set_auth_cookie(response, token: str) -> None:
@@ -45,9 +41,6 @@ def register_auth_middleware(app: FastAPI) -> None:
             return await call_next(request)
         # 2) 豁免路径
         if path in _EXEMPT_PATHS or path.startswith(_EXEMPT_PREFIXES):
-            return await call_next(request)
-        # 2b) 内部通道：环回来源才放行（handler 内逐请求判来源 IP）
-        if path.startswith(_INTERNAL_PREFIX):
             return await call_next(request)
         # 3) 生效条件（逐请求判定：请求来源 IP 非环回 且 已设密码）
         client_ip = request.client.host if request.client else None

@@ -24,12 +24,35 @@ def tool_definitions() -> list[dict]:
             "description": (
                 "异步派活给一个数字员工，立即返回 assignment_id。每次派活对应独立员工会话。"
                 "同一来源会话中 request_id 是幂等键；真正重做须换新键。"
+                "requirements 必填：你从用户原话提取并经 ask_user_question 确认的可数要求"
+                "（字数 / 章节 / 检索量 / 图数）；无可数要求传 []。宿主按它确定性度量，"
+                "不再解析 task 文本——确认什么就度量什么。"
             ),
             "input_schema": {"type": "object", "properties": {
                 "employee_id": {"type": "string"},
                 "task": {"type": "string", "description": "完整任务、输入材料、预期交付物及质量要求"},
                 "request_id": {"type": "string", "description": "稳定且唯一的逻辑步骤键，如 research-1"},
-            }, "required": ["employee_id", "task", "request_id"]},
+                "requirements": {
+                    "type": "array",
+                    "description": "已与用户确认的可数要求清单；[] = 无可数要求",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {"type": "string", "enum": ["length", "sections", "sources", "figures"]},
+                            "tier": {"type": "string", "enum": ["strict", "flex", "vague"]},
+                            "min": {"type": "integer", "minimum": 0,
+                                    "description": "下限；无下限省略或 null"},
+                            "max": {"type": "integer", "minimum": 0,
+                                    "description": "上限；无上限省略或 null"},
+                            "unit": {"type": "string",
+                                     "description": "length: chars|words；sources: arxiv|web|any；"
+                                                    "sections/figures 可省略"},
+                            "quote": {"type": "string", "description": "用户原话片段（必填，用于审计）"},
+                        },
+                        "required": ["kind", "tier", "quote"],
+                    },
+                },
+            }, "required": ["employee_id", "task", "request_id", "requirements"]},
         },
         {
             "name": "get_assignment",
@@ -78,10 +101,11 @@ def bind_handlers(handlers: dict[str, Callable], session_id: str) -> None:
     async def list_employees():
         return await _call(employee_service.list_employees)
 
-    async def dispatch(employee_id: str, task: str, request_id: str):
+    async def dispatch(employee_id: str, task: str, request_id: str, requirements: Any = None):
         return await _call(
             employee_service.dispatch_employee, employee_id, task,
             request_id=request_id, origin_scope=f"session:{session_id}",
+            requirements=requirements,
         )
 
     async def get_assignment(assignment_id: str):

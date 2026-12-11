@@ -102,11 +102,22 @@ def find_assignment(scope: str, request_id: str) -> Optional[dict]:
 
 async def dispatch_employee(
     employee_id: str, task: str, *, request_id: str, origin_scope: str,
+    requirements: Any = None,
 ) -> dict:
-    """在调用方事件循环上异步受理；同步预处理不阻塞 ASGI loop。"""
+    """在调用方事件循环上异步受理；同步预处理不阻塞 ASGI loop。
+
+    ``requirements``：编排者提取并经用户确认的可数要求（ADR-0133，必填；无可数要求
+    传 ``[]``）。结构校验在 ``runner.prepare_dispatch`` 内完成，不合法抛
+    ``REQUIREMENTS_INVALID``——不建目录、不建会话。
+    """
     key = _request_key(request_id)
     if not origin_scope:
         raise runner.DispatchError("缺少派活来源作用域", "ORIGIN_REQUIRED", 400)
+    if requirements is None:
+        raise runner.DispatchError(
+            "缺少可数要求：派活须经编排技能提取并与用户确认后传入 requirements（无可数要求传 []）",
+            "REQUIREMENTS_INVALID", 400,
+        )
     with _dispatch_locks_guard:
         lock = _dispatch_locks.setdefault((origin_scope, key), asyncio.Lock())
     async with lock:
@@ -116,7 +127,9 @@ async def dispatch_employee(
         emp = await asyncio.to_thread(employees_store.get_employee, employee_id)
         _validate_employee(emp)
         # 预处理在 worker 线程；只有 runner.dispatch 的 task 创建回到调用方 loop。
-        prepared = await asyncio.to_thread(runner.prepare_dispatch, emp, task, origin_scope, key)
+        prepared = await asyncio.to_thread(
+            runner.prepare_dispatch, emp, task, origin_scope, key, requirements=requirements,
+        )
         result = runner.start_prepared_dispatch(prepared)
         return {
             "assignment_id": result["session_id"], "session_id": result["session_id"],

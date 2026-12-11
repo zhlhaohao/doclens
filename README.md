@@ -165,19 +165,9 @@ doclens
 
 绝大多数设置在 **设置页**里点鼠标就能改，改完即时生效。设置页有六个分区：**模型 / 搜索 / 网络 / MCP / 技能 / 其它**。
 
-### 数字员工：只走 stdio，不走网络
+### 数字员工：只在对话里经编排技能派活
 
-数字员工（自驱产出并评审交付物的工作单元）通过 **stdio MCP** 暴露给外部 MCP 客户端（ADR-0069）：
-
-```bash
-claude mcp add --transport stdio doclens-employees -- python -m doclens.employees
-```
-
-暴露五个工具：`list_employees` / `dispatch_employee` / `get_assignment` / `wait_assignment` / `stop_assignment`。
-
-- **不开网络端口**。stdio server 不绑定任何端口，由 MCP 客户端在本地拉起。
-- **派活仍在 GUI 内执行**。stdio 进程只是薄桥接，转发给正在运行的 GUI 实例。
-- **GUI 必须在运行**。没有运行实例时，工具返回明确的 `NO_GUI_INSTANCE` 错误。
+数字员工（自驱产出并评审交付物的工作单元）**没有对外派活接口**（ADR-0133）：不提供 MCP server、没有 HTTP 派活端点。派活的唯一入口是对话主会话里的 **员工编排技能**——在对话里说「让 X 员工做 Y」，编排者会从你的原话提取字数 / 章节 / 检索量 / 图数等可数要求，**向你确认后**再派活；宿主按确认过的清单度量。
 
 也可以直接编辑 `.env`（从工作目录读）：
 

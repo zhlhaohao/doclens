@@ -7,10 +7,10 @@
 |---|---|
 | 独立实体 + 「工作 → 评审 → 返工」循环 | 0063 预加载技能与工具授权 / 0064 minimal 基础提示 / 0065 评审为同会话回合 / **0070 总纲** |
 | 先评后做（预检 → 修复 → 复审） | 0071 |
-| 主会话编排（五工具串并行派活） | 0067 |
+| 主会话编排（五工具串并行派活） | 0067 · **0133（派活唯一入口 = 编排技能；可数要求由编排者提取并经用户确认）** |
 | 派活归属呈现（派活卡 / 面包屑 / 历史子行） | 0068（含表达式索引踩坑） |
-| 任务明示要求宿主度量（字数 / 章节 / 检索量 / 图表） | 0072 |
-| 员工对外 MCP 仅 stdio | 0069 |
+| 任务明示要求宿主度量（字数 / 章节 / 检索量 / 图表） | 0072（解析层已被 0133 取代：宿主只校验与度量） |
+| 员工对外 MCP 仅 stdio | 0069（**已作废**：stdio server 与内部通道随 0133 移除） |
 
 ## 模块地图
 
@@ -19,14 +19,15 @@ doclens/web_v2/
 ├── employee_runner.py        派活执行：_TurnRunner（work/review 回合）/ _loop / dispatch / prepare_dispatch / start_prepared_dispatch
 │                             纯函数层：resolve_tools · build_brief · build_system_extra · build_review_order · build_fix_order
 │                             build_rework_order · bind_write_boundary · internal_skill_loader
-├── employee_service.py       统一服务：主会话工具与对外 MCP 共用；归属投影 _origin_ref / _assignment_fact /
+├── employee_service.py       统一服务（主会话工具 / HTTP 查询与停止共用）；归属投影 _origin_ref / _assignment_fact /
 │                             enrich_session_list / enrich_session_detail
-├── employee_tools.py         主会话五工具：list_employees / dispatch_employee / get_assignment / wait_assignment / stop_assignment
+├── employee_tools.py         主会话五工具：list_employees / dispatch_employee(requirements 必填) / get_assignment / wait_assignment / stop_assignment
 ├── employee_chat_extension.py 会话级扩展：回合结束级联停止、orchestration_notice、_SubmitDeliveryCatcher
-├── employee_requirements.py  任务明示要求：parse_requirements / _normalize_cn_numerals / measure / heading_tree / count_sources / figures
+├── employee_requirements.py  任务明示要求：validate_requirements（结构校验）/ measure / heading_tree / count_sources / figures
+│                             ——不解析任务文本（ADR-0133）；语义理解在 employee-orchestrator 技能
 ├── employees_store.py        员工配置读写；internal_skills_dir() / internal_skill_names() / _decorate（派生 skills_missing）
 ├── models/employee.py        Employee 模型：work_mode / review_scope / token_budget / review_tool_rounds / tools_allow / tools_deny / skills_allow
-├── api/employees.py          CRUD；api/internal_employees.py 内部技能
+├── api/employees.py          CRUD + 派活查询 / 停止（无派活端点，ADR-0133）
 └── chat_runner.py            attach_emitter / detach_emitter（派活会话思考流）
 
 doclens/employee_presets/     预置员工模板（researcher / code-fixer / paperbanana / …）——整目录未接线，见 ADR-0116
@@ -37,9 +38,13 @@ frontend/src/
 ├── components/review-card.ts          评审卡：checks / 宿主度量区 / 预检徽标 / order·rework 折叠
 ├── components/assignment-card.ts      派活卡 + utils/assignment-cards.ts
 ├── views/chat-timeline.ts             摘出 <review-order> <rework-order> <pre-review-order> <fix-order> 挂到对应卡片
-├── views/chat-view.ts                 _assignmentPollTimer / _syncAssignmentPoll / _origin 面包屑 / _renderEmployeeBar
+├── views/chat-view.ts                 _assignmentPollTimer / _syncAssignmentPoll / _origin 面包屑
 └── utils/chat-history-controller.ts   有归属且未加星的派活会话折叠为子行
 ```
+
+**派活入口只有一处**（ADR-0133）：主会话加载 `employee-orchestrator` 后注入的 `dispatch_employee`。
+前端「选择员工…」直派、`POST /employees/{id}/dispatch`、`python -m doclens.employees` stdio server、
+`/api/internal/*` 内部通道**均已移除**。新增派活入口须先修订 ADR-0133。
 
 ## 踩坑清单
 

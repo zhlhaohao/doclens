@@ -189,20 +189,6 @@ class EmployeeListResponse(BaseModel):
     employees: list[Employee]
 
 
-class EmployeeDispatchRequest(BaseModel):
-    """派活：一句话任务。"""
-
-    task: str = Field(..., min_length=1, max_length=4000, description="一句话任务（可点名白名单内的技能）")
-
-
-class EmployeeDispatchResponse(BaseModel):
-    """派活已受理：返回新建的派活会话。"""
-
-    session_id: str
-    employee_id: str
-    artifact_dir: str
-
-
 class EmployeeRunInfo(BaseModel):
     """某员工当前进行中的派活（用于「同员工串行」提示与前端跳转）。"""
 

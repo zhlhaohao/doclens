@@ -195,11 +195,13 @@ def _fake_world(tmp_path: Path, monkeypatch, *, score_plan: list, usage_per_turn
     return SimpleNamespace(store=store, state=state, artifact_dir=artifact_dir, workdir=workdir, seen=seen)
 
 
-async def _run_loop(world, cfg, task="写周报"):
+async def _run_loop(world, cfg, task="写周报", requirements=None):
     brief = er.build_brief(task, world.artifact_dir, False, 90, "三节齐全", 3)
     world.store.ensure_message_user(world.state.session_id, brief)
-    extra = er.build_system_extra("你是周报撰写员。", world.workdir, world.artifact_dir, ["work-a"])
-    await er._loop(world.state, cfg, task, brief, extra)
+    reqs = er.reqs.validate_requirements(requirements if requirements is not None else [])
+    extra = er.build_system_extra("你是周报撰写员。", world.workdir, world.artifact_dir, ["work-a"],
+                                  requirements=reqs)
+    await er._loop(world.state, cfg, task, brief, extra, requirements=reqs)
 
 
 def _events(store, sid, kind):
@@ -593,10 +595,85 @@ def test_mark_interrupted_on_startup(tmp_path, monkeypatch):
 def test_dispatch_rejects_missing_internal_skill(tmp_path, monkeypatch):
     w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
     with pytest.raises(er.DispatchError) as ei:
-        er.dispatch(_emp(skills_allow=["work-a", "ghost"]), "写周报")
+        er.dispatch(_emp(skills_allow=["work-a", "ghost"]), "写周报", requirements=[])
     assert ei.value.code == "SKILL_MISSING" and "ghost" in str(ei.value)
     with pytest.raises(er.DispatchError):
-        er.dispatch(_emp(review_skill=""), "写周报")
+        er.dispatch(_emp(review_skill=""), "写周报", requirements=[])
+
+
+def test_dispatch_requires_confirmed_requirements(tmp_path, monkeypatch):
+    """ADR-0133：requirements 必填——缺失 / 结构不合法一律拒绝，且不留副作用。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    root = w.workdir / "周报"
+    before_dirs = sorted(p.name for p in root.iterdir()) if root.exists() else []
+    before_sessions = {s.id for s in w.store.list(SessionType.CHAT)}
+
+    # 1) 缺失（None）→ REQUIREMENTS_INVALID，不建目录、不建会话、不占员工
+    with pytest.raises(er.DispatchError) as ei:
+        er.dispatch(_emp(), "写周报")
+    assert ei.value.code == "REQUIREMENTS_INVALID" and "requirements" in str(ei.value)
+    # 不建产物子目录（fake world 预建了 artifact_root）、不占员工、不建新会话
+    assert sorted(p.name for p in root.iterdir()) == before_dirs and er.running_for("e1") is None
+    assert {s.id for s in w.store.list(SessionType.CHAT)} == before_sessions
+
+    # 2) 结构不合法 → 整单拒绝
+    for bad in ({}, "x", [{"kind": "length", "tier": "strict", "quote": "无边界"}],
+                [{"kind": "length", "tier": "strict", "min": 3000}],          # 无 quote
+                [{"kind": "words", "tier": "strict", "min": 3, "quote": "x"}]):
+        with pytest.raises(er.DispatchError) as ei2:
+            er.dispatch(_emp(), "写周报", requirements=bad)
+        assert ei2.value.code == "REQUIREMENTS_INVALID", bad
+    assert sorted(p.name for p in root.iterdir()) == before_dirs and er.running_for("e1") is None
+    assert {s.id for s in w.store.list(SessionType.CHAT)} == before_sessions
+
+
+def test_dispatch_passes_requirements_to_loop_and_records_them(tmp_path, monkeypatch):
+    """已确认的要求随派活落档（assignment_start），并成为度量与出图规则的同一来源。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    reqs_in = [
+        {"kind": "length", "tier": "strict", "min": 3000, "quote": "不少于 3000 字"},
+        {"kind": "figures", "tier": "strict", "min": 2, "quote": "至少 2 张图"},
+    ]
+    captured = {}
+    real_loop = er._loop
+
+    async def fake_loop(state, cfg, task, first_message, system_extra, pre_review_message="", requirements=None):
+        captured["requirements"] = requirements
+        captured["system_extra"] = system_extra
+        store = w.store
+        store.append_event(state.session_id, er.KIND_END, {"outcome": er.OUTCOME_STOPPED, "score": None,
+                                                           "iterations": 0, "employee_id": state.employee_id,
+                                                           "tokens_spent": 0, "token_budget": 0})
+        er._active.pop(state.session_id, None)
+
+    monkeypatch.setattr(er, "_loop", fake_loop)
+
+    async def _go():
+        out = er.dispatch(_emp(), "写周报", requirements=reqs_in)
+        sid = out["session_id"]
+        t = er.get_task(sid)
+        if t is not None:
+            await t
+        starts = _events(w.store, sid, er.KIND_START)
+        recorded = starts[0]["requirements"]
+        assert [(r["kind"], r["min"], r["quote"]) for r in recorded] == [
+            ("length", 3000, "不少于 3000 字"), ("figures", 2, "至少 2 张图")]
+
+    asyncio.run(_go())
+    assert real_loop is not None
+    assert [(r.kind, r.min) for r in captured["requirements"]] == [("length", 3000), ("figures", 2)]
+    # 出图规则与度量同源：requirements 里有 figures → 系统提示词注入出图规则
+    assert "出图规则" in captured["system_extra"] and "至少 2 张图" in captured["system_extra"]
+
+
+def test_service_dispatch_rejects_missing_requirements(tmp_path, monkeypatch):
+    """服务层同样必填：None → REQUIREMENTS_INVALID，且不触碰员工校验与幂等查找。"""
+    from doclens.web_v2 import employee_service as svc
+    called = {"find": 0}
+    monkeypatch.setattr(svc, "find_assignment", lambda *a, **k: called.__setitem__("find", called["find"] + 1))
+    with pytest.raises(er.DispatchError) as ei:
+        asyncio.run(svc.dispatch_employee("e1", "task", request_id="r-1", origin_scope="session:s"))
+    assert ei.value.code == "REQUIREMENTS_INVALID" and called["find"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -723,13 +800,13 @@ def test_service_dispatch_wait_and_idempotent_replay(tmp_path, monkeypatch):
 
     async def _go():
         out = await svc.dispatch_employee(
-            "e1", "写周报", request_id="weekly-1", origin_scope="session:main",
+            "e1", "写周报", request_id="weekly-1", origin_scope="session:main", requirements=[],
         )
         sid = out["assignment_id"]
         current = await svc.wait_assignment(sid, 30)
         assert current["status"] == "completed" and current["outcome"] == er.OUTCOME_PASSED
         again = await svc.dispatch_employee(
-            "e1", "写周报", request_id="weekly-1", origin_scope="session:main",
+            "e1", "写周报", request_id="weekly-1", origin_scope="session:main", requirements=[],
         )
         assert again["assignment_id"] == sid and again["idempotent"] is True
 
@@ -744,7 +821,7 @@ def test_dispatch_rf_scope_fixed_to_workdir(tmp_path, monkeypatch):
 
     async def _go():
         # review_scope 配了不存在的目录也忽略，不校验、不失败
-        out = er.dispatch(_emp(work_mode="review_first", review_scope="no/such/dir"), "审代码")
+        out = er.dispatch(_emp(work_mode="review_first", review_scope="no/such/dir"), "审代码", requirements=[])
         sid = out["session_id"]
         users = [json.loads(i.payload)["content"] for i in w.store.get_detail(sid) if i.kind == "message_user"]
         assert users[0].startswith("<assignment>") and "先评后做" in users[0]
@@ -778,7 +855,8 @@ def test_sessions_store_append_event_and_open(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# ADR-0072：任务明示要求——端到端循环
+# ADR-0072 / ADR-0133：任务明示要求——端到端循环
+# （要求由编排者提取并经用户确认后传入；宿主不读 task 文本）
 # ---------------------------------------------------------------------------
 
 
@@ -786,8 +864,21 @@ def _write_artifact(w, name: str, body: str) -> None:
     (w.artifact_dir / name).write_text(body, encoding="utf-8")
 
 
+def _R(kind, tier="strict", lo=None, hi=None, unit=None, quote="q"):
+    item = {"kind": kind, "tier": tier, "min": lo, "max": hi, "quote": quote}
+    if unit:
+        item["unit"] = unit
+    return er.reqs.validate_requirements([item])[0]
+
+
+LEN_3000 = lambda: _R("length", lo=3000, quote="不少于 3000 字")        # noqa: E731
+LEN_500 = lambda: _R("length", lo=500, quote="不少于 500 字")            # noqa: E731
+FLEX_1000 = lambda: _R("length", "flex", lo=1000, quote="1000 字左右")   # noqa: E731
+ARXIV_3 = lambda: _R("sources", lo=3, unit="arxiv", quote="下载 3 篇论文")  # noqa: E731
+
+
 def test_loop_caps_score_when_explicit_length_unmet(tmp_path, monkeypatch):
-    """评审员给 95，但「不少于 3000 字」实测不达标 → 封顶 89、必返工；
+    """评审员给 95，但已确认的「不少于 3000 字」实测不达标 → 封顶 89、必返工；
     评审指令带宿主度量、返工指令带实测值与差值。第二轮补足后放行。"""
     task = "写调研报告，不少于 3000 字"
     w = _fake_world(tmp_path, monkeypatch, score_plan=[95, 95])
@@ -795,8 +886,7 @@ def test_loop_caps_score_when_explicit_length_unmet(tmp_path, monkeypatch):
     cfg = {**CFG, "max_iterations": 3}
     brief = er.build_brief(task, w.artifact_dir, False, 90, "三节齐全", 3)
     w.store.ensure_message_user(w.state.session_id, brief)
-    extra = er.build_system_extra("你是研究员。", w.workdir, w.artifact_dir, ["work-a"])
-    asyncio.run(er._loop(w.state, cfg, task, brief, extra))
+    asyncio.run(er._loop(w.state, cfg, task, brief, "x", requirements=[LEN_3000()]))
 
     revs = _events(w.store, "sess-test", er.KIND_REVIEW)
     assert [r["score"] for r in revs] == [89, 89, 89]        # 三轮都不达标（产物没变）
@@ -820,26 +910,40 @@ def test_loop_passes_when_length_met_and_silent_without_requirements(tmp_path, m
     _write_artifact(w, "报告.md", "字" * 600)
     brief = er.build_brief(task, w.artifact_dir, False, 90, "三节齐全", 3)
     w.store.ensure_message_user(w.state.session_id, brief)
-    asyncio.run(er._loop(w.state, CFG, task, brief, "x"))
+    asyncio.run(er._loop(w.state, CFG, task, brief, "x", requirements=[LEN_500()]))
     revs = _events(w.store, "sess-test", er.KIND_REVIEW)
     assert revs[0]["score"] == 95 and revs[0]["raw_score"] is None and revs[0]["measures"]["unmet"] == []
     assert _events(w.store, "sess-test", er.KIND_END)[0]["outcome"] == er.OUTCOME_PASSED
 
-    # 任务没提任何要求 → 机制静默：评审指令不带度量，payload measures 为 None
+    # 用户确认无可数要求（requirements=[]）→ 机制静默：评审指令不带度量，payload measures 为 None
     w2 = _fake_world(tmp_path / "b", monkeypatch, score_plan=[95], session_id="sess-b")
     _write_artifact(w2, "报告.md", "字" * 10)
     brief2 = er.build_brief("写调研报告", w2.artifact_dir, False, 90, "三节齐全", 3)
     w2.store.ensure_message_user(w2.state.session_id, brief2)
-    asyncio.run(er._loop(w2.state, CFG, "写调研报告", brief2, "x"))
+    asyncio.run(er._loop(w2.state, CFG, "写调研报告", brief2, "x", requirements=[]))
     users = [json.loads(i.payload)["content"] for i in w2.store.get_detail("sess-b")
              if i.kind == "message_user"]
     assert "<host-measures>" not in users[1]
     assert _events(w2.store, "sess-b", er.KIND_REVIEW)[0]["measures"] is None
 
 
+def test_loop_ignores_numbers_in_task_text(tmp_path, monkeypatch):
+    """宿主不读 task 文本（ADR-0133）：任务里写着「不少于 3000 字」，但用户确认时
+    删掉了这条（requirements=[]）→ 不度量、不封顶。确认什么就度量什么。"""
+    task = "写周报，不少于 3000 字，至少 5 个章节"
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    _write_artifact(w, "周报.md", "字" * 10)
+    brief = er.build_brief(task, w.artifact_dir, False, 90, "三节齐全", 3)
+    w.store.ensure_message_user(w.state.session_id, brief)
+    asyncio.run(er._loop(w.state, CFG, task, brief, "x", requirements=[]))
+    revs = _events(w.store, "sess-test", er.KIND_REVIEW)
+    assert revs[0]["score"] == 95 and revs[0]["measures"] is None
+    assert _events(w.store, "sess-test", er.KIND_END)[0]["outcome"] == er.OUTCOME_PASSED
+
+
 def test_loop_sources_counted_across_turns_and_capped(tmp_path, monkeypatch):
     """检索量：工作回合的下载调用被累计；评审员自己下载不计入（评审回合不收集）；
-    明确要求「下载 3 篇论文」只下了 1 篇 → 封顶。"""
+    已确认的要求「下载 3 篇论文」只下了 1 篇 → 封顶。"""
     task = "调研，下载 3 篇论文"
     w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
     _write_artifact(w, "报告.md", "字" * 10)
@@ -861,16 +965,16 @@ def test_loop_sources_counted_across_turns_and_capped(tmp_path, monkeypatch):
     monkeypatch.setattr(er, "_run_turn", _fake_run_turn)
     brief = er.build_brief(task, w.artifact_dir, False, 90, "三节齐全", 3)
     w.store.ensure_message_user(w.state.session_id, brief)
-    asyncio.run(er._loop(w.state, CFG, task, brief, "x"))
+    asyncio.run(er._loop(w.state, CFG, task, brief, "x", requirements=[ARXIV_3()]))
 
     rev = _events(w.store, "sess-test", er.KIND_REVIEW)[0]
     assert rev["measures"]["sources"]["arxiv"] == 1          # 评审回合的下载不计
-    assert rev["measures"]["unmet"] == ["下载至少 3 篇论文"]
+    assert rev["measures"]["unmet"] == ["不少于 3 篇论文"]
     assert rev["score"] == 89 and rev["raw_score"] == 95
     users = [json.loads(i.payload)["content"] for i in w.store.get_detail("sess-test")
              if i.kind == "message_user"]
     assert "论文 1 篇" in users[1] and "不要自己去下载资料" in users[1]
-    assert "实测 1 篇论文，还差 2 篇论文" in users[2]
+    assert "【任务要求】不少于 3 篇论文：实测 1 篇论文，还差 2 篇论文" in users[2]
 
 
 def test_loop_flex_requirement_never_caps(tmp_path, monkeypatch):
@@ -879,14 +983,14 @@ def test_loop_flex_requirement_never_caps(tmp_path, monkeypatch):
     _write_artifact(w, "报告.md", "字" * 300)              # 远低于 900–1100
     brief = er.build_brief(task, w.artifact_dir, False, 90, "三节齐全", 3)
     w.store.ensure_message_user(w.state.session_id, brief)
-    asyncio.run(er._loop(w.state, CFG, task, brief, "x"))
+    asyncio.run(er._loop(w.state, CFG, task, brief, "x", requirements=[FLEX_1000()]))
     rev = _events(w.store, "sess-test", er.KIND_REVIEW)[0]
     assert rev["score"] == 95 and rev["raw_score"] is None and rev["measures"]["unmet"] == []
     assert _events(w.store, "sess-test", er.KIND_END)[0]["outcome"] == er.OUTCOME_PASSED
 
 
 def test_loop_review_first_skips_requirements(tmp_path, monkeypatch):
-    """先评后做完全不做任务明示要求（ADR-0072 §4）。"""
+    """先评后做完全不做任务明示要求（ADR-0072 §4）——即使传入了已确认的要求。"""
     task = "修代码，不少于 3000 字，下载 3 篇论文"
     w = _fake_world(tmp_path, monkeypatch, score_plan=[0, 95])
     _write_artifact(w, "note.md", "字" * 10)
@@ -897,7 +1001,7 @@ def test_loop_review_first_skips_requirements(tmp_path, monkeypatch):
                            mode=er.MODE_REVIEW_FIRST, review_scope=w.workdir.as_posix())
     w.store.ensure_message_user(w.state.session_id, brief)
     w.store.ensure_message_user(w.state.session_id, pre)
-    asyncio.run(er._loop(w.state, cfg, task, brief, "x", pre))
+    asyncio.run(er._loop(w.state, cfg, task, brief, "x", pre, requirements=[LEN_3000(), ARXIV_3()]))
     revs = _events(w.store, "sess-test", er.KIND_REVIEW)
     assert all(r["measures"] is None for r in revs)
     users = [json.loads(i.payload)["content"] for i in w.store.get_detail("sess-test")
@@ -946,7 +1050,8 @@ def test_assignment_record_records_capping(tmp_path, monkeypatch):
     w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
     _write_artifact(w, "note.md", "字" * 1001)
     cfg = {**CFG, "max_iterations": 1}
-    asyncio.run(_run_loop(w, cfg, task=task))
+    asyncio.run(_run_loop(w, cfg, task=task, requirements=[
+        {"kind": "length", "tier": "strict", "min": 3000, "quote": "不少于 3000 字"}]))
     rec = _record(w)
     assert rec["outcome"] == er.OUTCOME_EXHAUSTED
     rev = [t for t in rec["turns"] if t["kind"] == "review"][0]

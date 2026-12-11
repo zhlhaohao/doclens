@@ -358,12 +358,6 @@ export class InputBox extends LitElement {
    *  点「选择技能…」发 skill-browse。 */
   @property({ attribute: false }) skillItems: { name: string; icon?: string }[] | null = null;
 
-  /** 员工菜单项（数字员工，ADR-0070）：true 时在技能菜单下方追加分隔线 +
-   *  「选择员工…」；false = 不显示。宿主传「有已启用的员工」——员工清单未加载
-   *  （null）或全部停用时为 false，菜单项随之隐藏。与技能段行为相反：员工 =
-   *  新建会话派活。空输入时该项禁用（没有任务无法派活）。点「选择员工…」发 employee-browse。 */
-  @property({ type: Boolean }) showEmployeeMenu = false;
-
   /** 输入历史（chat 专属）：非 null 时启用 ↑/↓ 历史回溯——列表由宿主注入
    *  （chat-view 给当前会话里的用户消息），故打开任意历史会话都能回溯。
    *  ↑ 向上翻阅（multiline 仅当光标在首行时接管，否则保持原生换行移动），
@@ -675,13 +669,6 @@ export class InputBox extends LitElement {
     this.dispatchEvent(new CustomEvent("skill-browse"));
   }
 
-  private _browseEmployees() {
-    if (this.disabled || this.streaming || !this.trimmed) return;
-    this._menuOpen = false;
-    document.removeEventListener("click", this._onDocClick);
-    this.dispatchEvent(new CustomEvent("employee-browse"));
-  }
-
   private _toggleMenu(e: Event) {
     e.stopPropagation();
     this._menuOpen = !this._menuOpen;
@@ -769,7 +756,7 @@ export class InputBox extends LitElement {
       </div>`;
   }
 
-  /** 技能菜单：第 1 项固定「选择技能…」（弹对话框），其下为最近 ≤3 个技能。 */
+/** 技能菜单：第 1 项固定「选择技能…」（弹对话框），其下为最近 ≤3 个技能。 */
   private _renderSkillMenu() {
     if (!this._menuOpen) return null;
     const items = this.skillItems ?? [];
@@ -786,23 +773,7 @@ export class InputBox extends LitElement {
               ${item.icon ? html`<doclens-icon name=${item.icon} aria-hidden="true"></doclens-icon>` : null}${item.name}
             </span>
           </div>`)}
-        ${this.showEmployeeMenu ? this._renderEmployeeMenuSegment() : null}
       </div>`;
-  }
-
-  /** 员工段（数字员工）：分隔线 + 「选择员工…」。
-   *  空输入时禁用（派活必须有任务）：灰置、不可点。 */
-  private _renderEmployeeMenuSegment() {
-    const empty = !this.trimmed;
-    return html`
-      <div class="menu-divider" role="separator"></div>
-      <div class="menu-item ${empty ? "disabled" : ""}" role="menuitem" aria-disabled=${empty}
-           title=${empty ? "先输入一句话任务，再选择员工" : "在新会话中派活"}
-           @click=${() => this._browseEmployees()}>
-        <span class="menu-item-title"><doclens-icon name="bot" aria-hidden="true"></doclens-icon>选择员工…</span>
-        <span class="menu-item-desc">${empty ? "先输入任务" : "在新会话中派活"}</span>
-      </div>
-    `;
   }
 
   /** 斜杠技能引导下拉：输入 "/片段" 时浮现，↑↓/Enter/Esc 由 _onKeydown 处理。 */

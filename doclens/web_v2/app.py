@@ -265,10 +265,6 @@ def create_app() -> FastAPI:
     app.include_router(translate.router, prefix="/api")
     from doclens.web_v2.api import employees
     app.include_router(employees.router, prefix="/api")
-    # 内部通道（ADR-0069）：数字员工 stdio 桥 → GUI 的转发落点。
-    # 只允许环回来源，不走登录闸门（桥是本机子进程，不是浏览器会话）。
-    from doclens.web_v2.api import internal_employees
-    app.include_router(internal_employees.router, prefix="/api")
 
     @app.get("/api/health")
     async def health():

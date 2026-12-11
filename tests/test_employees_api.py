@@ -20,7 +20,6 @@ from doclens.web_v2.api import employees as api
 from doclens.web_v2.api.errors import CortexAPIError
 from doclens.web_v2.models.employee import (
     EmployeeCreate,
-    EmployeeDispatchRequest,
     EmployeeUpdate,
 )
 
@@ -98,46 +97,25 @@ def test_catalogs(monkeypatch, tmp_path):
     assert skills.skills[0].description == "alpha 技能"
 
 
-def test_dispatch_validation(monkeypatch):
-    created = asyncio.run(api.create_employee(_req(model_preset_id="missing")))
-    # model_missing 由 store 派生（无预设）→ 400
-    with pytest.raises(CortexAPIError) as ei:
-        asyncio.run(api.dispatch_employee(created.id, EmployeeDispatchRequest(task="写报告")))
-    assert ei.value.status == 400 and ei.value.code == "MODEL_MISSING"
-
-    with pytest.raises(CortexAPIError) as ei2:
-        asyncio.run(api.dispatch_employee("nope", EmployeeDispatchRequest(task="x")))
-    assert ei2.value.status == 404
-
-
-def test_dispatch_delegates_and_maps_busy(monkeypatch):
-    monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
-                        lambda kind=None: [{"id": "p1", "kind": "llm"}])
-    created = asyncio.run(api.create_employee(_req()))
-    captured = {}
-
-    def fake_prepare(emp, task, origin_scope, request_id):
-        captured["emp"], captured["task"] = emp, task
-        captured["origin"] = {"origin_scope": origin_scope, "request_id": request_id}
-        return {"session_id": "s1", "artifact_dir": "调研/x"}
-
-    monkeypatch.setattr(er, "prepare_dispatch", fake_prepare)
-    monkeypatch.setattr(er, "start_prepared_dispatch", lambda prepared: prepared)
-    res = asyncio.run(api.dispatch_employee(created.id, EmployeeDispatchRequest(task="写报告")))
-    assert res.session_id == "s1" and res.employee_id == created.id and res.artifact_dir == "调研/x"
-    assert captured["emp"]["id"] == created.id and captured["task"] == "写报告"
-
-    def busy(emp, task, origin_scope, request_id):
-        raise er.DispatchError("有进行中的派活", "EMPLOYEE_BUSY", 409)
-
-    monkeypatch.setattr(er, "prepare_dispatch", busy)
-    with pytest.raises(CortexAPIError) as ei:
-        asyncio.run(api.dispatch_employee(created.id, EmployeeDispatchRequest(task="再来")))
-    assert ei.value.status == 409 and ei.value.code == "EMPLOYEE_BUSY"
+def test_dispatch_endpoint_removed():
+    """派活只经编排技能（ADR-0133）：HTTP 派活端点与请求/响应模型已移除。"""
+    import inspect
+    from doclens.web_v2.models import employee as models
+    assert not hasattr(api, "dispatch_employee")
+    assert not hasattr(models, "EmployeeDispatchRequest")
+    assert not hasattr(models, "EmployeeDispatchResponse")
+    paths = [r.path for r in api.router.routes]
+    assert not any(p.endswith("/dispatch") for p in paths), paths
+    assert not any(p.startswith("/internal") for p in paths), paths
+    # 查询与停止保留（派活卡轮询）
+    assert "/assignments/{assignment_id}" in paths
+    assert "/assignments/{assignment_id}/stop" in paths
+    assert inspect.iscoroutinefunction(api.get_assignment)
 
 
-def test_enabled_toggle_and_dispatch_guard(monkeypatch):
-    """启用/停用开关：前端唯一写入口。停用拦新派活、不杀进行中；旧数据缺键 = 启用；PUT 碰不到 enabled。"""
+def test_enabled_toggle(monkeypatch):
+    """启用/停用开关：前端唯一写入口。停用即不可派活（员工清单里标 disabled）、不杀进行中；
+    旧数据缺键 = 启用；PUT 碰不到 enabled。"""
     monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
                         lambda kind=None: [{"id": "p1", "kind": "llm"}])
     created = asyncio.run(api.create_employee(_req()))
@@ -148,10 +126,6 @@ def test_enabled_toggle_and_dispatch_guard(monkeypatch):
     assert es.get_employee(created.id)["enabled"] is False
     assert off.updated_at >= created.updated_at   # 开关是一次配置变更，bump updated_at
 
-    with pytest.raises(CortexAPIError) as ei:
-        asyncio.run(api.dispatch_employee(created.id, EmployeeDispatchRequest(task="写报告")))
-    assert ei.value.status == 400 and ei.value.code == "EMPLOYEE_DISABLED"
-
     # 停用时若有进行中派活：不杀不拦——直接落盘，running 仍在
     st = er.AssignmentState(session_id="s-run", employee_id=created.id, employee_name="tom",
                             artifact_dir=Path("/k/a"), started_at="now", iteration=1)
@@ -159,13 +133,6 @@ def test_enabled_toggle_and_dispatch_guard(monkeypatch):
     assert asyncio.run(api.set_employee_enabled(created.id, api.EmployeeEnabledRequest(enabled=True))).enabled is True
     assert asyncio.run(api.running_assignment(created.id)).session_id == "s-run"
     er._active.clear()
-
-    # 重新启用后可派活
-    captured = {}
-    monkeypatch.setattr(er, "prepare_dispatch", lambda emp, task, origin_scope, request_id:
-                        captured.update(emp=emp) or {"session_id": "s2", "artifact_dir": "调研/y"})
-    monkeypatch.setattr(er, "start_prepared_dispatch", lambda prepared: prepared)
-    assert asyncio.run(api.dispatch_employee(created.id, EmployeeDispatchRequest(task="再来"))).session_id == "s2"
 
     with pytest.raises(CortexAPIError) as ei2:
         asyncio.run(api.set_employee_enabled("nope", api.EmployeeEnabledRequest(enabled=False)))
@@ -178,7 +145,7 @@ def test_enabled_toggle_and_dispatch_guard(monkeypatch):
 
 
 def test_legacy_record_without_enabled_key_defaults_on(monkeypatch):
-    """旧 JSON 没有 enabled 键 → 视为启用，派活不被拦。"""
+    """旧 JSON 没有 enabled 键 → 视为启用。"""
     monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
                         lambda kind=None: [{"id": "p1", "kind": "llm"}])
     asyncio.run(api.create_employee(_req()))
@@ -190,10 +157,6 @@ def test_legacy_record_without_enabled_key_defaults_on(monkeypatch):
 
     emp = es.list_employees()[0]
     assert emp["enabled"] is True
-    monkeypatch.setattr(er, "prepare_dispatch", lambda emp, task, origin_scope, request_id:
-                        {"session_id": "s3", "artifact_dir": "z"})
-    monkeypatch.setattr(er, "start_prepared_dispatch", lambda prepared: prepared)
-    assert asyncio.run(api.dispatch_employee(emp["id"], EmployeeDispatchRequest(task="x"))).session_id == "s3"
 
 
 def test_delete_blocked_and_stop_when_running(monkeypatch):

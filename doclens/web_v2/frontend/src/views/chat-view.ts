@@ -6,7 +6,6 @@ import {
   renderDeleteTurnDialog,
   renderFallbackReminderDialog,
   renderForkDialog,
-  renderEmployeeDialog,
   renderHistorySearchDialog,
   renderImportDialog,
   renderInfoDialog,
@@ -35,20 +34,17 @@ import { PreviewController } from "../utils/preview-controller";
 import { ChatSessionOpsController } from "../utils/chat-session-ops-controller";
 import { ChatHistoryController } from "../utils/chat-history-controller";
 import { ChatSkillsController } from "../utils/chat-skills-controller";
-import { ChatEmployeesController } from "../utils/chat-employees-controller";
 import { sanitizeUpstreamError } from "../utils/upstream-error";
 // 向后兼容再导出：checkSlashSubmit 已迁至 chat-skills-controller（纯函数模块）
 export { checkSlashSubmit } from "../utils/chat-skills-controller";
 import { isPstFilePath, isPstEmailPath } from "../api/pst";
 import type { SkillInfo } from "../api/skills";
 import { buildChatTimeline, mergeTimeline, type RewindDivider, type ReviewNode, type AssignmentResultNode } from "./chat-timeline";
-import type { Employee } from "../api/employees";
 import type { ChatStream } from "../components/chat-stream";
 import { lastModelSwitch, presetNameOf } from "../components/chat-tool-trace";
 // 向后兼容再导出：mapSessionItemsToMessages 已迁至 chat-timeline（纯函数模块）
 export { mapSessionItemsToMessages } from "./chat-timeline";
 import "../components/skill-toolbox-dialog";
-import "../components/employee-picker-dialog";
 import "../components/session-rename-dialog";
 import "../components/fork-confirm-dialog";
 import "../components/session-info-dialog";
@@ -359,21 +355,6 @@ export class ChatView extends LitElement {
     prefillSkill: (name) => this._prefillSkill(name),
     sendWithSkill: (name) => this._sendWithSkill(name),
   });
-  /** 员工域（数字员工，ADR-0070）：仅 initial 态提供入口；派活后跳转到新会话。 */
-  private _employees = new ChatEmployeesController(this, {
-    onDispatched: async (res) => {
-      this._pushToast("已派活，正在新会话中执行", "success", 3000);
-      actions.setPendingSession({ id: res.session_id, type: "chat", title: "", preview: "", updated_at: "", message_count: 0, mode: "employee" });
-      router.navigate("chat");
-      // navigate 到已在的 chat 视图不会重挂载：直接加载该会话
-      await this._loadSession({ id: res.session_id, type: "chat", title: "派活中…", preview: "", updated_at: "", message_count: 0, mode: "employee" });
-      void this._history.load();
-    },
-    onError: (message) => this._pushToast(message, "error", 5000),
-    clearDraft: () => {
-      this.draft = "";
-    },
-  });
 
   /** 预填技能前缀 `/name `（尾随空格，斜杠下拉不会误弹），聚焦输入框续写问题。 */
   private _prefillSkill(name: string) {
@@ -384,14 +365,6 @@ export class ChatView extends LitElement {
   /** 对话框模板适配器（AP-1 模板域外迁）：把视图状态与回调接到
    *  views/chat-dialogs.ts 的纯模板函数——视图不再持有模板细节。 */
   private _dialogs = {
-    employee: () => renderEmployeeDialog({
-      open: this._employees.dialogOpen,
-      employees: this._employees.employees,
-      error: this._employees.error,
-      busy: this._employees.dispatching,
-      onPick: (e: CustomEvent<{ employee: Employee }>) => void this._employees.pick(e.detail.employee, this.draft),
-      onCancel: () => this._employees.cancelDialog(),
-    }),
     skill: () => renderSkillDialog({
       open: this._skills.dialogOpen,
       skills: this._skills.candidates,
@@ -601,8 +574,6 @@ export class ChatView extends LitElement {
     this._consumePendingSkillChat();
     // 预拉技能候选（caret 菜单要展示最近技能，与候选求交）
     void this._skills.loadCandidates();
-    // 预拉员工清单：发送键菜单「选择员工…」只在有已启用员工时显示（hasAny）
-    void this._employees.load();
     // 视口跨断点切换（桌面 ↔ 移动）：决定会话导航动作放悬浮三钮组还是菜单
     this._mqMobileViewport = typeof window.matchMedia === "function"
       ? window.matchMedia("(max-width: 1023px)")
@@ -2085,20 +2056,17 @@ export class ChatView extends LitElement {
               .images=${this._pendingImages}
               .skillItems=${this._skills.recentItems}
               .slashItems=${this._skills.candidates}
-              ?showEmployeeMenu=${this._employees.hasAny}
               @input-change=${(e: any) => (this.draft = e.detail.value)}
               @images-change=${(e: any) => (this._pendingImages = e.detail.images)}
               @image-reject=${(e: any) => this._pushToast(e.detail.reason, "error", 4000)}
-              @skill-menu-open=${() => { this._skills.onMenuOpen(); this._employees.onMenuOpen(); }}
+              @skill-menu-open=${() => this._skills.onMenuOpen()}
               @skill-pick=${(e: CustomEvent<{ name: string }>) => this._skills.pickFromMenu(e.detail.name)}
               @skill-pick-empty=${(e: CustomEvent<{ name: string }>) => this._skills.prefillOnly(e.detail.name)}
               @skill-browse=${() => this._skills.openDialog()}
-              @employee-browse=${() => this._employees.openDialog()}
               @submit=${this._submit}>
             </input-box>
           </div>
         </div>
-        ${this._dialogs.employee()}
         ${this._dialogs.skill()}
         ${this._dialogs.visionGate()}
         ${this._dialogs.fallbackReminder()}

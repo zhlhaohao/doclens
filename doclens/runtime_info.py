@@ -1,12 +1,7 @@
-"""运行中 GUI 实例注册表（ADR-0069）。
+"""运行中 GUI 实例注册表（ADR-0069 建立时的副产物；stdio 桥已随 ADR-0133 移除）。
 
-供 stdio 桥（``doclens.employees``）定位**正在运行的 GUI**：端口 + 工作目录。
-数字员工的 MCP 暴露面只有 stdio（不监听网络端口），但派活真正执行在 GUI
-进程内——stdio 进程不跑 agent，只做「stdio 协议 → GUI 环回 HTTP」的转发。
-
-为什么需要注册表：stdio 进程与 GUI 是两个进程，跨进程拿不到 GUI 的监听
-端口。GUI 启动时把「端口 / 绑定地址 / 工作目录 / pid」登记到机器级 JSON，
-stdio 桥按工作目录匹配挑实例。
+登记「端口 / 绑定地址 / 工作目录 / pid」到机器级 JSON。当前无进程内消费方
+（原消费方是数字员工 stdio 桥）；保留登记逻辑供诊断与未来的本机工具定位实例。
 
 设计约束：
 - **不记凭据**（同 ``mcp_servers.json`` / ``digital_employees.json`` 纪律）。

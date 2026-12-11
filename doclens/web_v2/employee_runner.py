@@ -325,12 +325,14 @@ def assignment_dir(workdir: Path, artifact_root: str, task: str,
 
 def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
                        work_skills: list[str], mode: str = MODE_WORK_FIRST,
-                       review_scope: str = "", task: str = "",
+                       review_scope: str = "",
+                       requirements: Optional[list[reqs.Requirement]] = None,
                        skill_tools_available: list[str] | None = None) -> str:
     """专属提示词 + 员工工作规则（追加在精简基础提示词之后；技能按需加载不预载）。
 
-    ``task``（ADR-0072）：任务原话里有图表要求时追加出图规则——出图能力由任务
-    驱动，不进员工配置。
+    ``requirements``（ADR-0072 / ADR-0133）：编排者提取并经用户确认的可数要求。其中有
+    图表要求时追加出图规则——出图能力由要求驱动，不进员工配置；**与度量同源**（同一份
+    列表），不会再出现「提示词要求画图、度量却不查图」的口径不一致。
 
     ``skill_tools_available``：技能正文点名、且运行时确实注册了的工具。显式
     告知员工可避免它误判「这些工具不存在」而改用 ``bash`` 自建通道——那会绕过
@@ -366,7 +368,7 @@ def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
             "- 任务里写明的字数、章节数等可数要求，宿主会确定性度量并交给评审；"
             "**首轮就按要求数量写够**——返工扩写远比一次写足昂贵（真机实测：分三轮凑字数烧了 7 倍预算）。"
         )
-        fig_reqs = [r for r in reqs.parse_requirements(task) if r.kind == "figures"]
+        fig_reqs = [r for r in (requirements or []) if r.kind == "figures"]
         if fig_reqs:
             want = "、".join(r.label for r in fig_reqs)
             rules.append(build_figure_rules(want))
@@ -1342,7 +1344,8 @@ class _TurnRunner:
                  review_provider, review_model, review_skill: str, task: str, criteria: str,
                  threshold: int, artifact_dir: Path, review_scope: str = "",
                  work_mode: str = MODE_WORK_FIRST,
-                 tools_allow: list[str] | None = None, tools_deny: list[str] | None = None):
+                 tools_allow: list[str] | None = None, tools_deny: list[str] | None = None,
+                 requirements: Optional[list[reqs.Requirement]] = None):
         self.store = store
         self.session_id = session_id
         self.runtime, self.workdir = runtime, workdir
@@ -1359,11 +1362,12 @@ class _TurnRunner:
         self.review_scope = review_scope
         self.work_mode = work_mode
         self.spent = 0
-        # ADR-0072：任务明示要求（仅先做后评）与全派活累计的互联网检索记录。
-        # 解析走「正则快路径 + LLM 语义复核」：正则命中可疑语境（序数/编号/陈述性
-        # 前缀/区间/英文标识符紧邻）或零命中时，交给 LLM 复核——纯正则有表述空间
-        # 无穷的固有缺陷（已修 10 处误解析）。LLM 不可用则回退正则，绝不阻断派活。
-        self.requirements: list[reqs.Requirement] = self._parse_requirements(task, work_mode)
+        # ADR-0072 / ADR-0133：任务明示要求由编排者提取、经用户确认后传入；宿主不解析
+        # 任务文本，这里只持有已校验的列表（先评后做不度量，忽略传入值）。
+        # 全派活累计的互联网检索记录见 source_tool_calls。
+        self.requirements: list[reqs.Requirement] = (
+            list(requirements or []) if work_mode == MODE_WORK_FIRST else []
+        )
         self.source_tool_calls: list[dict] = []
         self.declared: Optional[list[str]] = None
         #: 授权清单（白名单 − 黑名单 − 禁用）。**空白名单 = 全部授权**（ADR-0063），
@@ -1376,34 +1380,6 @@ class _TurnRunner:
         # 派活留档（实验数据）：逐回合累计，落盘 assignment_record.json。
         # 只累加标量与摘要，不存原始 tool_calls（体积大且含中间产物路径）。
         self.turn_log: list[dict] = []
-
-    def _parse_requirements(self, task: str, work_mode: str) -> list:
-        """任务明示要求解析：正则快路径 + LLM 语义复核（失败回退正则）。"""
-        if work_mode != MODE_WORK_FIRST:
-            return []
-        from doclens.web_v2 import employee_requirements_llm as reqs_llm
-
-        def _call_llm(system: str, user: str):
-            # 用工作模型解析（与员工同一 provider）。非流式单次调用，thinking_depth
-            # 显式剥掉——机械转写不吃深度思考，省 token 省时。
-            resp = self.provider.chat(
-                [{"role": "user", "content": user}], system, [],
-                max_tokens=2000, thinking_depth="off",
-            )
-            # LLMResponse.content 是 ContentBlock 列表——取所有 text 块拼接
-            parts: list[str] = []
-            for blk in getattr(resp, "content", None) or []:
-                t = blk.get("text") if isinstance(blk, dict) else getattr(blk, "text", None)
-                if t:
-                    parts.append(str(t))
-            return "".join(parts)
-
-        try:
-            parsed = reqs_llm.parse_requirements_llm(task, call_llm=_call_llm)
-        except Exception as e:  # noqa: BLE001
-            logger.warning("[%s] 要求解析 LLM 层异常，回退正则：%s", self.session_id, e)
-            parsed = None
-        return parsed if parsed is not None else reqs.parse_requirements(task)
 
     async def work(self, message: str, ensure: bool = True):
         """工作/修复回合。``ensure=False`` 用于首轮（首条消息已由 dispatch 落库）。"""
@@ -1641,7 +1617,8 @@ def _pick_review_provider(cfg: dict, depth: str, provider, model):
 
 
 async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str,
-                system_extra: str, pre_review_message: str = "") -> None:
+                system_extra: str, pre_review_message: str = "",
+                requirements: Optional[list[reqs.Requirement]] = None) -> None:
     """派活主循环（后台 task）：按工作模式分支。
 
     work_first：工作回合 → 评审回合 → 返工指令，直至结局。
@@ -1716,6 +1693,7 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         task=task, criteria=criteria, threshold=threshold, artifact_dir=artifact_dir,
         review_scope=review_scope, work_mode=mode,
         tools_allow=cfg.get("tools_allow") or [], tools_deny=cfg.get("tools_deny") or [],
+        requirements=requirements,
     )
 
     store.append_event(session_id, KIND_START, {
@@ -1724,6 +1702,7 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         "max_iterations": max_iter, "token_budget": budget, "task": task,
         "work_mode": mode, "review_scope": review_scope,
         "origin_scope": state.origin_scope, "request_id": state.request_id,
+        "requirements": [r.__dict__ for r in runner.requirements],
     })
     outcome: str = OUTCOME_INTERRUPTED
     final_score: Optional[int] = None
@@ -1926,14 +1905,27 @@ def _new_session(employee: dict, task: str) -> str:
     return session_id
 
 
-def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: str) -> dict:
-    """worker 线程预处理：校验、预留员工、建目录与会话，不创建 asyncio task。"""
+def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: str,
+                     requirements: Any = None) -> dict:
+    """worker 线程预处理：校验要求、预留员工、建目录与会话，不创建 asyncio task。
+
+    ``requirements``（ADR-0133）：编排者提取并经用户确认的可数要求，**必填**——
+    空数组表示「用户确认无可数要求」，``None`` / 缺失与结构不合法一律
+    ``REQUIREMENTS_INVALID``（400），不建目录、不建会话。宿主不解析 task 文本。
+    """
     from doclens.web_v2.chat_interrupt import register_interrupt_hook
     from doclens.web_v2.deps import get_agent, get_sessions_store
 
     task = (task or "").strip()
     if not task:
         raise DispatchError("任务不能为空", "EMPTY_TASK", 400)
+    mode = employee.get("work_mode") or MODE_WORK_FIRST
+    validated: list[reqs.Requirement] = []
+    if mode == MODE_WORK_FIRST:
+        try:
+            validated = reqs.validate_requirements(requirements)
+        except reqs.RequirementValueError as e:
+            raise DispatchError(f"可数要求不合法：{e}", "REQUIREMENTS_INVALID", 400) from None
     with _lock:
         busy = next((st for st in _active.values() if st.employee_id == employee["id"]), None)
         if busy is not None:
@@ -1974,7 +1966,7 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
         session_id = _new_session(employee, task)
         system_extra = build_system_extra(
             employee.get("prompt") or "", workdir, artifact_dir, employee.get("skills_allow") or [],
-            mode=mode, review_scope=review_scope, task=task,
+            mode=mode, review_scope=review_scope, requirements=validated,
             skill_tools_available=employee.get("_skill_tools_available"),
         )
         brief = build_brief(
@@ -1989,6 +1981,7 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
             "artifact_dir": artifact_dir.as_posix(), "task": task,
             "work_mode": mode, "review_scope": review_scope,
             "origin_scope": origin_scope, "request_id": request_id,
+            "requirements": [r.__dict__ for r in validated],
         })
         pre_review_message = ""
         if mode == MODE_REVIEW_FIRST:
@@ -2011,7 +2004,8 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
             _active[session_id] = state
         cfg = {k: (list(v) if isinstance(v, list) else v) for k, v in employee.items()}
         return {"state": state, "cfg": cfg, "task": task, "brief": brief,
-                "system_extra": system_extra, "pre_review_message": pre_review_message}
+                "system_extra": system_extra, "pre_review_message": pre_review_message,
+                "requirements": validated}
     except Exception:
         with _lock:
             _active.pop(reserved.session_id, None)
@@ -2032,6 +2026,7 @@ def start_prepared_dispatch(prepared: dict) -> dict:
     task_obj = loop.create_task(_loop(
         state, prepared["cfg"], prepared["task"], prepared["brief"],
         prepared["system_extra"], prepared["pre_review_message"],
+        requirements=prepared.get("requirements"),
     ))
     if not try_register(state.session_id, task_obj):
         task_obj.cancel()
@@ -2041,9 +2036,12 @@ def start_prepared_dispatch(prepared: dict) -> dict:
     return {"session_id": state.session_id, "artifact_dir": state.artifact_dir.as_posix()}
 
 
-def dispatch(employee: dict, task: str, *, origin_scope: str = "", request_id: str = "") -> dict:
-    """兼容入口：同步预处理 + 当前事件循环启动。"""
-    return start_prepared_dispatch(prepare_dispatch(employee, task, origin_scope, request_id))
+def dispatch(employee: dict, task: str, *, origin_scope: str = "", request_id: str = "",
+             requirements: Any = None) -> dict:
+    """兼容入口：同步预处理 + 当前事件循环启动。``requirements`` 必填（ADR-0133）。"""
+    return start_prepared_dispatch(
+        prepare_dispatch(employee, task, origin_scope, request_id, requirements=requirements),
+    )
 
 
 def mark_interrupted_on_startup() -> int:

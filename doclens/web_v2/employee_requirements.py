@@ -1,22 +1,8 @@
-"""任务明示要求的解析与度量（ADR-0072）。
+"""任务明示要求的校验与度量（ADR-0072 / ADR-0133）。
 
-用户派活时常在任务原话里写「不少于 3000 字」「至少 5 个章节」「下载 5 篇
-论文」。这类要求客观、可数，由宿主确定性度量并写进评审指令；是否达标、
-扣多少分仍由评审员判断，宿主只对**明确要求**做封顶兜底。
-
-四档解析（见 ``parse_requirements``）：
-
-- **明确**（strict）：不少于 / 至少 / 必须 / 区间 / 不超过，及不带限定词的
-  数字——「3000 字」即下限（用户没写「不超过」就是没有上限）。完整度量 +
-  封顶兜底。
-- **弹性**（flex）：左右 / 约 / 大约。度量但只报事实（容差 ±10%）。
-- **模糊**（vague）：内容要充实。不度量，原话转述给评审员。
-- **泛称**（「检索 5 篇」未指明论文或网页）：**合计度量，执行力度等同明确要求**
-  （2026-12-05 真机修订：首轮验收里泛称「至少检索 10 篇」实测 6，三轮评审都放过了——
-  评审员没有独立核实手段，检索量只能听宿主的，不封顶不可靠）。
-
-**只在先做后评下适用**（先评后做完全不做）：既有对象本来就有字数和章节，
-预检时达标不代表员工做了事；「新增了多少字」在非 git 目录无法有意义地度量。
+要求的**语义理解在编排者**（主会话模型按 employee-orchestrator 技能规则提取、经用户确认），
+宿主只接收结构化 ``requirements``：先 :func:`validate_requirements` 做结构校验（纯代码，
+不看任务文本），再 :func:`measure` 确定性度量，把实测事实写进评审指令并在明确要求未达标时封顶兜底。
 
 度量读文件但不改它们。treesearch 解析器是 async、同步驱动用 ``asyncio.run``，
 故 ``measure()`` **不能在事件循环线程内调用**——调用方须经 ``asyncio.to_thread``。
@@ -64,11 +50,6 @@ IMAGE_EXTS: frozenset[str] = frozenset({
     ".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp",
 })
 
-#: 图表要求的对象词（「至少 5 张图」「不少于 3 个图表」「配 2 张配图」）
-FIGURE_WORDS = r"(?:图表|配图|插图|图片|组图|图)"
-
-#: 图表产出不在工具调用记录里（绘图脚本经 shell 运行，工具名无法区分画图与其他
-#: 命令），按**产物目录里的图片文件 + 正文内嵌引用**度量。
 
 
 @dataclass
@@ -141,302 +122,103 @@ class Measures:
 
 
 # ---------------------------------------------------------------------------
-# 解析
+# 校验：编排者传入的结构化要求 → Requirement 列表
 # ---------------------------------------------------------------------------
 
-_NUM = r"(\d+(?:\.\d+)?)"
-_K = r"(万|千|k|w)?"
-_FLEX_AFTER = r"\s*(?:左右|上下|大约|大概|约|差不多|前后)"
+KINDS = ("length", "sections", "sources", "figures")
+TIERS = ("strict", "flex", "vague")
 
 
-def _scale(num: str, k: Optional[str]) -> int:
-    n = float(num)
-    if k in ("万", "w"):
-        return int(n * 10_000)
-    if k in ("千", "k"):
-        return int(n * 1_000)
-    return int(n)
+class RequirementValueError(ValueError):
+    """结构不合法的要求（宿主拒绝派活，REQUIREMENTS_INVALID）。"""
 
 
-def _length_label(lo: Optional[int], hi: Optional[int], unit: str) -> str:
-    u = "词" if unit == "words" else "字"
+_UNIT_CN = {"chars": "字", "words": "词", "headings": "个章节",
+            "images": "张图", "arxiv": "篇论文", "web": "个网页", "any": "份互联网资料"}
+
+
+def _label(kind: str, tier: str, lo: Optional[int], hi: Optional[int], unit: str) -> str:
+    """人读标签（评审指令 / 评审卡用）。
+
+    下限措辞按 kind：章节与图表用「至少 N 个章节 / 至少 N 张图」（与评审指令、
+    返工指令历来措辞一致），字数与检索量用「不少于 N 字 / 不少于 N 篇论文」。
+    上限与区间各类统一为「不超过」「lo–hi」。
+    """
+    if tier == "vague":
+        return "模糊要求"
+    unit_cn = _UNIT_CN.get(unit, "")
+    lower_word = "至少" if kind in ("sections", "figures") else "不少于"
+    if tier == "flex":
+        if lo is not None and hi is not None:
+            return f"约 {lo}–{hi} {unit_cn}"
+        if lo is not None:
+            return f"约 {lo} {unit_cn}"
+        return f"约 {hi} {unit_cn}" if hi is not None else f"约 {unit_cn}"
     if lo is not None and hi is not None:
-        return f"{lo}–{hi} {u}"
+        return f"{lo}–{hi} {unit_cn}"
+    if lo is not None:
+        return f"{lower_word} {lo} {unit_cn}"
     if hi is not None:
-        return f"不超过 {hi} {u}"
-    return f"不少于 {lo} {u}"
+        return f"不超过 {hi} {unit_cn}"
+    return unit_cn
 
 
-class _Spans:
-    """已消费的字符区间：避免同一处数字被多条规则重复解析。"""
+def validate_requirements(raw: object) -> list[Requirement]:
+    """校验编排者传入的要求数组（ADR-0133）。
 
-    def __init__(self) -> None:
-        self.spans: list[tuple[int, int]] = []
+    逐条校验 kind / tier 枚举、min / max 为非负整数、可度量要求至少有一个边界、
+    ``quote`` 非空（可审计）；按 kind 归一化 unit；flex 只给下限时按 ``FLEX_TOLERANCE``
+    展开区间。任何一条不合法即抛 :class:`RequirementValueError`——**整单拒绝**，
+    不做部分采纳（用户确认的是一份清单，宿主不得悄悄删改其中几条）。
 
-    def free(self, a: int, b: int) -> bool:
-        return all(b <= s or a >= e for s, e in self.spans)
-
-    def take(self, a: int, b: int) -> None:
-        self.spans.append((a, b))
-
-
-# ---------------------------------------------------------------------------
-# 中文数字 → 阿拉伯数字（预处理）
-# ---------------------------------------------------------------------------
-
-_CN_DIGIT = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4,
-             "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
-_CN_UNIT = {"十": 10, "百": 100, "千": 1000}
-_CN_BIG = {"万": 10_000, "亿": 100_000_000}
-#: 紧跟这些单位词的中文数字才转换（避免把「一句话」「三思」里的字当数字）。
-#: ``(?<![\d.])``：「2 万字」里的「万」是量级词（阿拉伯数字后），由 ``_K`` 处理，
-#: 不归一化——否则「2 万字」会变成「2 10000字」被重复解析。
-_CN_AFTER = r"(?=字|词|章节|节|篇|份|个|条|页|张|家|[-–~至到])"
-_RE_CN_NUM = re.compile(r"(?<![\d.])[零〇一二两三四五六七八九十百千万亿]+" + _CN_AFTER)
-
-
-def _cn_to_int(s: str) -> Optional[int]:
-    """中文数字串 → 整数。支持「一万二」「两万五」这类口语省略尾单位。
-    不合法（如「万」单独出现、「十十」）返回 None。"""
-    if not any(ch in _CN_DIGIT or ch == "十" for ch in s):
-        return None
-    total = 0           # 已结算的大数（万/亿）累计
-    section = 0         # 当前万以内段
-    num = 0             # 当前累积的个位数
-    for ch in s:
-        if ch in _CN_DIGIT:
-            num = _CN_DIGIT[ch]
-        elif ch in _CN_UNIT:
-            u = _CN_UNIT[ch]
-            if num == 0 and section == 0:
-                num = 1                                  # 「十万」= 十 个万
-            section += num * u
-            num = 0
-        elif ch in _CN_BIG:
-            b = _CN_BIG[ch]
-            if num == 0 and section == 0 and total == 0:
-                return None                              # 「万」开头不合法
-            if b == 10_000:
-                total += (section + num) * b
-            else:
-                total = (total + section + num) * b
-            section = num = 0
-        else:
-            return None
-    # 「一万二」：total=10000, num=2 → 12000（口语省略「千」）
-    if total >= 10_000 and num and section == 0:
-        return total + num * 1000
-    return total + section + num
-
-
-def _normalize_cn_numerals(text: str) -> str:
-    """把紧跟单位词的中文数字替换为阿拉伯数字（「一万字」→「10000字」）。
-
-    后续所有正则在替换后的文本上跑；``quote`` 也取自替换后文本——显示
-    「不少于 10000 字」而原文是「不少于一万字」，语义等价，省掉位置映射。
+    ``raw`` 必须是 list；``None`` / 缺失与不合法同样拒绝（必填语义，ADR-0133 §2）。
     """
-    return _RE_CN_NUM.sub(lambda m: str(_cn_to_int(m.group(0)) or m.group(0)), text)
-
-
-def parse_requirements(task: str) -> list[Requirement]:
-    """从任务原文解析字数 / 章节 / 互联网检索量要求。
-
-    只收带数字的表述（阿拉伯或中文数字）；「内容要充实」这类模糊要求收为
-    vague 档（原话转述）。同一对象词出现多次时全部保留（不合并）——
-    评审员看到的是任务原貌。
-    """
+    if not isinstance(raw, list):
+        raise RequirementValueError("requirements 必须是数组（无可数要求时传 []）")
     out: list[Requirement] = []
-    if not task:
-        return out
-    used = _Spans()
-    task = _normalize_cn_numerals(task)
+    for i, it in enumerate(raw):
+        where = f"requirements[{i}]"
+        if not isinstance(it, dict):
+            raise RequirementValueError(f"{where} 必须是对象")
+        kind = str(it.get("kind") or "")
+        tier = str(it.get("tier") or "")
+        if kind not in KINDS:
+            raise RequirementValueError(f"{where}.kind 须为 {'/'.join(KINDS)}，得到 {kind!r}")
+        if tier not in TIERS:
+            raise RequirementValueError(f"{where}.tier 须为 {'/'.join(TIERS)}，得到 {tier!r}")
+        quote = str(it.get("quote") or "").strip()
+        if not quote:
+            raise RequirementValueError(f"{where}.quote 必填（用户原话片段，用于审计）")
 
-    # ---- 字数：区间 → 只上限 → 下限/裸数字/弹性 → 英文词数 ----
-    for m in re.finditer(rf"{_NUM}\s*{_K}?\s*[字词]?\s*[-–~至到]\s*{_NUM}\s*{_K}?\s*([字词])", task):
-        used.take(*m.span())
-        n1, n2 = _scale(m.group(1), m.group(2)), _scale(m.group(3), m.group(4))
-        unit = "words" if m.group(5) == "词" else "chars"
-        out.append(Requirement("length", "strict", n1, n2, unit, _length_label(n1, n2, unit), m.group(0)))
-    # 上限词：前置（不超过/最多/控制在/限于）+ 后置（以内/以下/之内/内）。
-    # 「6 张以内」「5000 字以下」是上限，不补会被当**下限**处理（2026-12-08 真机：
-    # task 写「plotting_plan 的图数量控制在 6 张以内」被解析成「至少 6 张图」）。
-    for m in re.finditer(rf"(?:不超过|不多于|最多|不得超过|不能超过|不高于|限于|控制在)\s*{_NUM}\s*{_K}?\s*([字词])", task):
-        if used.free(*m.span()):
-            used.take(*m.span())
-            n = _scale(m.group(1), m.group(2))
-            unit = "words" if m.group(3) == "词" else "chars"
-            out.append(Requirement("length", "strict", None, n, unit, _length_label(None, n, unit), m.group(0)))
-    for m in re.finditer(rf"{_NUM}\s*{_K}?\s*([字词])\s*(?:以内|以下|之内|之内不超过)", task):
-        if used.free(*m.span()):
-            used.take(*m.span())
-            n = _scale(m.group(1), m.group(2))
-            unit = "words" if m.group(3) == "词" else "chars"
-            out.append(Requirement("length", "strict", None, n, unit, _length_label(None, n, unit), m.group(0)))
-    for m in re.finditer(rf"{_NUM}\s*{_K}?\s*([字词])(?!数|条|典|幕|母)", task):
-        if not used.free(*m.span()):
-            continue
-        # 英文标识符紧邻的数字不是字数：「Section 1字不改」里的「1字」是编号
-        # （2026-12-08 真机：被解析成「不少于 1 字」→ 判未达标）。数字前紧跟
-        # 英文单词/下划线/点号（标识符语境）时跳过。
-        if re.search(r"[A-Za-z_][A-Za-z0-9_.]*\s*$", task[max(0, m.start() - 16):m.start()]):
-            continue
-        used.take(*m.span())
-        n = _scale(m.group(1), m.group(2))
-        unit = "words" if m.group(3) == "词" else "chars"
-        a, b = m.start(), m.end()
-        before = task[max(0, a - 6):a]
-        # 弹性词在**数字之前**也算弹性：「约 3000 字」「大约 5.0 万字符」是估算陈述，
-        # 不是硬下限（2026-12-08 真机：主会话 task 写「正文估算约 5.0 万字符」被解析成
-        # 「不少于 50000 字」→ 论文执笔人三轮原始分 90→92→97 全被封顶到 84，耗尽）。
-        # 英文词数规则已有此检查，字数规则此前漏了。
-        flex = re.match(_FLEX_AFTER, task[b:]) is not None or re.search(
-            r"(?:大约|大概|约|差不多|预计|估算)\s*$", before) is not None
-        if flex:
-            d = int(n * FLEX_TOLERANCE)
-            lo, hi, tier = max(0, n - d), n + d, "flex"
-        elif re.search(r"(?:不少于|不低于|至少|起码|必须达到|必须|以上|超过|高于)\s*$", before):
-            lo, hi, tier = n, None, "strict"
+        def _bound(name: str) -> Optional[int]:
+            v = it.get(name)
+            if v is None:
+                return None
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise RequirementValueError(f"{where}.{name} 须为整数或 null")
+            if v < 0:
+                raise RequirementValueError(f"{where}.{name} 不能为负")
+            return v
+
+        lo, hi = _bound("min"), _bound("max")
+        if tier != "vague" and lo is None and hi is None:
+            raise RequirementValueError(f"{where} 可度量要求须至少给出 min 或 max")
+        if lo is not None and hi is not None and lo > hi:
+            raise RequirementValueError(f"{where}.min 不能大于 max")
+        unit = str(it.get("unit") or "")
+        if kind == "length":
+            unit = unit if unit in ("chars", "words") else "chars"
+        elif kind == "sections":
+            unit = "headings"
+        elif kind == "figures":
+            unit = "images"
         else:
-            lo, hi, tier = n, None, "strict"       # 裸数字 = 下限（ADR-0072 §3）
-        quote = task[max(0, a - 5):min(len(task), b + 3)].strip()
-        out.append(Requirement("length", tier, lo, hi, unit, _length_label(lo, hi, unit), quote))
-    for m in re.finditer(r"(\d+)\s*(words?|词)", task, re.I):
-        if not used.free(*m.span()):
-            continue
-        # 英文标识符紧邻的数字不是词数：「Figure 2词说明」里的「2词」是编号
-        # （与字数规则同口径，见上方 `_NUM...([字词])` 的标识符排除）。
-        if re.search(r"[A-Za-z_][A-Za-z0-9_.]*\s*$", task[max(0, m.start() - 16):m.start()]):
-            continue
-        used.take(*m.span())
-        n = int(m.group(1))
-        before = task[max(0, m.start() - 4):m.start()]
-        flex = re.match(_FLEX_AFTER, task[m.end():]) or re.search(r"(?:大约|大概|约|差不多)\s*$", before)
-        if flex:
-            d = int(n * FLEX_TOLERANCE)
-            out.append(Requirement("length", "flex", max(0, n - d), n + d, "words", f"约 {n} words", m.group(0)))
-        else:
-            out.append(Requirement("length", "strict", n, None, "words", f"不少于 {n} words", m.group(0)))
-
-    # ---- 章节 ----
-    # 排除序数引用：「日志第 4 节的 6 条假设」里的「第 4 节」是**位置引用**不是数量
-    # 要求（2026-12-08 真机：task 里无任何章节数要求，却被解析出「至少 4 个节」，
-    # 宿主度量把分数封顶、员工无法满足）。负向后行排除「第/其/本/该/上/下/前/后」等
-    # 序数前缀与英文序数（section 4 / 4th section）。
-    for m in re.finditer(r"(\d+)\s*(?:个|大)?\s*(章节|小节|大节|部分|章|节)(?!点)", task):
-        if not used.free(*m.span()):
-            continue
-        a, b = m.span()
-        before = task[max(0, a - 4):a]
-        after = task[b:b + 6]
-        if re.search(r"(?:第|其|本|该|上|下|前|后|每|各)\s*$", before) or re.match(
-                r"\s*(?:节|章|部分|小节|的|里|中|内)", after):
-            continue
-        # 章节符号/小节编号引用：「§2.7」「§1.1」「2.7 节」不是数量要求
-        # （2026-12-08 真机）。`(\d+)` 会从 `2.7` 里取到 `7`，故数字前紧跟
-        # 小数点/§/# 时跳过——小节号是「章.节」两级编号，不是数量。
-        if re.search(r"[§#]\s*$", before) or re.search(r"\.\s*$", before):
-            continue
-        if re.search(r"(?:section|chapter|part)\s*$", before, re.I) or re.match(
-                r"\s*(?:st|nd|rd|th)\b", after, re.I):
-            continue
-        # 产物描述不是数量要求：「写 Introduction 与 Related Work 两节」「已填两节」
-        # （中文数字归一化成 `2节`，2026-12-08 真机被解析成「至少 2 个节」）。
-        # 判据：**无量词**（个/章/部分/小节）且数字前是描述性语境——紧贴英文标识符、
-        # 括号/顿号，或前文是「写/填/含/包含/保证/覆盖/产出」等动词。
-        if not m.group(0).strip().startswith((m.group(1) + "个", m.group(1) + "大")):
-            has_quantifier = bool(re.match(rf"{re.escape(m.group(1))}\s*(?:个|大)\s*", m.group(0)))
-            if not has_quantifier and (
-                re.search(r"[A-Za-z_)）】\]]\s*$", before)
-                or re.search(r"(?:写|填|含|包含|保证|覆盖|产出|生成|续写|补)\s*$", before)
-            ):
-                continue
-        used.take(*m.span())
-        n = int(m.group(1))
-        what = "章节" if m.group(2) in ("章节", "章", "部分", "大节") else m.group(2)
-        out.append(Requirement("sections", "strict", n, None, "headings", f"至少 {n} 个{what}", m.group(0)))
-
-    # ---- 图表：「至少 5 张图」「不少于 3 个图表」。先于检索量解析——「下载 5 张图」
-    # 否则会被检索量的泛称分支吃掉（图表不是互联网资料）。
-    for m in re.finditer(rf"(\d+)\s*(?:张|幅|组|个)\s*({FIGURE_WORDS})(?!书馆|层|纸|盘|库)", task):
-        if not used.free(*m.span()):
-            continue
-        before = task[max(0, m.start() - 6):m.start()]
-        # 「下载 5 张图片」「收集 3 张图」是资料检索，不是图表要求——留给检索量规则
-        if re.search(r"(?:下载|收集|抓取|检索|找来|搜寻)\s*$", before):
-            continue
-        # 陈述性数量不是要求：「plotting_plan 共 13 张图」是描述既有计划，
-        # 不是「至少 13 张」（2026-12-08 真机：被判未达标 → 配图员工无法满足）。
-        if re.search(r"(?:共|共含|合计|总共|一共|已有|现有|计划|原定)\s*$", before):
-            continue
-        used.take(*m.span())
-        n = int(m.group(1))
-        what = m.group(0)[m.group(0).index(m.group(1)) + len(m.group(1)):].strip()   # 含量词，如「张图」「个图表」
-        a, b = m.start(), m.end()
-        flex = re.match(_FLEX_AFTER, task[b:]) or re.search(r"(?:大约|大概|约|差不多)\s*$", before)
-        if flex:
-            d = max(1, int(n * FLEX_TOLERANCE))
-            out.append(Requirement("figures", "flex", max(0, n - d), n + d, "images",
-                                   f"约 {n} {what}", m.group(0)))
-        elif re.match(r"\s*(?:以内|以下|之内)", task[b:]) or re.search(
-                r"(?:不超过|不多于|最多|不得超过|不能超过|不高于|限于|控制在)\s*$", before):
-            # 上限：「图数量控制在 6 张以内」不是「至少 6 张」（2026-12-08 真机）
-            out.append(Requirement("figures", "strict", None, n, "images",
-                                   f"不超过 {n} {what}", m.group(0)))
-        else:
-            out.append(Requirement("figures", "strict", n, None, "images",
-                                   f"至少 {n} {what}", m.group(0)))
-
-    # 「6 张以内」「3 幅以下」——量词后**没有**图字，原正则要求量词后必须跟
-    # FIGURE_WORDS 故漏掉。上下文有「图/配图/图表」字样时按图数上限处理。
-    for m in re.finditer(r"(\d+)\s*(?:张|幅|组)\s*(?:以内|以下|之内)", task):
-        if not used.free(*m.span()):
-            continue
-        before = task[max(0, m.start() - 12):m.start()]
-        if not re.search(r"(?:图|表)", before):
-            continue
-        used.take(*m.span())
-        n = int(m.group(1))
-        out.append(Requirement("figures", "strict", None, n, "images",
-                               f"不超过 {n} 张图", m.group(0)))
-
-    # ---- 互联网检索量：对象词明确 → 只数对应来源；泛称 → 合计。
-    # 两者都是 strict（2026-12-05 真机修订）：首轮验收里泛称「至少检索 10 篇」
-    # 实测 6，三轮评审都放过了——评审员没有独立核实手段，看到「来源表 18 条」
-    # 就认为够了。检索量与字数不同：字数评审员自己能看，检索量只能听宿主的，
-    # 「不得判为达标」的声明对它尤其必要。
-    for m in re.finditer(
-        r"(?:检索|下载|参考|引用|找|收集|阅读|读|查|浏览|抓取|看)[^。；;,\n]{0,12}?"
-        rf"(\d+)\s*(?:篇|份|个|条|家|张|幅)\s*(论文|文献|网页|网站|链接|页面|资料|来源|文章|报告|博客|新闻|图片|图)?",
-        task,
-    ):
-        if not used.free(*m.span()):
-            continue
-        # 区间不是要求：「引用库规模以 20–30 篇为准」里的「30 篇」是范围上界，
-        # 不是「至少 30 篇」（2026-12-08 真机：被解析成检索 30 份 → 封顶 4 轮耗尽）。
-        # **用数字组的 span**——整个匹配的 span 含前缀动词（从「引用」起），
-        # 取它的 before 会是空字符串，检查必然漏判。
-        a, b = m.span(1)
-        before = task[max(0, a - 12):a]
-        after = task[b:b + 10]
-        if re.search(r"[-–—~至到]\s*$", before):
-            continue
-        if re.search(r"(?:规模|数量|范围|控制在|限制在)\s*$", before) and re.match(
-                r"\s*(?:为准|左右|之间|以内|以下|上下)", after):
-            continue
-        used.take(*m.span())
-        n, what = int(m.group(1)), (m.group(2) or "")
-        if what in ("论文", "文献"):
-            out.append(Requirement("sources", "strict", n, None, "arxiv", f"下载至少 {n} 篇{what}", m.group(0)))
-        elif what in ("网页", "网站", "链接", "页面", "博客", "新闻"):
-            out.append(Requirement("sources", "strict", n, None, "web", f"抓取至少 {n} 个{what}", m.group(0)))
-        else:
-            out.append(Requirement("sources", "strict", n, None, "any", f"检索至少 {n} 份互联网资料", m.group(0)))
-
-    # ---- 模糊：只收未被数字规则吃掉的片段 ----
-    for m in re.finditer(r"(内容要充实|写得详细(?:一点)?|详细一点|篇幅(?:要)?够|多找些资料|多检索|多下载|尽量多)", task):
-        if used.free(*m.span()):
-            out.append(Requirement("length", "vague", label=m.group(0), quote=m.group(0)))
-
+            unit = unit if unit in ("arxiv", "web", "any") else "any"
+        if tier == "flex" and lo is not None and hi is None:
+            d = max(1, int(lo * FLEX_TOLERANCE))
+            lo, hi = max(0, lo - d), lo + d
+        out.append(Requirement(kind=kind, tier=tier, min=lo, max=hi, unit=unit,
+                               label=_label(kind, tier, lo, hi, unit), quote=quote))
     return out
 
 
