@@ -221,7 +221,8 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 
 ## 启动脚本 start-app.ps1
 
-当用户说「启动应用」，后台启动 Web UI（必须从仓库根、pwsh 7）：
+**用户说「启动应用」或「重启应用」→ 先 `load_skill("restart-cortex-app")`，按它的固定四步执行**（查在跑的派活 → 用脚本重启 → 探活 → 核对 `started_at`）。
+`restart-cortex-app` 是**发行版的用户技能，用来启动开发版**，因此唯一位置是 `~/.doclens/skills/restart-cortex-app/`（调用者即本 agent 的技能根目录）；**不在仓库里**（不要往 `doclens/skills/` 加），**也不放 `~/.cortex/skills/`**（那是被启动的开发版自己的全局目录）。下面是它依赖的脚本事实：
 
 ```bash
 CORTEX_NO_BROWSER=1 pwsh -NoProfile -Command "Start-Process -FilePath pwsh -ArgumentList '-File','./start-app.ps1','gui' -WindowStyle Hidden"
@@ -240,4 +241,4 @@ CORTEX_NO_BROWSER=1 pwsh -NoProfile -Command "Start-Process -FilePath pwsh -Argu
 
 - 后端改动（`doclens/`、`treesearch/`、`planify/` 下 `*.py`）→ 需重启；前端改动 → 先 `npm run build` 再重启。
 - 不需要重启：纯文档/Markdown、`tests/`、与运行态无关的改动、纯对话。
-- 重启用上面的 Start-Process 后台命令（首次与重启用同一条）；判断不准先问用户。
+- 重启用上面的 Start-Process 后台命令（首次与重启用同一条），或直接 `load_skill("restart-cortex-app")` 走固定四步；判断不准先问用户。
