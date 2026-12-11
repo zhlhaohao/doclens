@@ -142,6 +142,91 @@ class TestRetryableClassification:
 
         assert is_retryable_llm_error(LLMNetworkError("x"))
 
+    def test_glm_quota_exhausted_not_retryable(self):
+        """GLM 1308（5 小时 / 每周使用上限）以 SDK RateLimitError 下发。
+
+        2026-12-11 真机：类名白名单先短路成「可重试」，退避 3/6/12 秒共 4 次
+        全部 429（额度窗口 1.5 小时后才重置），派活 31 秒报「模型服务暂时不可用」
+        而模型其实可用。额度判定必须前移到类名白名单之前。
+        """
+        import httpx
+        import anthropic
+        from planify.core.llm.provider_context import mark_provider_error
+
+        body = {"type": "error", "error": {
+            "type": "rate_limit_error", "code": "1308",
+            "message": "[1308][已达到 5 小时的使用上限。您的限额将在 2026-12-11 20:12:43 重置。]",
+        }}
+        req = httpx.Request("POST", "https://open.bigmodel.cn/api/anthropic/v1/messages")
+        exc = anthropic.RateLimitError("429", response=httpx.Response(429, request=req, json=body), body=body)
+        mark_provider_error(exc, "glm")
+        assert not is_retryable_llm_error(exc)
+        # 文案带重置时刻，且不再说「模型服务暂时不可用」
+        from planify.core.llm.retry_policy import user_facing_llm_error
+
+        msg = user_facing_llm_error(exc)
+        assert "额度已用完" in msg and "2026-12-11 20:12:43" in msg
+        assert "模型服务暂时不可用" not in msg
+
+    def test_glm_real_rate_limit_still_retryable(self):
+        """GLM 真限流（1302 并发过高）仍应可重试——额度判定不能把限流也吞掉。"""
+        import httpx
+        import anthropic
+        from planify.core.llm.provider_context import mark_provider_error
+
+        body = {"type": "error", "error": {
+            "type": "rate_limit_error", "code": "1302", "message": "[1302][并发数过高]"}}
+        req = httpx.Request("POST", "https://open.bigmodel.cn/api/anthropic/v1/messages")
+        exc = anthropic.RateLimitError("429", response=httpx.Response(429, request=req, json=body), body=body)
+        mark_provider_error(exc, "glm")
+        assert is_retryable_llm_error(exc)
+
+    def test_provider_marked_on_stream_entry_error(self):
+        """provider 层必须在 ``__aenter__`` 异常上贴标记，否则分类器认不出是哪家。
+
+        2026-12-11 真机：429 在 `async with client.messages.stream()` 的
+        `__aenter__` 抛出，而它原本在 try 之外，异常上没有 _planify_provider，
+        业务码表查不到，额度耗尽退化成可重试的通用 429。
+        """
+        from planify.core.llm.anthropic_provider import AnthropicProvider
+        from planify.core.llm.provider_context import provider_of
+
+        class _Boom:
+            def __init__(self, exc):
+                self._exc = exc
+
+            def __enter__(self):
+                raise self._exc
+
+            def __exit__(self, *a):
+                return False
+
+            async def __aenter__(self):
+                raise self._exc
+
+            async def __aexit__(self, *a):
+                return False
+
+        err = RuntimeError("429 quota")
+        provider = AnthropicProvider.__new__(AnthropicProvider)
+        provider.base_url = "https://open.bigmodel.cn/api/anthropic"
+        provider.model = "glm-5.4"
+        provider.thinking_depth = "auto"
+
+        class _Client:
+            class messages:  # noqa: N801
+                @staticmethod
+                def stream(**kw):
+                    return _Boom(err)
+
+        provider._client = _Client()
+        provider._async_client = _Client()
+        provider._ensure_async_client = lambda: _Client()
+
+        with pytest.raises(RuntimeError):
+            list(provider.stream([{"role": "user", "content": "x"}], "", []))
+        assert provider_of(err) == "glm"
+
 
 class Test429Retry:
     def test_transient_429_retried_then_success(self, monkeypatch, caplog):

@@ -197,30 +197,37 @@ class AnthropicProvider:
         server_tools: Optional[list] = None,
         thinking_depth: Optional[str] = None,
     ) -> Iterator[StreamEvent]:
-        """流式调用。Anthropic 事件格式与归一化事件语义接近，直接转换。"""
+        """流式调用。Anthropic 事件格式与归一化事件语义接近，直接转换。
+
+        外层 ``try`` 与 :meth:`astream` 同理：给 ``__enter__`` 阶段的 429
+        贴 provider 标记（额度耗尽识别依赖它）。
+        """
         kwargs = self._request_kwargs(messages, system, tools, max_tokens, server_tools, thinking_depth=thinking_depth)
         turn = tracer.trace_request(kwargs) if tracer else None
-        with self._client.messages.stream(**kwargs) as stream:
-            done = False
-            try:
-                for event in stream:
-                    normalized = self._event_from_anthropic(event)
-                    if normalized is None:
-                        continue
-                    if tracer and normalized.type == "message_stop":
-                        # 调用方（runner）在 message_stop 即中断消费，循环后
-                        # 代码不会执行——答节必须在 yield 它之前落盘
-                        done = True
-                        try:
-                            tracer.trace_response(turn, stream.get_final_message())
-                        except Exception as e:  # noqa: BLE001
-                            tracer.trace_error(turn, f"get_final_message 失败: {e}")
-                    yield normalized
-            except BaseException as e:  # 含 GeneratorExit（调用方中断生成器）
-                mark_provider_error(e, self._provider())
-                if tracer and not done:
-                    tracer.trace_error(turn, e)
-                raise
+        try:
+            with self._client.messages.stream(**kwargs) as stream:
+                done = False
+                try:
+                    for event in stream:
+                        normalized = self._event_from_anthropic(event)
+                        if normalized is None:
+                            continue
+                        if tracer and normalized.type == "message_stop":
+                            # 调用方（runner）在 message_stop 即中断消费，循环后
+                            # 代码不会执行——答节必须在 yield 它之前落盘
+                            done = True
+                            try:
+                                tracer.trace_response(turn, stream.get_final_message())
+                            except Exception as e:  # noqa: BLE001
+                                tracer.trace_error(turn, f"get_final_message 失败: {e}")
+                        yield normalized
+                except BaseException as e:  # 含 GeneratorExit（调用方中断生成器）
+                    if tracer and not done:
+                        tracer.trace_error(turn, e)
+                    raise
+        except BaseException as e:
+            mark_provider_error(e, self._provider())
+            raise
 
     async def achat(
         self,
@@ -266,43 +273,54 @@ class AnthropicProvider:
         server_tools: Optional[list] = None,
         thinking_depth: Optional[str] = None,
     ) -> AsyncIterator[StreamEvent]:
-        """流式调用（async 客户端），事件转换与同步版共用。"""
+        """流式调用（async 客户端），事件转换与同步版共用。
+
+        外层 ``try`` 只负责给异常贴 provider 标记：``__aenter__`` 阶段的 429
+        （额度上限 / 限流）在进入 ``with`` 之前抛出，内层 ``try`` 覆盖不到，
+        异常上就没有 ``_planify_provider``——分类器认不出是哪家的业务码，
+        额度耗尽会被误判成可重试的通用 429（2026-12-11 真机：GLM 1308 退了
+        4 次空转，用户看到「模型服务暂时不可用」而实际是套餐额度用完）。
+        """
         client = self._ensure_async_client()
         kwargs = self._request_kwargs(messages, system, tools, max_tokens, server_tools, thinking_depth=thinking_depth)
         turn = tracer.trace_request(kwargs) if tracer else None
-        async with client.messages.stream(**kwargs) as stream:
-            done = False
-            try:
-                async for event in stream:
-                    normalized = self._event_from_anthropic(event)
-                    if normalized is None:
-                        continue
-                    if tracer and normalized.type == "message_stop":
-                        # 调用方（runner）在 message_stop 即中断消费，循环后
-                        # 代码不会执行——答节必须在 yield 它之前落盘。
-                        # 优先读快照而非 get_final_message()：后者会
-                        # `until_done()` 重入同一个 _iterator 再驱动一遍，
-                        # 与「响应体尚未读尽」叠加时抬高
-                        # "async generator already executing" 的概率。
-                        done = True
-                        snapshot = _final_snapshot(stream)
-                        if snapshot is not None:
-                            tracer.trace_response(turn, snapshot)
-                        else:
-                            try:
-                                tracer.trace_response(turn, await stream.get_final_message())
-                            except Exception as e:  # noqa: BLE001
-                                tracer.trace_error(turn, f"get_final_message 失败: {e}")
-                    yield normalized
-            except BaseException as e:  # 含 GeneratorExit（aclose 中断生成器）
-                mark_provider_error(e, self._provider())
-                if tracer and not done:
-                    tracer.trace_error(turn, e)
-                raise
-            finally:
-                # 必须在 `async with` 关闭 Response 之前关迭代器：
-                # 顺序反了就是「响应已关、生成器链仍挂起」，只能等 GC 收尾。
-                await close_sdk_stream_iterator(stream)
+        try:
+            async with client.messages.stream(**kwargs) as stream:
+                done = False
+                try:
+                    async for event in stream:
+                        normalized = self._event_from_anthropic(event)
+                        if normalized is None:
+                            continue
+                        if tracer and normalized.type == "message_stop":
+                            # 调用方（runner）在 message_stop 即中断消费，循环后
+                            # 代码不会执行——答节必须在 yield 它之前落盘。
+                            # 优先读快照而非 get_final_message()：后者会
+                            # `until_done()` 重入同一个 _iterator 再驱动一遍，
+                            # 与「响应体尚未读尽」叠加时抬高
+                            # "async generator already executing" 的概率。
+                            done = True
+                            snapshot = _final_snapshot(stream)
+                            if snapshot is not None:
+                                tracer.trace_response(turn, snapshot)
+                            else:
+                                try:
+                                    tracer.trace_response(turn, await stream.get_final_message())
+                                except Exception as e:  # noqa: BLE001
+                                    tracer.trace_error(turn, f"get_final_message 失败: {e}")
+                        yield normalized
+                except BaseException as e:  # 含 GeneratorExit（aclose 中断生成器）
+                    if tracer and not done:
+                        tracer.trace_error(turn, e)
+                    raise
+                finally:
+                    # 必须在 `async with` 关闭 Response 之前关迭代器：
+                    # 顺序反了就是「响应已关、生成器链仍挂起」，只能等 GC 收尾。
+                    await close_sdk_stream_iterator(stream)
+        except BaseException as e:
+            # 含 __aenter__ 的 429/连接错误与上面内层已处理的异常（幂等标记）。
+            mark_provider_error(e, self._provider())
+            raise
 
     @staticmethod
     def _response_to_llm(response: Any) -> LLMResponse:

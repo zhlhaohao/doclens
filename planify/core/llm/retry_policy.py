@@ -36,7 +36,18 @@ def is_retryable_llm_error(e: BaseException) -> bool:
     的 ``retryable=True``）与 SDK 原生异常（anthropic/openai SDK 经
     provider.astream 直穿的 RateLimitError / APIConnectionError / 5xx
     APIStatusError）。认证/上下文超限/4xx 参数错误一律不可重试。
+
+    **额度耗尽必须先判**（2026-12-11 真机）：GLM 的 5 小时 / 每周使用上限
+    也以 ``429 + error.type=rate_limit_error`` 下发（业务码 1308），SDK 类名
+    白名单 ``RateLimitError`` 会立即短路成「可重试」，永远走不到下面的
+    provider 业务码判定——退避 3/6/12 秒共 4 次全部 429，额度窗口要等
+    1.5 小时后才重置，重试纯属空转，用户看到的是「模型服务暂时不可用」
+    而实际是套餐额度用完。所以额度判定前移到白名单之前。
     """
+    # 额度耗尽（套餐窗口上限 / 余额不足）：窗口重置前重试无用。
+    # 放在 SDK 类名白名单之前——RateLimitError 既可能是真限流也可能是额度耗尽。
+    if is_quota_exhausted_llm_error(e):
+        return False
     # planify 归一异常
     if bool(getattr(e, "retryable", False)):
         return True

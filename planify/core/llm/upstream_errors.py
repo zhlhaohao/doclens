@@ -248,6 +248,8 @@ _BUSINESS_CODE_RE = re.compile(r"\((\d{3,4})\)")
 FRIENDLY_UPSTREAM_ERROR = "模型服务暂时不可用，请稍后重试。"
 #: 额度耗尽的用户可见文案（ADR-0061）：不是「稍后重试」能解决的
 FRIENDLY_QUOTA_EXHAUSTED_ERROR = "模型套餐额度已用完（5 小时 / 每周上限或余额不足）。"
+#: 上游给的额度重置时刻（GLM：「您的限额将在 2026-12-11 20:12:43 重置」）
+_QUOTA_RESET_AT_RE = re.compile(r"(\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2})")
 
 
 # ---------------------------------------------------------------------------
@@ -525,10 +527,19 @@ def friendly_upstream_error(
 ) -> str:
     """用户可见文案；非「上游瞬时故障 / 额度耗尽」返回空串（调用方按原样处理）。
 
+    额度耗尽时**优先带上上游给的重置时刻**（GLM 原文：「您的限额将在
+    2026-12-11 20:12:43 重置」）：用户要知道的是「什么时候能再用」，而
+    「模型服务暂时不可用，请稍后重试」既误导（模型本身可用）又把真正原因
+    藏了——2026-12-11 真机，员工派活因此被报成「模型不可用」。
+
     技术细节（上游原文 + 网关码 + 业务码）不进这条文案——由调用方的
     ``logger.exception`` 落进日志，转录气泡只留可读文案。
     """
     if is_quota_exhausted_error(exc, provider=provider):
+        info = extract_upstream_error_info(exc, provider=provider)
+        m = _QUOTA_RESET_AT_RE.search(str(info.get("message") or ""))
+        if m:
+            return f"模型套餐额度已用完（5 小时 / 每周上限或余额不足），限额将在 {m.group(1)} 重置。"
         return FRIENDLY_QUOTA_EXHAUSTED_ERROR
     if not is_retryable_upstream_error(exc, provider=provider):
         return ""
