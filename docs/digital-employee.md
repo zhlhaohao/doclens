@@ -64,6 +64,15 @@ frontend/src/
 - 员工在**工作回合中途**被杀时 `assignment_record.json` 的 `tokens_spent=0`、`turns=[]`：回合没结束就不记账，不代表没干活。
 - 接续靠 `prepare` 注入的 `<pending-assignments>`；前端派活卡独立轮询 `get_assignment`，不依赖编排回合。
 
+### 结论里产物路径的引用（2026-12-11）
+
+- **参考资料由宿主从正文提取并重建**（`skill_refs.py`），不是编排者自己写的那一节；AI 自写的章节先剥掉。
+- **优先从行内代码（`...`）取候选**：产物目录名含中文标点（：，（）「」）+ Windows 盘符冒号，裸文本正则会把它切碎——
+  真机上参考资料只剩裸文件名，点击打开了知识库根的**无关同名文件**。
+- **工作目录内的绝对路径接受并转相对**（前端预览按相对路径寻址）；工作目录外的绝对路径仍拒绝，安全边界不变。
+- **同名裸文件名剔除**：已提到带目录的路径时，正文里同名的裸文件名视为简称，不再单列——否则指向根目录的同名文件。
+- 产物路径**不要用中文标点重命名目录**（slug 保留中文是既定决策，ADR-0117 §1）；真需要短路径，改的是引用展示，不是 slug。
+
 ### 线程与事件循环
 
 - `runner.prepare_dispatch` 在 `asyncio.to_thread`（模板 / 目录 / SQLite / agent 装配），`start_prepared_dispatch` 回 ASGI loop 创建 task。别把整个 dispatch 塞 to_thread（NO_LOOP）。

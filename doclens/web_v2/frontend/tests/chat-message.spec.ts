@@ -38,6 +38,20 @@ describe("<chat-message> reference links (## 参考资料 linkify)", () => {
     expect(el.shadowRoot!.querySelectorAll(".ref-link").length).toBe(0);
   });
 
+  it("long CJK artifact path with punctuation is linkified intact", async () => {
+    /** 数字员工产物路径：目录名含中文标点、长度 40+。后端已把绝对路径转为相对，
+     *  前端要原样放进 data-path（不能截断、不能丢中文）。 */
+    const rel = "员工产物/researcher/20261211-背景：这是竞品分析任务的第二轮「补写与修正」，不是重写。上一轮产物已通过评审（9/竞品分析.md";
+    const el = await fixture(
+      html`<chat-message role="assistant" .message=${{ role: "assistant", content: refsBody([rel]) } as any}></chat-message>`,
+    ) as ChatMessageEl;
+    await el.updateComplete;
+    const links = el.shadowRoot!.querySelectorAll(".ref-link");
+    expect(links.length).toBe(1);
+    expect(links[0].getAttribute("data-path")).toBe(rel);
+    expect(links[0].textContent?.trim()).toBe(rel);
+  });
+
   it("click .ref-link dispatches reference-click with path (composed)", async () => {
     const el = await fixture(
       html`<chat-message role="assistant" .message=${{ role: "assistant", content: refsBody(["docs/a.md"]) } as any}></chat-message>`,

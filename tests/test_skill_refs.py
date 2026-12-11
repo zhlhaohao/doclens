@@ -81,6 +81,62 @@ class TestExtractPaths:
     def test_absolute_rejected(self, workdir):
         assert extract_skill_paths("/医疗/癌症治疗.md", workdir) == []
 
+    def test_windows_absolute_inside_workdir_accepted(self, workdir):
+        """工作目录**内**的 Windows 绝对路径：接受并转为相对路径（产物路径的常规写法）。
+
+        2026-12-11 真机：编排者写的产物绝对路径被盘符冒号截断，参考资料里只剩
+        裸文件名，点击打开的是知识库根的无关同名文件。
+        """
+        abs_posix = (workdir / "医疗" / "癌症治疗.md").as_posix()
+        assert extract_skill_paths(f"产物在 `{abs_posix}`", workdir) == ["医疗/癌症治疗.md"]
+
+    def test_windows_absolute_backslash_accepted(self, workdir):
+        abs_backslash = str(workdir / "医疗" / "癌症治疗.md")
+        assert extract_skill_paths(f"产物在 `{abs_backslash}`", workdir) == ["医疗/癌症治疗.md"]
+
+    def test_windows_absolute_outside_workdir_rejected(self, workdir):
+        """工作目录**外**的绝对路径仍然拒绝（安全边界不放开）。"""
+        assert extract_skill_paths("见 `C:/Windows/system32/x.md`", workdir) == []
+        assert extract_skill_paths("见 `D:/other/place/notes.md`", workdir) == []
+
+    def test_cjk_punctuation_in_dir_name(self, workdir):
+        """目录名含中文标点（：，（）「」）：行内代码作为候选不被切碎。"""
+        rel = "员工产物/researcher/20261211-背景：竞品分析第二轮，补写「修正」（9/竞品分析.md"
+        f = workdir / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("报告", encoding="utf-8")
+        assert extract_skill_paths(f"`{rel}`", workdir) == [rel]
+
+    def test_bare_basename_dropped_when_specific_path_present(self, workdir):
+        """同名的裸文件名在已有带目录路径时被剔除——避免指向根目录的无关同名文件。"""
+        (workdir / "竞品分析.md").write_text("无关的旧文件", encoding="utf-8")
+        rel = "员工产物/x/竞品分析.md"
+        f = workdir / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("真正的产物", encoding="utf-8")
+        assert extract_skill_paths(f"产物在 `{rel}`，即 `竞品分析.md`", workdir) == [rel]
+
+    def test_bare_basename_kept_when_no_specific_path(self, workdir):
+        """没有更具体的路径时，裸文件名仍保留（老口径不变）。"""
+        assert extract_skill_paths("见 notes.md", workdir) == ["notes.md"]
+
+    def test_code_span_without_extension_ignored(self, workdir):
+        """行内代码里的非路径（命令、id、正则）不当候选。"""
+        assert extract_skill_paths("用 `pip install x` 或 `01M9J4YMP7KZ06PRSK0SVAZS8G`", workdir) == []
+
+    def test_rebuilt_section_links_real_artifact(self, workdir):
+        """端到端：参考资料里应是产物路径，而不是根目录的同名文件。"""
+        (workdir / "竞品分析.md").write_text("无关的旧文件", encoding="utf-8")
+        rel = "员工产物/researcher/20261211-任务/竞品分析.md"
+        f = workdir / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("产物", encoding="utf-8")
+        abs_posix = f.as_posix()
+        text = f"产物：`{abs_posix}`。\n\n## 参考资料\n1. 竞品分析.md\n"
+        out = curate_skill_references(text, workdir)
+        assert f"1. {rel}" in out
+        assert "\n1. 竞品分析.md\n" not in out and not out.rstrip().endswith("1. 竞品分析.md")
+
 
 class TestCurate:
     def test_append_section(self, workdir):
