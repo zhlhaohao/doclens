@@ -85,7 +85,10 @@ class EmployeeBase(BaseModel):
         max_length=100,
         description="评审技能（内部技能名，必填；评审回合由员工加载）；不存在则派活失败",
     )
-    model_preset_id: str = Field(..., min_length=1, description="工作模型预设 id（kind=llm）")
+    model_preset_id: str = Field(
+        default="",
+        description="工作模型预设 id（kind=llm）；**空 = 跟随主会话当前激活模型**",
+    )
     review_model_presets: list[str] = Field(
         default_factory=list,
         description="评审模型有序清单（预设 id）；按序尝试，首个不可用顺延；空 = 用工作模型评审",
@@ -152,7 +155,9 @@ class EmployeeUpdate(BaseModel):
     tools_deny: Optional[list[str]] = None
     skills_allow: Optional[list[str]] = None
     review_skill: Optional[str] = Field(default=None, min_length=1, max_length=100)
-    model_preset_id: Optional[str] = Field(default=None, min_length=1)
+    model_preset_id: Optional[str] = Field(
+        default=None, description="工作模型预设 id；传空串 = 改为跟随主会话模型",
+    )
     review_model_presets: Optional[list[str]] = None
     thinking_depth: Optional[ThinkingDepth] = None
     artifact_root: Optional[str] = Field(default=None, min_length=1, max_length=500)

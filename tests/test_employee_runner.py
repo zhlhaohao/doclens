@@ -1209,3 +1209,55 @@ def test_write_assignment_record_never_raises(tmp_path):
         work_mode=er.MODE_WORK_FIRST, outcome=er.OUTCOME_PASSED, score=90, iterations=1,
         tokens_spent=1, token_budget=0, threshold=90, max_iterations=3, turn_log=[],
     ) is None
+
+
+# ---------------------------------------------------------------------------
+# 空 model_preset_id = 跟随主会话模型（2026-12-11 用户决策）
+# ---------------------------------------------------------------------------
+
+
+def test_work_preset_follows_main_session_when_empty(monkeypatch):
+    """model_preset_id 为空 → 用主会话当前激活预设（按预设名反查）。"""
+    from doclens.web_v2 import presets_store
+    monkeypatch.setattr(presets_store, "list_presets",
+                        lambda kind=None: [{"id": "ds", "name": "DeepSeek-Flash"}, {"id": "glm", "name": "GLM"}])
+    monkeypatch.setattr(presets_store, "get_preset_raw", lambda pid: {"ds": PRESET_DS}.get(pid))
+    monkeypatch.setattr("doclens.web_v2.deps.get_config",
+                        lambda: SimpleNamespace(active_llm_preset="DeepSeek-Flash"))
+    preset, follows = er._work_preset_for({"model_preset_id": ""})
+    assert follows is True and preset is PRESET_DS
+
+
+def test_work_preset_empty_falls_back_to_runtime_config(monkeypatch):
+    """预设名反查不到（改名/删除）→ 用 runtime 实际配置合成，仍能跟随。"""
+    from doclens.web_v2 import presets_store
+    monkeypatch.setattr(presets_store, "list_presets", lambda kind=None: [])
+    monkeypatch.setattr("doclens.web_v2.deps.get_config",
+                        lambda: SimpleNamespace(active_llm_preset="已被删除的预设"))
+    rc = SimpleNamespace(model_id="deepseek-flash", base_url="https://api.deepseek.com/anthropic",
+                         protocol="anthropic", api_key="k")
+    monkeypatch.setattr("doclens.web_v2.deps.get_agent",
+                        lambda: SimpleNamespace(runtime=SimpleNamespace(config=rc)))
+    preset, follows = er._work_preset_for({"model_preset_id": ""})
+    assert follows is True
+    assert preset["model_id"] == "deepseek-flash" and preset["protocol"] == "anthropic"
+
+
+def test_work_preset_explicit_id_still_used(monkeypatch):
+    """非空 id 仍按 id 解析（不走跟随），查不到则视为配置错误。"""
+    monkeypatch.setattr(er, "_preset_or_none", lambda pid: {"glm": PRESET_GLM}.get(pid))
+    preset, follows = er._work_preset_for({"model_preset_id": "glm"})
+    assert follows is False and preset is PRESET_GLM
+    missing, follows2 = er._work_preset_for({"model_preset_id": "gone"})
+    assert missing is None and follows2 is False
+
+
+def test_employees_store_model_missing_allows_empty(tmp_path, monkeypatch):
+    """空 model_preset_id 不算缺失；非空但查不到才是配置错误。"""
+    from doclens.web_v2 import employees_store as es
+    monkeypatch.setattr(es, "_llm_preset_ids", lambda: {"ds"})
+    base = {"id": "e", "name": "n", "model_preset_id": "", "review_model_presets": [],
+            "review_skill": "r", "artifact_root": "a"}
+    assert es._decorate(dict(base))["model_missing"] is False
+    assert es._decorate({**base, "model_preset_id": "gone"})["model_missing"] is True
+    assert es._decorate({**base, "model_preset_id": "ds"})["model_missing"] is False

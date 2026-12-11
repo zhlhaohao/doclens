@@ -116,7 +116,10 @@ def _decorate(emp: dict) -> dict:
     if out.get("review_scope") is None:
         out["review_scope"] = None
     llm_ids = _llm_preset_ids()
-    out["model_missing"] = out.get("model_preset_id") not in llm_ids
+    # 空 model_preset_id = 跟随主会话当前激活模型（2026-12-11 用户决策），不算缺失；
+    # 非空但查不到 id 才是配置错误（预设被删 / 从别处拷来的配置）。
+    pid = str(out.get("model_preset_id") or "").strip()
+    out["model_missing"] = bool(pid) and pid not in llm_ids
     review_list = out.get("review_model_presets") or []
     out["review_model_missing"] = any(pid not in llm_ids for pid in review_list)
     if out.get("tools_allow") is None:

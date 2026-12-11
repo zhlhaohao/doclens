@@ -1059,6 +1059,67 @@ def _preset_or_none(preset_id: Optional[str]) -> Optional[dict]:
         return None
 
 
+def _active_preset() -> Optional[dict]:
+    """主会话当前生效的模型预设（员工 ``model_preset_id`` 为空时跟随它）。
+
+    解析顺序：
+    1. ``CORTEX_ACTIVE_LLM_PRESET`` 物化的是**预设名**，按名在全部 LLM 预设里反查；
+    2. 按名查不到（预设被改名 / 删除）→ 用 runtime 的实际连接配置合成一个临时预设，
+       保证技能仍能派活——跟随语义是「用主会话正在用的模型」，不是「找得到同名预设」。
+
+    返回的预设结构与 ``presets_store.get_preset_raw`` 同形（id / name / model_id /
+    base_url / protocol / api_key），可直接喂 :func:`_make_provider` 与兜底解析器。
+    """
+    from doclens.web_v2 import presets_store
+
+    name = ""
+    try:
+        from doclens.web_v2.deps import get_config
+
+        name = str(getattr(get_config(), "active_llm_preset", "") or "").strip()
+    except Exception:  # noqa: BLE001 — deps 未初始化（测试 / 早期启动）
+        name = ""
+    if name:
+        try:
+            for p in presets_store.list_presets("llm"):
+                if str(p.get("name") or "").strip().lower() == name.lower():
+                    raw = presets_store.get_preset_raw(p["id"])
+                    if raw:
+                        return raw
+        except Exception as e:  # noqa: BLE001
+            logger.warning("按名解析主会话预设失败（%s）: %s", name, e)
+    try:
+        from doclens.web_v2.deps import get_agent
+
+        rc = get_agent().runtime.config
+        model_id = getattr(rc, "model_id", "") or ""
+        if not model_id:
+            return None
+        return {
+            "id": "", "kind": "llm", "name": name or "主会话模型",
+            "model_id": model_id,
+            "base_url": getattr(rc, "base_url", "") or "",
+            "protocol": getattr(rc, "protocol", "") or "",
+            "api_key": getattr(rc, "api_key", "") or "",
+        }
+    except Exception as e:  # noqa: BLE001
+        logger.warning("按 runtime 配置合成主会话预设失败: %s", e)
+        return None
+
+
+def _work_preset_for(cfg: dict) -> tuple[Optional[dict], bool]:
+    """员工的工作预设与实际来源。
+
+    返回 ``(preset, follows_main)``。``model_preset_id`` 为空 = **跟随主会话**
+    当前激活的模型（2026-12-11 用户决策）——员工不必各自绑定预设，主会话换模型时
+    员工一并跟随。非空则仍按 id 解析，查不到返回 ``(None, False)``（配置错误）。
+    """
+    pid = str(cfg.get("model_preset_id") or "").strip()
+    if not pid:
+        return _active_preset(), True
+    return _preset_or_none(pid), False
+
+
 class _EmployeeFallback(QuotaFallbackResolver):
     """员工侧的兜底解析器：额外记住「切换到了哪个预设」。
 
@@ -1741,9 +1802,13 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
     workdir = Path(agent.workdir)
     session_id = state.session_id
 
-    work_preset = _preset_or_none(cfg["model_preset_id"])
+    work_preset, follows_main = _work_preset_for(cfg)
     if work_preset is None:
-        raise DispatchError("工作模型预设不存在", "MODEL_MISSING", 400)
+        raise DispatchError(
+            "员工的工作模型预设不存在" if not follows_main
+            else "无法确定主会话模型（active_llm_preset / runtime 配置均不可用）",
+            "MODEL_MISSING", 400,
+        )
     depth = cfg.get("thinking_depth") or "auto"
     provider = _make_provider(work_preset, depth)
     model = work_preset.get("model_id") or ""
@@ -2049,8 +2114,11 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
         _active[reserved.session_id] = reserved
     session_id = ""
     try:
-        if _preset_or_none(employee.get("model_preset_id")) is None:
-            raise DispatchError("工作模型预设不存在，请先在员工设置里改配", "MODEL_MISSING", 400)
+        if _work_preset_for(employee)[0] is None:
+            raise DispatchError(
+                "工作模型预设不存在，请先在员工设置里改配（留空 = 跟随主会话模型）",
+                "MODEL_MISSING", 400,
+            )
         if not employee.get("review_skill"):
             raise DispatchError("未配置评审技能", "SKILL_MISSING", 400)
         loader = internal_skill_loader()

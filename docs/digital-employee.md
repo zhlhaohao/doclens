@@ -157,3 +157,12 @@ frontend/src/
 - **别再写成 `_make_provider(preset)` 一锤子**：真机上 GLM 5h 额度耗尽后员工派活直接
   `review_failed`，而主会话同时段自动切换后照常作答——差别只在有没有注入 resolver。
 - 留档里每回合有 `model` 与 `fallback_to`，复盘时先看这两个字段判断是额度还是内容问题。
+
+### 员工的模型来源（2026-12-11 用户决策）
+
+- `model_preset_id` **留空 = 跟随主会话当前激活模型**（`CORTEX_ACTIVE_LLM_PRESET` 按名反查；
+  查不到则用 `runtime.config` 合成——「跟随」指的是用主会话正在用的模型，不是找得到同名预设）。
+- 非空则按 id 解析，查不到即 `MODEL_MISSING`（配置错误，不静默回退）。
+- `review_model_presets` 为空 = 评审用工作模型（含跟随来的那个）。
+- 解析入口 `_work_preset_for(cfg) -> (preset, follows_main)`；`_active_preset()` 负责反查。
+- 8 个员工当前全部留空，跟随主会话；改动前备份在 `~/.cortex/digital_employees.json.bak-*`。
