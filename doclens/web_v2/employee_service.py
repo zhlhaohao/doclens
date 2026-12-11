@@ -244,6 +244,11 @@ def running_for_origin(origin_scope: str) -> list[dict]:
 
 
 def stop_for_origin(origin_scope: str) -> list[str]:
+    """级联停止某主会话发起的、仍在运行的派活。
+
+    **只在用户显式动作时调用**：用户停止主会话（扩展的 stop_hook）、用户删除主会话
+    （sessions API）。编排回合自然结束**不走这里**——见 :func:`finish_origin`。
+    """
     stopped = []
     for assignment in running_for_origin(origin_scope):
         runner.stop(assignment["assignment_id"])
@@ -251,9 +256,17 @@ def stop_for_origin(origin_scope: str) -> list[str]:
     return stopped
 
 
-def finish_origin(origin_scope: str) -> list[str]:
-    """主回合结束不得静默遗留派活；返回被停止的 ID，由调用方告知用户。"""
-    return stop_for_origin(origin_scope)
+def finish_origin(origin_scope: str) -> list[dict]:
+    """编排回合自然结束时的收尾：**不停止**，返回仍在运行的派活供调用方提示。
+
+    2026-12-11 修订（原为级联停止）：长任务（万字报告、多轮评审）动辄几十分钟，
+    编排回合不可能一直占着轮询；原语义迫使编排者在「无限轮询烧 token」与
+    「结束回合即杀任务」之间二选一——真机上 5 张图已画完、正文未写的派活被
+    回合结束钩子杀掉。现在回合结束**让派活后台继续**，用户下次回来问一句即可
+    经 ``prepare`` 注入的待接续清单接上。用户主动停止 / 删除主会话仍级联停止
+    （:func:`stop_for_origin`），安全语义不变。
+    """
+    return running_for_origin(origin_scope)
 
 
 def _origin_ref(start: dict) -> Optional[tuple[str, str]]:

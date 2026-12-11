@@ -127,6 +127,111 @@ def test_origin_cascade_stops_only_owned_running_assignments(tmp_path, monkeypat
     assert stopped == ["mine"]
 
 
+# ---------------------------------------------------------------------------
+# 回合结束不停止派活（2026-12-11 修订，原为级联停止）
+# ---------------------------------------------------------------------------
+
+
+def _running_store(tmp_path, monkeypatch):
+    store = SessionsStore(tmp_path / "sessions.db")
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
+    now = datetime.now(timezone.utc)
+    store.create(SessionSummary(id="main", type=SessionType.CHAT, title="主会话", preview="",
+                                created_at=now, updated_at=now))
+    _assignment(store, "a-run", outcome=None, scope="session:main")
+    _assignment(store, "a-done", outcome=er.OUTCOME_PASSED, scope="session:main")
+    return store
+
+
+def test_turn_end_does_not_stop_running_assignments(tmp_path, monkeypatch):
+    """真机（2026-12-11）：万字任务的派活跑了 3.5 分钟、图已画完，被回合结束钩子杀掉。
+    现在回合自然结束**不停止**，只返回仍在运行的清单。"""
+    store = _running_store(tmp_path, monkeypatch)
+    stopped = []
+    monkeypatch.setattr(er, "stop", lambda sid: stopped.append(sid) or True)
+    pending = svc.finish_origin("main")
+    assert [a["assignment_id"] for a in pending] == ["a-run"]   # 已结束的不在内
+    assert stopped == []                                          # 关键：没有停任何派活
+
+
+def test_turn_end_extension_reports_pending_without_stopping(tmp_path, monkeypatch):
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    store = _running_store(tmp_path, monkeypatch)
+    stopped = []
+    monkeypatch.setattr(er, "stop", lambda sid: stopped.append(sid) or True)
+    ctx = _turn_ctx(session_id="main", store=store)
+    events = asyncio.run(EmployeeChatExtension().finish(ctx, SimpleNamespace(active=True)))
+    assert stopped == []
+    assert len(events) == 1 and events[0]["level"] == "info"
+    assert "a-run" in events[0]["message"] and "仍在后台运行" in events[0]["message"]
+    assert "已停止" not in events[0]["message"]
+    notice = json.loads(store.get_events("main", "orchestration_notice")[0].payload)
+    assert notice["assignment_ids"] == ["a-run"] and notice["stopped"] is False
+
+
+def test_turn_end_without_pending_is_silent(tmp_path, monkeypatch):
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    store = SessionsStore(tmp_path / "sessions.db")
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
+    ctx = _turn_ctx(session_id="main", store=store)
+    assert asyncio.run(EmployeeChatExtension().finish(ctx, SimpleNamespace(active=True))) == []
+
+
+def test_prepare_injects_pending_assignments_for_next_turn(tmp_path, monkeypatch):
+    """用户回来问一句：prepare 把仍在运行的派活清单注入历史，编排者据此接上。"""
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    store = _running_store(tmp_path, monkeypatch)
+    store.append_event("main", "skill_context", {
+        "name": "employee-orchestrator", "content": '<loaded-skill name="employee-orchestrator">body',
+    })
+    ctx = _turn_ctx(session_id="main", store=store, message="进度如何")
+    state = EmployeeChatExtension().prepare(ctx)
+    assert state.active and state.stop_hook is not None          # 用户主动停止仍级联
+    pending = [p for p in state.history_prefix if p["content"].startswith("<pending-assignments>")]
+    assert len(pending) == 1
+    text = pending[0]["content"]
+    assert "a-run" in text and "a-done" not in text             # 只列运行中的
+    assert "get_assignment" in text and "不要主动替他决定停止" in text
+
+
+def test_prepare_without_pending_has_no_pending_prefix(tmp_path, monkeypatch):
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    store = SessionsStore(tmp_path / "sessions.db")
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
+    now = datetime.now(timezone.utc)
+    store.create(SessionSummary(id="main", type=SessionType.CHAT, title="主会话", preview="",
+                                created_at=now, updated_at=now))
+    store.append_event("main", "skill_context", {
+        "name": "employee-orchestrator", "content": '<loaded-skill name="employee-orchestrator">body',
+    })
+    state = EmployeeChatExtension().prepare(_turn_ctx(session_id="main", store=store))
+    assert not any(p["content"].startswith("<pending-assignments>") for p in state.history_prefix)
+
+
+def test_user_stop_still_cascades(tmp_path, monkeypatch):
+    """用户主动停止主会话：stop_hook 仍级联停止（安全语义不变）。"""
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    _running_store(tmp_path, monkeypatch)
+    stopped = []
+    monkeypatch.setattr(er, "stop", lambda sid: stopped.append(sid) or True)
+    EmployeeChatExtension._stop("main")
+    assert stopped == ["a-run"]
+
+
+def test_pending_lookup_failure_does_not_break_turn(tmp_path, monkeypatch):
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    def boom(_scope):
+        raise RuntimeError("db locked")
+    monkeypatch.setattr(svc, "running_for_origin", boom)
+    assert EmployeeChatExtension()._pending_prefix("main") == []
+
+
 def test_orchestrator_activation_uses_persistent_history():
     assert svc.orchestration_active([], "employee-orchestrator")
     assert svc.orchestration_active([{"content": '<loaded-skill name="employee-orchestrator">x'}])

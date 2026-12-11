@@ -22,7 +22,8 @@ doclens/web_v2/
 ├── employee_service.py       统一服务（主会话工具 / HTTP 查询与停止共用）；归属投影 _origin_ref / _assignment_fact /
 │                             enrich_session_list / enrich_session_detail
 ├── employee_tools.py         主会话五工具：list_employees / dispatch_employee(requirements 必填) / get_assignment / wait_assignment / stop_assignment
-├── employee_chat_extension.py 会话级扩展：回合结束级联停止、orchestration_notice、_SubmitDeliveryCatcher
+├── employee_chat_extension.py 会话级扩展：用户停止时级联停止、回合结束提示后台运行（不停止）、
+│                                     prepare 注入 <pending-assignments> 待接续清单、_SubmitDeliveryCatcher
 ├── employee_requirements.py  任务明示要求：validate_requirements（结构校验）/ measure / heading_tree / count_sources / figures
 │                             ——不解析任务文本（ADR-0133）；语义理解在 employee-orchestrator 技能
 ├── employees_store.py        员工配置读写；internal_skills_dir() / internal_skill_names() / _decorate（派生 skills_missing）
@@ -54,6 +55,14 @@ frontend/src/
 - **`runner.review()` 的 ensure 幂等**：先评后做的预检指令已由 dispatch 落库，`_loop_review_first` 调 `review(ensure=False)`，否则 START 事件后 ensure 会重复落。
 - **预检 / 修复指令连续落库、中间不跑模型**：dispatch 先落 brief 再落预检指令，不靠「说明里写等待预检」的模型自觉。
 - 会话条目**回合结束才落库**；中途看进度用 `GET /api/chat/trace?session_id=`。
+
+### 派活生命周期 vs 编排回合
+
+- **编排回合结束不停止派活**（2026-12-11 修订，ADR-0067 文末）。`finish_origin` 只返回运行中的派活；
+  级联停止只在用户主动停止（`stop_hook`）或删除主会话（sessions API）时发生。
+  **别把 `finish_origin` 改回 `stop_for_origin`**——真机上万字任务的派活（5 张图已画完）被回合结束钩子杀掉过。
+- 员工在**工作回合中途**被杀时 `assignment_record.json` 的 `tokens_spent=0`、`turns=[]`：回合没结束就不记账，不代表没干活。
+- 接续靠 `prepare` 注入的 `<pending-assignments>`；前端派活卡独立轮询 `get_assignment`，不依赖编排回合。
 
 ### 线程与事件循环
 
