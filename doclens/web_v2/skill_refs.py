@@ -13,6 +13,7 @@ AI 无需声明引用——直接从正文中提取路径模式串，校验存�
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Optional
@@ -21,6 +22,13 @@ from pathlib import Path, PurePosixPath
 from doclens.web_v2.refs_parser import split_references_section
 
 logger = logging.getLogger(__name__)
+
+#: 返回值里带产物路径的派活工具（只解析这几个；其余工具输出不解析——
+#: bash 等自由文本里的路径不是交付物，误认会让参考资料指向无关文件）
+_ASSIGNMENT_TOOL_NAMES = frozenset({"dispatch_employee", "get_assignment", "wait_assignment"})
+
+#: 只把文档类产物列入参考资料；图片等内嵌资源已在正文按相对路径内嵌
+_DOC_EXT_RE = re.compile(r"\.(?:md|markdown|txt|rst|pdf|docx?|pptx?|xlsx?|csv|html?|epub)$", re.I)
 
 # 技能会话标记（首条用户消息以此开头）。格式：[调用技能: <name>]
 SKILL_MARK_RE = re.compile(r"^\s*\[调用技能[:：]\s*([^\]]+)\]")
@@ -113,17 +121,100 @@ def _resolve_to_workdir(workdir: Path, raw: str) -> Optional[str]:
     return rel
 
 
-def curate_skill_references(text: str, workdir: Path) -> str:
-    """技能会话引文策展：剥 AI 自写章节 → 提取正文路径 → 重建章节。
+def extract_paths_from_tool_calls(tool_calls: list[dict], workdir: Path) -> list[str]:
+    """从工具返回值里提取产物路径（``artifact_dir`` / ``deliverables[].path``）。
+
+    为什么需要（2026-12-11 真机）：编排者派活后只写「`竞品分析.md`」这种裸文件名，
+    正文里**根本没有产物路径**——路径只在 ``get_assignment`` / ``dispatch_employee``
+    的返回里（``artifact_dir`` 是绝对路径）。只扫正文就只能提到裸文件名，而知识库
+    根目录恰好有同名的旧文件，参考资料就指向了它。
+
+    覆盖两类字段：
+    - ``artifact_dir``：产物目录（绝对路径），目录本身不作为条目；
+    - ``deliverables[].path``：员工申报的交付物（workdir 相对路径）。
+
+    仅认 ``dispatch_employee`` / ``get_assignment`` / ``wait_assignment``——它们的
+    返回值是结构化的派活事实；其余工具输出（尤其 bash 的任意文本）不解析，避免把
+    日志里出现的路径误当交付物。
+    """
+    out: list[str] = []
+    for tc in tool_calls or []:
+        if not isinstance(tc, dict) or tc.get("name") not in _ASSIGNMENT_TOOL_NAMES:
+            continue
+        raw = tc.get("output")
+        if isinstance(raw, str):
+            try:
+                data = json.loads(raw)
+            except (ValueError, TypeError):
+                continue
+        elif isinstance(raw, dict):
+            data = raw
+        else:
+            continue
+        if not isinstance(data, dict):
+            continue
+        art = str(data.get("artifact_dir") or "").strip()
+        art_rel = _resolve_to_workdir(workdir, art) if art else None
+        for d in data.get("deliverables") or []:
+            if not isinstance(d, dict):
+                continue
+            path = str(d.get("path") or "").strip()
+            if not path or d.get("exists") is False:
+                continue
+            if not _DOC_EXT_RE.search(path):
+                # 图片等内嵌资源不入参考资料：正文里已按相对路径内嵌，
+                # 列成一堆图片条目会把主产物挤下去
+                continue
+            resolved = _resolve_to_workdir(workdir, path)
+            if resolved and (workdir / resolved).is_file():
+                out.append(resolved)
+        # 未申报文档类交付物时，退化为「产物目录顶层的 Markdown」
+        if art_rel and not any(p.startswith(art_rel + "/") for p in out):
+            out.extend(_markdown_in(workdir, art_rel))
+    return out
+
+
+def _markdown_in(workdir: Path, rel_dir: str, limit: int = 3) -> list[str]:
+    """产物目录顶层的 Markdown（按大小取最大的几个）——员工未申报时的兜底。"""
+    try:
+        base = workdir / rel_dir
+        files = [p for p in base.glob("*.md") if p.is_file()]
+        files.sort(key=lambda p: p.stat().st_size, reverse=True)
+        return [p.relative_to(workdir).as_posix() for p in files[:limit]]
+    except (OSError, ValueError):
+        return []
+
+
+def curate_skill_references(text: str, workdir: Path,
+                            tool_calls: list[dict] | None = None) -> str:
+    """技能会话引文策展：剥 AI 自写章节 → 提取路径 → 重建章节。
+
+    路径来源两处，正文优先、工具结果补齐（ADR-0133 产物路径）：
+    1. 正文里出现的路径（行内代码 / 裸文本，需存在性校验）；
+    2. ``tool_calls`` 里派活工具返回的 ``artifact_dir`` / ``deliverables``。
+
+    为什么要有第 2 路（2026-12-11 真机）：编排者常常只写裸文件名，正文里没有
+    产物路径；路径只在派活工具的返回值里。只扫正文时参考资料会指向知识库根的
+    同名旧文件。
 
     无有效路径时返回剥除后的正文（可能是原文，也可能剥掉了 AI 多写的章节）。
     """
     body, _ = split_references_section(text)
     paths = extract_skill_paths(body, workdir)
+    # 工具给出的产物路径更具体：若正文里只有同名的裸文件名，用它顶替
+    # （2026-12-11 真机：正文写「竞品分析.md」，知识库根恰好有同名旧文件）
+    from_tools = extract_paths_from_tool_calls(tool_calls or [], workdir)
+    tool_names = {PurePosixPath(p).name for p in from_tools}
+    paths = [p for p in paths if "/" in p or PurePosixPath(p).name not in tool_names]
+    seen = set(paths)
+    for p in from_tools:
+        if p not in seen:
+            seen.add(p)
+            paths.append(p)
     if not paths:
         return body
     section = "## 参考资料\n" + "".join(
         f"{i + 1}. {p}\n" for i, p in enumerate(paths)
     )
-    logger.info("skill refs extracted: %d paths", len(paths))
+    logger.info("skill refs extracted: %d paths (tools=%d)", len(paths), len(tool_calls or []))
     return body.rstrip() + "\n\n" + section

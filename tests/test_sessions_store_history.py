@@ -841,3 +841,43 @@ class TestConstantsSingleSource:
         field = SessionCreateRequest.model_fields["title"]
         max_lengths = [m.max_length for m in field.metadata if hasattr(m, "max_length")]
         assert max_lengths == [SESSION_TITLE_MAX]
+
+
+class TestSetMode:
+    """技能会话身份持久化（2026-12-11）。
+
+    真机：用户在普通会话里敲 `/employee-orchestrator …`，后端当轮识别为技能会话，
+    但 mode 从不落库——下一轮普通追问重算 skill_session 就退化，参考资料走声明式
+    策展 refs=0，产物链接消失。
+    """
+
+    def _mk(self, store, sid="s1", mode=None):
+        now = datetime.now(timezone.utc)
+        store.create(SessionSummary(id=sid, type=SessionType.CHAT, title="t", preview="",
+                                    created_at=now, updated_at=now, mode=mode))
+
+    def test_sets_mode_when_empty(self, store):
+        self._mk(store)
+        store.set_mode("s1", "skill")
+        assert store.get("s1").mode == "skill"
+
+    def test_does_not_override_existing_mode(self, store):
+        self._mk(store, mode="grep")
+        store.set_mode("s1", "skill")
+        assert store.get("s1").mode == "grep"
+
+    def test_idempotent(self, store):
+        self._mk(store)
+        store.set_mode("s1", "skill")
+        store.set_mode("s1", "skill")
+        assert store.get("s1").mode == "skill"
+
+    def test_does_not_touch_updated_at(self, store):
+        """元数据修正不刷新 updated_at——否则会话被顶到历史最前。"""
+        self._mk(store)
+        before = store.get("s1").updated_at
+        store.set_mode("s1", "skill")
+        assert store.get("s1").updated_at == before
+
+    def test_unknown_session_is_noop(self, store):
+        store.set_mode("nope", "skill")          # 不抛

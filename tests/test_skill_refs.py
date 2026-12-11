@@ -1,10 +1,12 @@
 """skill_refs（提取式引文）单元测试：tmp_path 模拟 workdir。"""
+import json
 from pathlib import Path
 
 import pytest
 
 from doclens.web_v2.skill_refs import (
     curate_skill_references,
+    extract_paths_from_tool_calls,
     extract_skill_paths,
     is_skill_message,
 )
@@ -119,6 +121,68 @@ class TestExtractPaths:
     def test_bare_basename_kept_when_no_specific_path(self, workdir):
         """没有更具体的路径时，裸文件名仍保留（老口径不变）。"""
         assert extract_skill_paths("见 notes.md", workdir) == ["notes.md"]
+
+    # -- 工具返回值里的产物路径（2026-12-11 真机：正文只写裸文件名） ----------
+
+    def test_tool_calls_provide_artifact_when_body_has_only_basename(self, workdir):
+        """编排者只写「竞品分析.md」时，用 get_assignment 返回的 artifact_dir 定位产物。
+
+        真机：知识库根有同名旧文件（23KB），本次产物在产物目录（29KB）。
+        只扫正文 → 参考资料指向根目录旧文件；工具结果补齐后指向真产物。
+        """
+        (workdir / "竞品分析.md").write_text("无关的旧文件", encoding="utf-8")
+        art = workdir / "员工产物" / "researcher" / "20261211-任务"
+        art.mkdir(parents=True)
+        (art / "竞品分析.md").write_text("真产物", encoding="utf-8")
+        calls = [{
+            "name": "get_assignment",
+            "output": json.dumps({
+                "artifact_dir": art.as_posix(),
+                "deliverables": [{"path": "员工产物/researcher/20261211-任务/竞品分析.md",
+                                  "exists": True}],
+            }, ensure_ascii=False),
+        }]
+        text = "已交付。\n\n## 参考资料\n1. 竞品分析.md\n"
+        out = curate_skill_references(text, workdir, calls)
+        body = out[out.rfind("## 参考资料"):]
+        assert "员工产物/researcher/20261211-任务/竞品分析.md" in body
+        # 同名裸文件名被工具给的更具体路径顶替（不再指向根目录旧文件）
+        assert "1. 竞品分析.md" not in body
+
+    def test_tool_calls_fallback_to_dir_markdown_when_undeclared(self, workdir):
+        """未申报交付物时，取产物目录顶层的 Markdown；figures/ 里的图不列入。"""
+        art = workdir / "员工产物" / "x" / "20261211-t"
+        (art / "figures").mkdir(parents=True)
+        (art / "报告.md").write_text("正文", encoding="utf-8")
+        (art / "figures" / "f1.png").write_bytes(b"PNG")
+        calls = [{"name": "dispatch_employee", "output": json.dumps(
+            {"artifact_dir": art.as_posix(), "deliverables": []})}]
+        assert extract_paths_from_tool_calls(calls, workdir) == ["员工产物/x/20261211-t/报告.md"]
+
+    def test_tool_calls_image_deliverables_excluded(self, workdir):
+        """申报里有图片 → 不列入参考资料（已内嵌正文），只留文档。"""
+        art = workdir / "员工产物" / "x" / "20261211-t"
+        (art / "figures").mkdir(parents=True)
+        (art / "报告.md").write_text("正文", encoding="utf-8")
+        (art / "figures" / "f1.png").write_bytes(b"PNG")
+        calls = [{"name": "get_assignment", "output": json.dumps({
+            "artifact_dir": art.as_posix(),
+            "deliverables": [
+                {"path": "员工产物/x/20261211-t/报告.md", "exists": True},
+                {"path": "员工产物/x/20261211-t/figures/f1.png", "exists": True},
+            ]})}]
+        got = extract_paths_from_tool_calls(calls, workdir)
+        assert got == ["员工产物/x/20261211-t/报告.md"]
+
+    def test_non_assignment_tools_not_parsed(self, workdir):
+        """bash / read_file 的输出不解析——自由文本里的路径不是交付物。"""
+        calls = [{"name": "bash", "output": json.dumps({"artifact_dir": "/tmp/x"})},
+                 {"name": "read_file", "output": '{"deliverables":[{"path":"竞品分析.md"}]}'}]
+        assert extract_paths_from_tool_calls(calls, workdir) == []
+
+    def test_tool_output_not_json_is_ignored(self, workdir):
+        calls = [{"name": "get_assignment", "output": "not json {["}]
+        assert extract_paths_from_tool_calls(calls, workdir) == []
 
     def test_code_span_without_extension_ignored(self, workdir):
         """行内代码里的非路径（命令、id、正则）不当候选。"""

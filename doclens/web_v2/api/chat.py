@@ -109,6 +109,15 @@ async def _stream_agent_response(
             summary = store.get(session_id)
             if summary is not None and summary.mode == "skill":
                 skill_session = True
+            # 识别结果持久化（2026-12-11）：此前 mode='skill' 只由前端建会话时写，
+            # 用户在普通会话里直接敲 `/技能名` 时后端当轮认得、却不落库——下一轮
+            # 普通追问重算 skill_session 就退化，参考资料走声明式策展 refs=0，
+            # 产物链接整个消失（真机：结论里没有「参考资料」章节）。
+            if skill_session and summary is not None and summary.mode != "skill":
+                try:
+                    store.set_mode(session_id, "skill")
+                except Exception as exc:  # noqa: BLE001 — 元数据补写失败不得阻断回合
+                    logger.warning("标记技能会话失败 %s: %s", session_id, exc)
             # 统一后端落库（ADR-0028）：本轮 message_user 由后端确保在库
             # （新前端不前置写入；老前端已写的同内容末尾条目幂等跳过）——
             # 回放轮次分组与回退快照锚点都依赖它先于本轮其余条目入库。
@@ -397,7 +406,8 @@ async def _stream_agent_response(
             try:
                 if skill_session:
                     curated_text = curate_skill_references(
-                        emitter.get_full_text(), runtime.config.workdir
+                        emitter.get_full_text(), runtime.config.workdir,
+                        list(emitter.tool_calls),
                     )
                     logger.info(
                         "chat done(skill): tools=%d error=%s",

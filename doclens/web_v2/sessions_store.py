@@ -356,23 +356,33 @@ class _SessionDB:
                     conn.execute(
                         "ALTER TABLE sessions ADD COLUMN starred INTEGER NOT NULL DEFAULT 0"
                     )
-                # 迁移：mode='skill' 上线前的存量技能会话——首条 message_user
-                # （按 seq 最小）以「[调用技能:」开头的 chat 会话补 mode。
-                # 幂等：已有非空 mode 或首条不匹配的不会被更新；新库无数据 no-op
+                # 迁移：mode='skill' 上线前的存量技能会话——两种证据都认：
+                # 1) 首条 message_user 以「[调用技能:」开头（旧工具信封形态）；
+                # 2) 会话内存在 skill_context 条目（斜杠调用 `/技能名` 形态——2026-12-11
+                #    真机：用户直接敲 `/employee-orchestrator` 建会话，首条消息不是
+                #    「[调用技能:」，于是 mode 一直为 NULL，后续追问退化成普通会话、
+                #    参考资料 refs=0、产物链接消失）。
+                # 幂等：已有非空 mode 或两条证据都不满足的不动。
                 conn.execute(
                     """
                     UPDATE sessions SET mode = 'skill'
                     WHERE type = 'chat' AND (mode IS NULL OR mode = '')
-                      AND id IN (
-                          SELECT session_id FROM (
-                              SELECT session_id,
-                                     json_extract(payload, '$.content') AS content,
-                                     ROW_NUMBER() OVER (
-                                         PARTITION BY session_id ORDER BY seq
-                                     ) AS rn
-                              FROM session_items WHERE kind = 'message_user'
-                          )
-                          WHERE rn = 1 AND content LIKE '[调用技能:%'
+                      AND (
+                        id IN (
+                            SELECT session_id FROM (
+                                SELECT session_id,
+                                       json_extract(payload, '$.content') AS content,
+                                       ROW_NUMBER() OVER (
+                                           PARTITION BY session_id ORDER BY seq
+                                       ) AS rn
+                                FROM session_items WHERE kind = 'message_user'
+                            )
+                            WHERE rn = 1 AND content LIKE '[调用技能:%'
+                        )
+                        OR id IN (
+                            SELECT DISTINCT session_id FROM session_items
+                            WHERE kind = 'skill_context'
+                        )
                       )
                     """
                 )
@@ -1228,6 +1238,22 @@ class SessionsStore(_StorePart):
                    SET message_count = ?, updated_at = ?
                    WHERE id = ?""",
                 (message_count, datetime.now(timezone.utc).isoformat(), session_id),
+            )
+
+    def set_mode(self, session_id: str, mode: str) -> None:
+        """补写会话模式（**只写空值**，幂等）。
+
+        2026-12-11 真机：`mode='skill'` 此前只由前端建会话时写入。用户在普通会话里
+        直接输入 `/employee-orchestrator …`，后端当轮能识别（斜杠调用），但不落库——
+        下一轮追问（普通文本）重算 `skill_session` 时就退化成普通会话，参考资料走
+        声明式策展、`refs=0`，产物链接消失。这里把识别结果持久化，后续轮次从库里读。
+
+        不刷新 `updated_at`（元数据修正，不该把会话顶到历史最前）；已有非空 mode 不动。
+        """
+        with self._lock, self._conn() as conn:
+            conn.execute(
+                "UPDATE sessions SET mode = ? WHERE id = ? AND (mode IS NULL OR mode = '')",
+                (mode, session_id),
             )
 
     def update_title(self, session_id: str, title: str) -> None:

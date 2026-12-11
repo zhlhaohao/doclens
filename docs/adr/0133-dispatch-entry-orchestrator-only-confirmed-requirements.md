@@ -74,3 +74,11 @@ ADR-0072 让宿主解析任务原文里的可数要求。实现是「正则快�
 - 编排者漏提时用户看到的是空清单——确认卡片同时展示**用户原话**，供对照。
 - `.json` / `.tex` 等不可计数产物格式的问题不在本决议范围（度量侧既有边界，技能文档已警示）。
 - 验证：`tests/test_employee_runner.py`、`tests/test_employee_orchestration.py`、`tests/test_employees_api.py`、`tests/test_architecture.py`；前端 `employee-timeline.spec.ts`、`input-box` 相关 spec + `npm run build`。
+
+## 补记（2026-12-11）：产物路径的来源
+
+编排者**不需要也不应该**在正文里手写产物路径——路径由派活工具返回（`artifact_dir`、`deliverables[].path`）。
+宿主侧参考资料策展（`skill_refs.py`）必须从**工具返回值**取路径，而不只是扫正文：真机上编排者只写
+「`竞品分析.md`」，正文里没有路径，裸文件名命中知识库根的同名旧文件，参考资料指向它、点开是无关内容。
+
+只认 `dispatch_employee` / `get_assignment` / `wait_assignment` 的输出；只列文档类产物（图片已内嵌正文）。
