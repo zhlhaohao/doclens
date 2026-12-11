@@ -17,6 +17,7 @@
 ```
 doclens/web_v2/
 ├── employee_runner.py        派活执行：_TurnRunner（work/review 回合）/ _loop / dispatch / prepare_dispatch / start_prepared_dispatch
+│                             兜底模型：_employee_fallback / _EmployeeFallback / _absorb_fallback（ADR-0061 修订）
 │                             纯函数层：resolve_tools · build_brief · build_system_extra · build_review_order · build_fix_order
 │                             build_rework_order · bind_write_boundary · internal_skill_loader
 ├── employee_service.py       统一服务（主会话工具 / HTTP 查询与停止共用）；归属投影 _origin_ref / _assignment_fact /
@@ -67,11 +68,25 @@ frontend/src/
 ### 结论里产物路径的引用（2026-12-11）
 
 - **参考资料由宿主从正文提取并重建**（`skill_refs.py`），不是编排者自己写的那一节；AI 自写的章节先剥掉。
-- **优先从行内代码（`...`）取候选**：产物目录名含中文标点（：，（）「」）+ Windows 盘符冒号，裸文本正则会把它切碎——
-  真机上参考资料只剩裸文件名，点击打开了知识库根的**无关同名文件**。
+- **路径来源有两处**：正文 + **派活工具返回值**（`artifact_dir` / `deliverables[].path`）。后者是必需的——
+  编排者常常只写裸文件名（「`竞品分析.md`」），正文里根本没有产物路径，只有 `get_assignment` 的返回里才有。
+  只扫正文时，裸文件名会命中知识库根的同名旧文件（真机两轮都栽在这里：根目录有 12-03 的旧竞品分析）。
+- 只解析 `dispatch_employee` / `get_assignment` / `wait_assignment` 的输出；`bash` 等自由文本不解析，
+  否则日志里的路径会被误当交付物。
+- **只把文档类产物列入参考资料**（`.md` / `.txt` / `.pdf` …）；图片已按相对路径内嵌正文，不重复列。
+- **优先从行内代码（`...`）取候选**：产物目录名含中文标点（：，（）「」）+ Windows 盘符冒号，裸文本正则会把它切碎。
 - **工作目录内的绝对路径接受并转相对**（前端预览按相对路径寻址）；工作目录外的绝对路径仍拒绝，安全边界不变。
-- **同名裸文件名剔除**：已提到带目录的路径时，正文里同名的裸文件名视为简称，不再单列——否则指向根目录的同名文件。
-- 产物路径**不要用中文标点重命名目录**（slug 保留中文是既定决策，ADR-0117 §1）；真需要短路径，改的是引用展示，不是 slug。
+- **同名裸文件名剔除**：正文只有裸文件名、而工具给出了带目录的同一文件时，用后者顶替前者。
+- 产物路径**不要用中文标点重命名目录**（slug 保留中文是既定决策，ADR-0117 §1）。
+
+### 申报路径与度量对象（2026-12-11）
+
+- **`validate_delivery_declaration` 的相对路径一律以产物目录为根**，找不到就 `exists=false` + 报错。
+  2026-12-05 曾改成「先试工作目录再试产物目录」来救「路径不存在」，结果在根目录存在同名文件时静默指错对象——
+  真机：四次评审字数恒为 4325（根目录的旧竞品分析.md），员工实测 9929 / 10027。**别再回退成两处试探**。
+- 先评后做模式的 `modified_files` 仍按工作目录解析（员工改的是既有文件，不是工作台新文件）。
+- `measure()` 的 `files[].path` 是 **workdir 相对路径**（含目录），不是裸文件名；`collect_files` 按已规范化的申报路径
+  （workdir 相对）解析，与校验器同源。改路径口径时**两处一起改**。
 
 ### 线程与事件循环
 
@@ -130,3 +145,15 @@ frontend/src/
 - 结局卡必须真点：交付物 `exists` / `verified` 是必查项，「图落盘 + 评审过」不等于用户能打开。
 - 设置页员工列表是只读，员工配置走 API（`POST /api/employees`）或直接改 JSON。
 - 模板（`employee_presets/`）不自动同步到装机版 `digital_employees.json`；改模板后装机版要单独改。
+
+### 员工的模型与兜底（2026-12-11）
+
+- **模型在员工配置 `digital_employees.json`**：`model_preset_id`（工作模型）、
+  `review_model_presets`（评审模型清单，按序试，空 = 用工作模型）、`thinking_depth`。
+  前端**没有编辑入口**，改 JSON 或 `PUT /api/employees/{id}`。
+- **兜底已接**（ADR-0061 修订）：`_employee_fallback()` 按员工预设构造
+  `QuotaFallbackResolver`，工作/评审回合各自注入；切换后 `_absorb_fallback` 把它写回
+  runner，下回合用新预设。兜底清单为空时完全不启用（行为同改造前）。
+- **别再写成 `_make_provider(preset)` 一锤子**：真机上 GLM 5h 额度耗尽后员工派活直接
+  `review_failed`，而主会话同时段自动切换后照常作答——差别只在有没有注入 resolver。
+- 留档里每回合有 `model` 与 `fallback_to`，复盘时先看这两个字段判断是额度还是内容问题。

@@ -677,6 +677,97 @@ def test_service_dispatch_rejects_missing_requirements(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# 兜底模型（ADR-0061）：员工侧此前完全没接，额度耗尽直接 review_failed
+# ---------------------------------------------------------------------------
+
+
+PRESET_GLM = {"id": "glm", "kind": "llm", "name": "GLM-5.3", "model_id": "glm-5.3-flash",
+              "base_url": "https://open.bigmodel.cn/api/anthropic", "protocol": "anthropic",
+              "api_key": "k-glm"}
+PRESET_DS = {"id": "ds", "kind": "llm", "name": "DeepSeek-Flash", "model_id": "deepseek-flash",
+             "base_url": "https://api.deepseek.com/anthropic", "protocol": "anthropic",
+             "api_key": "k-ds"}
+
+
+def test_employee_fallback_disabled_without_order(monkeypatch):
+    """兜底清单为空 = 功能未启用 → 不构造解析器，行为与改造前一致。"""
+    from doclens.web_v2 import presets_store
+    monkeypatch.setattr(presets_store, "get_fallback_order", lambda: [])
+    resolver, label = er._employee_fallback(PRESET_GLM, "low")
+    assert resolver is None and label == ""
+
+
+def test_employee_fallback_built_from_employee_preset(monkeypatch):
+    """启用后：current 取员工自己的预设（不是主会话的激活预设），带可见名。"""
+    from doclens.web_v2 import presets_store
+    monkeypatch.setattr(presets_store, "get_fallback_order", lambda: ["ds"])
+    monkeypatch.setattr(presets_store, "get_preset_raw",
+                        lambda pid: {"ds": PRESET_DS}.get(pid))
+    resolver, label = er._employee_fallback(PRESET_GLM, "low")
+    assert resolver is not None and resolver.enabled
+    assert resolver.current_model_id == "glm-5.3-flash"
+    assert resolver.current_base_url == PRESET_GLM["base_url"]
+    assert label == "GLM-5.3 · glm-5.3-flash"
+
+
+def test_employee_fallback_switches_on_quota(monkeypatch):
+    """额度耗尽 → 解析器给出另一个预设的 provider（真机：GLM 5h 上限用完）。"""
+    from doclens.web_v2 import presets_store
+    monkeypatch.setattr(presets_store, "get_fallback_order", lambda: ["ds"])
+    monkeypatch.setattr(presets_store, "get_preset_raw",
+                        lambda pid: {"ds": PRESET_DS}.get(pid))
+    monkeypatch.setattr(
+        "doclens.web_v2.fallback_resolver.fetch_quota",
+        lambda base, key: (_ for _ in ()).throw(RuntimeError("no quota api")),
+    )
+
+    async def go():
+        resolver, _ = er._employee_fallback(PRESET_GLM, "low")
+        cand = await resolver.resolve(current_model_id="glm-5.3-flash", tried=[], reason="quota")
+        return resolver, cand
+
+    resolver, cand = asyncio.run(go())
+    assert cand is not None and cand.model_id == "deepseek-flash"
+    assert resolver.chosen_preset == PRESET_DS
+    assert resolver.chosen_provider is not None
+
+
+def test_absorb_fallback_updates_next_turn_model(tmp_path, monkeypatch):
+    """切换后下回合用新预设/新 provider——否则每回合都从耗尽模型重撞一次。"""
+    runner = er._TurnRunner(
+        None, "s", runtime=None, workdir=Path("/k"), provider="old", model="glm-5.3-flash",
+        tools=[], handlers={}, skills_loader=None, system_extra="", interrupt=None, tracer=None,
+        max_rounds=0, review_rounds=0, review_provider="rold", review_model="glm-5.3-flash",
+        review_skill="", task="t", criteria="", threshold=90, artifact_dir=Path("/k/a"),
+        work_preset=PRESET_GLM, review_preset=PRESET_GLM,
+    )
+    fake = SimpleNamespace(chosen_preset=PRESET_DS, chosen_provider="new", chosen_label="x")
+    runner._absorb_fallback(fake, work=True)
+    assert runner.provider == "new" and runner.model == "deepseek-flash"
+    assert runner.work_preset is PRESET_DS
+    assert runner.review_provider == "rold"          # 评审侧不受影响
+
+    runner._absorb_fallback(fake, work=False)
+    assert runner.review_provider == "new" and runner.review_model == "deepseek-flash"
+    assert runner.review_preset is PRESET_DS
+
+    # 没发生切换（chosen_preset 为 None）→ 不动
+    runner._absorb_fallback(SimpleNamespace(chosen_preset=None), work=True)
+    assert runner.model == "deepseek-flash"
+
+
+def test_pick_review_provider_returns_preset(monkeypatch):
+    monkeypatch.setattr(er, "_preset_or_none", lambda pid: {"ds": PRESET_DS}.get(pid))
+    monkeypatch.setattr(er, "_make_provider", lambda p, d: f"provider:{p['model_id']}")
+    prov, model, preset = er._pick_review_provider({"review_model_presets": ["ds"]}, "low",
+                                                   "wprov", "wmodel", PRESET_GLM)
+    assert prov == "provider:deepseek-flash" and model == "deepseek-flash" and preset is PRESET_DS
+    # 空清单 = 用工作模型（预设也回落到工作预设）
+    prov2, model2, preset2 = er._pick_review_provider({}, "low", "wprov", "wmodel", PRESET_GLM)
+    assert (prov2, model2, preset2) == ("wprov", "wmodel", PRESET_GLM)
+
+
+# ---------------------------------------------------------------------------
 # 4. 先评后做（ADR-0071）
 # ---------------------------------------------------------------------------
 
@@ -899,7 +990,7 @@ def test_loop_caps_score_when_explicit_length_unmet(tmp_path, monkeypatch):
     users = [json.loads(i.payload)["content"] for i in w.store.get_detail("sess-test")
              if i.kind == "message_user"]
     assert "<host-measures>" in users[1] and "不得判为达标" in users[1]
-    assert "字数：1,001 字（报告.md 1001/1）" in users[1]
+    assert "字数：1,001 字（周报/20260101-任务/报告.md 1001/1）" in users[1]
     assert "【任务要求】不少于 3000 字：实测 1,001 字，还差 1,999 字，请补足。" in users[2]
     assert "评审员给出 95 分，但任务明示要求未达标，按 89 分计" in users[2]
 

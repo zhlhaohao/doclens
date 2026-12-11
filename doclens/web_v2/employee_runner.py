@@ -42,6 +42,7 @@ from typing import Any, Optional
 from doclens.web_v2 import employee_requirements as reqs
 from doclens.web_v2.chat_interrupt import register_interrupt, request_stop, unregister_interrupt
 from doclens.web_v2.chat_runner import get_task, try_register
+from doclens.web_v2.fallback_resolver import QuotaFallbackResolver
 from doclens.web_v2.round_finalizer import persist_round
 
 logger = logging.getLogger(__name__)
@@ -1058,6 +1059,62 @@ def _preset_or_none(preset_id: Optional[str]) -> Optional[dict]:
         return None
 
 
+class _EmployeeFallback(QuotaFallbackResolver):
+    """员工侧的兜底解析器：额外记住「切换到了哪个预设」。
+
+    base 类只返回 ``FallbackCandidate``（provider / model_id / label），
+    但员工下一个回合要用**新预设的 base_url / api_key** 重建解析器
+    （否则每回合都从额度已耗尽的旧模型重新撞一次）。``_make_provider``
+    是 base 类指定的候选构造点，在这里顺手记下 entry.preset。
+    """
+
+    def __init__(self, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.chosen_provider: Any = None
+        self.chosen_preset: Optional[dict] = None
+        self.chosen_label: str = ""
+
+    def _make_provider(self, entry) -> Any:  # type: ignore[override]
+        provider = super()._make_provider(entry)
+        if provider is not None:
+            self.chosen_provider = provider
+            self.chosen_preset = entry.preset
+            self.chosen_label = entry.label
+        return provider
+
+
+def _employee_fallback(preset: Optional[dict], depth: str) -> tuple[Any, str]:
+    """按员工预设构造兜底解析器；未配置兜底清单时返回 ``(None, "")``。
+
+    阈值与主会话同源（``fallback_window_used_pct`` / ``fallback_balance_min``）；
+    ``current_preset_name`` 用预设名——base 类按名反查 id 后跳过当前预设与
+    同账号候选（额度按 key 计，同 key 换模型照样被拒）。
+    """
+    if not preset:
+        return None, ""
+    from doclens.web_v2.deps import get_config
+    from doclens.web_v2.fallback_resolver import preset_label
+
+    try:
+        cfg = get_config()
+        resolver = _EmployeeFallback(
+            current_model_id=preset.get("model_id") or "",
+            current_base_url=preset.get("base_url") or "",
+            # 员工工作回合按文本处理；带图派活不在当前范围内
+            require_vision=False,
+            window_pct=getattr(cfg, "fallback_window_used_pct", 80),
+            balance_min=getattr(cfg, "fallback_balance_min", 10.0),
+            thinking_depth=depth or "auto",
+            current_preset_name=preset.get("name") or "",
+        )
+    except Exception as e:  # noqa: BLE001 — 兜底构造失败不得阻断派活
+        logger.warning("员工兜底解析器构造失败，按无兜底继续: %s", e)
+        return None, ""
+    if not resolver.enabled:
+        return None, ""
+    return resolver, preset_label(preset)
+
+
 # ---- 派活预处理 ----
 
 
@@ -1181,8 +1238,14 @@ async def _run_turn(store, session_id: str, message: str, *, runtime, workdir: P
                     model: str, tools: list, handlers: dict, skills_loader, system_extra: str,
                     interrupt, tracer, max_tool_rounds: int,
                     keep_tools_on_force: tuple = (), required_terminal_tool: str = "",
-                    terminal_tool_reminder: str = "") -> Any:
-    """跑一个回合（工作或评审通用）并落库。返回 (RoundOutcome, emitter)。"""
+                    terminal_tool_reminder: str = "",
+                    fallback_resolver=None, fallback_base_label: str = "") -> Any:
+    """跑一个回合（工作或评审通用）并落库。返回 (RoundOutcome, emitter)。
+
+    ``fallback_resolver``（ADR-0061）：额度耗尽 / 瞬时故障时由 runner 自动换模型
+    重发同一请求。员工此前没接——真机（2026-12-11）GLM 5 小时额度用尽后员工派活
+    直接 ``review_failed``，而主会话同时段自动切换后照常作答。
+    """
     from doclens.web_v2.api._chat_emitter import ChatEventEmitter
     from doclens.web_v2.conversation_turn import base_streaming_config, run_conversation_turn
 
@@ -1209,6 +1272,8 @@ async def _run_turn(store, session_id: str, message: str, *, runtime, workdir: P
             ),
             interrupt=interrupt, system_extra=system_extra, skills_loader=skills_loader,
             tracer=tracer, loaded_skill_marker=_loaded_skill_marker(), base_prompt="minimal",
+            fallback_resolver=fallback_resolver,
+            fallback_base_label=fallback_base_label or model,
         )
     finally:
         _cr.detach_emitter(session_id, emitter)
@@ -1224,39 +1289,40 @@ def _loaded_skill_marker() -> str:
 def validate_delivery_declaration(workdir: Path, data: dict, artifact_dir: Optional[Path] = None) -> dict:
     """核验申报路径存在且在工作目录内；只验证交接事实，不判断质量。
 
-    相对路径的解析基准（2026-12-05 真机修订）：员工在产物目录里工作，脚本与
-    技能都以产物目录为根描述路径（``调研报告.md`` / ``figures/x.png``），而
-    此前只按工作目录解析——真机两轮 6 条申报全部「路径不存在」，结局卡整卡
-    划线不可点。现在相对路径先按工作目录、再按产物目录试；按产物目录命中的
-    仍**规范化为工作目录相对路径**（结局卡 reference-click 与宿主度量 collect_files
-    同一口径）。绝对路径与越界判定不变。
+    相对路径的解析基准（2026-12-11 修订，取代 2026-12-05 的「先试工作目录再试产物目录」）：
+    **一律以产物目录为根**。员工的工作边界就是产物目录，它写「调研报告.md」时指的是
+    产物目录下的文件。先按工作目录试是反的——根目录一旦存在同名文件就静默指错对象：
+    真机上四次评审字数恒为 4325，读的全是知识库根的同名旧文件，员工实测 9929/10027。
+    现在**找不到就报错**（``exists=false, error=路径不存在``），不悄悄换地方找。
+
+    先评后做模式：``artifact_dir`` 是工作台，但员工的实际交付是对既有文件的修改
+    （``modified_files``），那些路径以**工作目录**为根——员工在派活说明里看到的是绝对路径
+    或工作目录相对路径。故该模式仍按工作目录解析。
     """
     root = workdir.resolve()
     art = artifact_dir.resolve() if artifact_dir is not None else None
 
-    def _check(raw: str) -> tuple[str, bool, str]:
+    def _check(raw: str, base: Path) -> tuple[str, bool, str]:
         text = str(raw or "").strip()
         if not text:
             return "", False, "空路径"
         candidate = Path(text)
         if not candidate.is_absolute():
-            primary = root / candidate
-            if not primary.exists() and art is not None and (art / candidate).exists():
-                candidate = art / candidate        # 员工按产物目录为根写的相对路径
-            else:
-                candidate = primary
+            candidate = base / candidate
         try:
             resolved = candidate.resolve()
             relative = resolved.relative_to(root).as_posix()
         except (OSError, ValueError):
             return text, False, "路径超出知识库工作目录"
-        return relative, resolved.exists(), "" if resolved.exists() else "路径不存在"
+        if not resolved.exists():
+            return relative, False, f"路径不存在（相对路径按 {base} 解析）"
+        return relative, True, ""
 
     items = []
     for item in data.get("deliverables") or []:
         if not isinstance(item, dict):
             continue
-        path, exists, error = _check(str(item.get("path") or ""))
+        path, exists, error = _check(str(item.get("path") or ""), art or root)
         if path:
             items.append({
                 "path": path, "kind": str(item.get("kind") or ""),
@@ -1265,7 +1331,7 @@ def validate_delivery_declaration(workdir: Path, data: dict, artifact_dir: Optio
             })
     modified = []
     for raw in data.get("modified_files") or []:
-        path, exists, error = _check(str(raw))
+        path, exists, error = _check(str(raw), root)
         if path:
             modified.append({"path": path, "exists": exists,
                              **({"error": error} if error else {})})
@@ -1345,7 +1411,9 @@ class _TurnRunner:
                  threshold: int, artifact_dir: Path, review_scope: str = "",
                  work_mode: str = MODE_WORK_FIRST,
                  tools_allow: list[str] | None = None, tools_deny: list[str] | None = None,
-                 requirements: Optional[list[reqs.Requirement]] = None):
+                 requirements: Optional[list[reqs.Requirement]] = None,
+                 work_preset: Optional[dict] = None, review_preset: Optional[dict] = None,
+                 thinking_depth: str = "auto"):
         self.store = store
         self.session_id = session_id
         self.runtime, self.workdir = runtime, workdir
@@ -1362,6 +1430,10 @@ class _TurnRunner:
         self.review_scope = review_scope
         self.work_mode = work_mode
         self.spent = 0
+        # 兜底模型（ADR-0061）：预设随切换更新，下回合以新预设重建解析器。
+        self.work_preset = work_preset
+        self.review_preset = review_preset
+        self.thinking_depth = thinking_depth or "auto"
         # ADR-0072 / ADR-0133：任务明示要求由编排者提取、经用户确认后传入；宿主不解析
         # 任务文本，这里只持有已校验的列表（先评后做不度量，忽略传入值）。
         # 全派活累计的互联网检索记录见 source_tool_calls。
@@ -1386,6 +1458,8 @@ class _TurnRunner:
         if ensure:
             self.store.ensure_message_user(self.session_id, message)
         spent_before = self.spent
+        started_model = self.model
+        resolver, base_label = _employee_fallback(self.work_preset, self.thinking_depth)
         outcome, emitter = await _run_turn(
             self.store, self.session_id, message, runtime=self.runtime, workdir=self.workdir,
             provider=self.provider, model=self.model,
@@ -1396,15 +1470,38 @@ class _TurnRunner:
             skills_loader=self.skills_loader, system_extra=self.system_extra,
             interrupt=self.interrupt, tracer=self.tracer, max_tool_rounds=self.max_rounds,
             keep_tools_on_force=("submit_deliverables",),
+            fallback_resolver=resolver, fallback_base_label=base_label,
         )
+        switched = self._absorb_fallback(resolver, work=True)
         self.spent += sum_usage(emitter.usages)
         self._collect_sources(emitter)
         self.turn_log.append(_turn_record(
             "work", len(self.turn_log), emitter, self.spent - spent_before,
             error=getattr(outcome, "error", None) or "",
-            extra={"declared": bool(self.declared), "tool_rounds_cap": self.max_rounds},
+            extra={"declared": bool(self.declared), "tool_rounds_cap": self.max_rounds,
+                   "model": started_model, **({"fallback_to": self.model} if switched else {})},
         ))
         return outcome, emitter
+
+    def _absorb_fallback(self, resolver, *, work: bool) -> bool:
+        """回合结束后接住兜底切换：下回合用新预设（否则每次都从耗尽模型重撞）。
+
+        返回是否真的发生了切换，供回合留档（``assignment_record.json``）记下
+        本回合换了模型——派活失败复盘时要能看出是额度问题还是内容问题。
+        """
+        if resolver is None or getattr(resolver, "chosen_preset", None) is None:
+            return False
+        if work:
+            self.provider = resolver.chosen_provider
+            self.model = str(resolver.chosen_preset.get("model_id") or "")
+            self.work_preset = resolver.chosen_preset
+        else:
+            self.review_provider = resolver.chosen_provider
+            self.review_model = str(resolver.chosen_preset.get("model_id") or "")
+            self.review_preset = resolver.chosen_preset
+        logger.warning("[%s] 员工兜底切换（%s）→ %s", self.session_id,
+                       "工作" if work else "评审", resolver.chosen_label)
+        return True
 
     def _remember_declared(self, paths: list[str]) -> None:
         """记住员工最近一次申报的交付路径（ADR-0072 计数对象优先取申报文件）。"""
@@ -1508,6 +1605,8 @@ class _TurnRunner:
         )
         if ensure:
             self.store.ensure_message_user(self.session_id, order)
+        started_model = self.review_model
+        resolver, base_label = _employee_fallback(self.review_preset, self.thinking_depth)
         outcome, emitter = await _run_turn(
             self.store, self.session_id, order, runtime=self.runtime, workdir=self.workdir,
             provider=self.review_provider, model=self.review_model, tools=tools,
@@ -1515,7 +1614,9 @@ class _TurnRunner:
             interrupt=self.interrupt, tracer=self.tracer, max_tool_rounds=self.review_rounds,
             keep_tools_on_force=("submit_review",),
             required_terminal_tool="submit_review",
+            fallback_resolver=resolver, fallback_base_label=base_label,
         )
+        switched = self._absorb_fallback(resolver, work=False)
         self.spent += sum_usage(emitter.usages)
         label = "预检" if phase == PHASE_PRE_REVIEW else "评审"
         recovered = False
@@ -1558,7 +1659,8 @@ class _TurnRunner:
                 error=(f"{label}回合未调用 submit_review 就结束。{('错误：' + outcome.error) if outcome.error else '员工最后说：' + (emitter.get_full_text() or '（无）')[:300]}"),
                 measures=measures,
             )
-            self._log_review(phase, emitter, submit_turn_tokens, result, recovered, measures)
+            self._log_review(phase, emitter, submit_turn_tokens, result, recovered, measures,
+                            started_model=started_model, switched=switched)
             return result
         try:
             r = _review_result_from_input(catcher.result, self.threshold)
@@ -1566,22 +1668,26 @@ class _TurnRunner:
             r.recovered_by_submission = recovered
             r.measures = measures
             capped = self._cap_if_unmet(r, measures)
-            self._log_review(phase, emitter, submit_turn_tokens, capped, recovered, measures)
+            self._log_review(phase, emitter, submit_turn_tokens, capped, recovered, measures,
+                             started_model=started_model, switched=switched)
             return capped
         except ValueError as e:
             result = ReviewResult(score=None, passed=False, kind="failed", phase=phase, error=str(e),
                                 measures=measures)
-            self._log_review(phase, emitter, submit_turn_tokens, result, recovered, measures)
+            self._log_review(phase, emitter, submit_turn_tokens, result, recovered, measures,
+                            started_model=started_model, switched=switched)
             return result
 
     def _log_review(self, phase: str, emitter, submit_turn_tokens: int,
                     result: ReviewResult, recovered: bool,
-                    measures: Optional[dict]) -> None:
+                    measures: Optional[dict], *, started_model: str = "",
+                    switched: bool = False) -> None:
         """评审回合留档（含封顶前后分数与交卷兜底标记）。
 
         回合类型放在 ``kind``（review / pre_review，与工作回合的 work 对齐）；
         评审结果种类放 ``result_kind``（review / failed）——两者不可共用一个字段，
         否则失败回合会被记成 kind="failed" 而丢掉「这是评审回合」的信息。
+        ``started_model`` / ``switched``：本回合起始模型与是否发生兜底切换。
         """
         self.turn_log.append(_turn_record(
             "review" if phase == PHASE_REVIEW else "pre_review",
@@ -1597,23 +1703,26 @@ class _TurnRunner:
                 "unmet": list((measures or {}).get("unmet") or []),
                 "n_issues": len(result.issues), "n_checks": len(result.checks),
                 "tool_rounds_cap": self.review_rounds,
+                "model": started_model,
+                **({"fallback_to": self.review_model} if switched else {}),
             },
         ))
 
 
-def _pick_review_provider(cfg: dict, depth: str, provider, model):
-    """评审模型清单按序尝试（空清单 = 工作模型）。"""
-    rp, rm = provider, model
+def _pick_review_provider(cfg: dict, depth: str, provider, model, work_preset: Optional[dict] = None):
+    """评审模型清单按序尝试（空清单 = 工作模型）。返回 (provider, model, preset)。"""
+    rp, rm, rp_preset = provider, model, work_preset
     for pid in cfg.get("review_model_presets") or []:
         p = _preset_or_none(pid)
         if p is not None:
             try:
                 rp = _make_provider(p, depth)
                 rm = p.get("model_id") or ""
+                rp_preset = p
                 break
             except Exception as e:  # noqa: BLE001
                 logger.warning("review preset %s unusable: %s", pid, e)
-    return rp, rm
+    return rp, rm, rp_preset
 
 
 async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str,
@@ -1684,7 +1793,8 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
 
     interrupt = state.interrupt
     tracer = LLMTracer.create(label="employee", session_key=session_id, workdir=agent.workdir)
-    review_provider, review_model = _pick_review_provider(cfg, depth, provider, model)
+    review_provider, review_model, review_preset = _pick_review_provider(
+        cfg, depth, provider, model, work_preset)
     runner = _TurnRunner(
         store, session_id, runtime=runtime, workdir=workdir, provider=provider, model=model,
         tools=base_tools, handlers=base_handlers, skills_loader=loader, system_extra=system_extra,
@@ -1694,6 +1804,7 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         review_scope=review_scope, work_mode=mode,
         tools_allow=cfg.get("tools_allow") or [], tools_deny=cfg.get("tools_deny") or [],
         requirements=requirements,
+        work_preset=work_preset, review_preset=review_preset, thinking_depth=depth,
     )
 
     store.append_event(session_id, KIND_START, {

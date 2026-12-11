@@ -61,3 +61,30 @@
 - 主模型耗尽后回合不丢，代价 = 并行预检（≤15s）+ 逐个试调的等待；时间线有进行中状态。
 - 「切换」只是救场：设置页仍显示主模型为激活预设；用户切回/充值后下一回合自动回归主模型。
 - 架构守卫（`tests/test_architecture.py`）需同步：`fallback_resolver` 是公共钩子，planify 侧不得出现宿主名与宿主配置。
+
+## 修订（2026-12-11）：员工派活也接兜底
+
+**缺口**：数字员工的 `_loop` 直接用员工配置的 `model_preset_id` 构造 provider，**从未注入
+fallback_resolver**——主会话有兜底、员工没有。真机（会话 `01M9JBHPHBKHHR1GSC8JRCVTYV`）：
+研究员的工作模型 GLM-5.3-Flash-max 撞 5 小时额度上限（业务码 1308），退避 4 次全部 429，
+派活 31 秒后 `outcome=review_failed`，气泡报「模型服务暂时不可用」；同一时段主会话自动切换
+到别的模型继续作答。用户看到的是「模型不可用」而模型其实可用。
+
+**决策**：
+
+1. `_run_turn` 增加 `fallback_resolver` / `fallback_base_label`，透传给
+   `run_conversation_turn`（该管道早已支持，只是员工没传）。
+2. `_employee_fallback(preset, depth)` 按**员工自己的预设**构造
+   `QuotaFallbackResolver`（`current_model_id` / `current_base_url` / `current_preset_name`
+   都取员工预设，不是主会话激活预设）；兜底清单为空时返回 `None`，行为与改造前完全一致。
+3. 工作回合与评审回合**各自**注入（评审用 `review_model_presets` 选出的那个预设）。
+4. `_EmployeeFallback` 子类在 `_make_provider` 处记下 `chosen_preset` / `chosen_provider`；
+   回合结束后 `_absorb_fallback` 把它们写回 `_TurnRunner`，**下回合以新预设重建解析器**
+   ——否则每回合都从已耗尽的模型重撞一次，且反复发「切换中」通知。
+5. 每回合留档（`assignment_record.json` 的 `turn_log`）记 `model` 与 `fallback_to`，
+   派活失败复盘时能区分额度问题与内容问题。
+
+**否决**：给员工单独做一套兜底策略（另一份清单/阈值）——额度和清单是全机口径，两套必然漂移。
+
+**遗留**：`require_vision=False` 硬编码（员工工作回合按文本处理）；带图派活若需要视觉模型，
+需按任务图片动态判定。

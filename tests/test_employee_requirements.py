@@ -236,9 +236,10 @@ def test_measure_length_sum_and_exclusions(tmp_path: Path):
     # 报告.md：标题 T(1 词)、甲 + 100 字 = 101（标题文字计入）；附录 50 → 151 字 1 词
     assert m.length["cjk"] == 151 and m.length["words"] == 1
     names = {f["path"] for f in m.length["files"]}
-    assert names == {"报告.md", "附录.md", "图.png"}
+    # files[].path 是 workdir 相对路径（含目录）——只记文件名查不出「读了同名文件」这类问题
+    assert names == {"产物/20260101-任务/报告.md", "产物/20260101-任务/附录.md", "产物/20260101-任务/图.png"}
     skipped = [f for f in m.length["files"] if f.get("skipped")]
-    assert skipped and skipped[0]["path"] == "图.png"
+    assert skipped and skipped[0]["path"] == "产物/20260101-任务/图.png"
     assert m.unmet == ["至少 2 个章节"]                 # 字数达标；章节只有 1 个
 
 

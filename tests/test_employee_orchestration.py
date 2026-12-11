@@ -320,19 +320,23 @@ def test_delivery_validation_checks_paths(tmp_path):
 
 
 def test_delivery_relative_paths_resolve_against_artifact_dir(tmp_path):
-    """真机（2026-12-05）：员工在产物目录里工作，按产物目录为根写相对路径
-    （``调研报告.md`` / ``figures/x.png`` / ``tmp/fig.py``）——两轮 6 条申报全被判
-    「路径不存在」，结局卡整卡划线不可点。相对路径应先按工作目录、再按产物目录试，
-    命中产物目录的规范化为工作目录相对路径。"""
+    """相对路径**一律以产物目录为根**（2026-12-11 修订，取代「先试工作目录再试产物目录」）。
+
+    员工的工作边界就是产物目录。先按工作目录试会在根目录存在同名文件时静默指错对象：
+    2026-12-11 真机，四次评审字数恒为 4325（根目录的旧竞品分析.md），员工实测 9929/10027。
+    现在找不到就报错，不悄悄换地方找。
+    """
     art = tmp_path / "员工产物" / "researcher" / "20261205-任务"
     (art / "figures").mkdir(parents=True)
     (art / "tmp").mkdir()
     (art / "调研报告.md").write_text("# r", encoding="utf-8")
     (art / "figures" / "fig1.png").write_bytes(b"PNG")
     (art / "tmp" / "fig1.py").write_text("print(1)", encoding="utf-8")
-    # 工作目录下碰巧有同名文件时，工作目录优先（原口径不变）
+    # 工作目录下碰巧有同名文件：**产物目录优先**（新口径，本次修订的核心）
     (tmp_path / "README.md").write_text("kb", encoding="utf-8")
     (art / "README.md").write_text("art", encoding="utf-8")
+    # 只在工作目录存在、产物目录没有 → 报错，不回退到工作目录
+    (tmp_path / "只在根目录.md").write_text("kb only", encoding="utf-8")
 
     result = er.validate_delivery_declaration(tmp_path, {
         "summary": "done",
@@ -340,18 +344,22 @@ def test_delivery_relative_paths_resolve_against_artifact_dir(tmp_path):
             {"path": "调研报告.md", "description": "报告"},
             {"path": "figures/fig1.png", "description": "图 1"},
             {"path": "tmp/fig1.py", "description": "脚本"},
-            {"path": "README.md", "description": "同名：工作目录优先"},
-            {"path": "nope.md", "description": "两边都没有"},
+            {"path": "README.md", "description": "同名：产物目录优先"},
+            {"path": "nope.md", "description": "不存在"},
+            {"path": "只在根目录.md", "description": "根目录有、产物目录没有 → 报错"},
         ],
     }, artifact_dir=art)
-    assert result["verified"] is False                        # nope.md 不存在
+    assert result["verified"] is False                        # 有不存在的
     d = {x["path"]: x for x in result["deliverables"]}
     assert d["员工产物/researcher/20261205-任务/调研报告.md"]["exists"] is True
     assert d["员工产物/researcher/20261205-任务/figures/fig1.png"]["exists"] is True
     assert d["员工产物/researcher/20261205-任务/tmp/fig1.py"]["exists"] is True
-    assert d["README.md"]["exists"] is True                    # 工作目录的，不是产物目录的
-    assert d["nope.md"]["exists"] is False and d["nope.md"]["error"] == "路径不存在"
-    # 不传 artifact_dir → 行为与旧版完全一致（相对路径只按工作目录）
+    assert d["员工产物/researcher/20261205-任务/README.md"]["exists"] is True
+    assert "README.md" not in d                               # 不再指向工作目录的同名文件
+    assert d["员工产物/researcher/20261205-任务/nope.md"]["exists"] is False
+    assert "路径不存在" in d["员工产物/researcher/20261205-任务/nope.md"]["error"]
+    assert d["员工产物/researcher/20261205-任务/只在根目录.md"]["exists"] is False
+    # 不传 artifact_dir → 相对路径按工作目录（无产物上下文的调用方）
     legacy = er.validate_delivery_declaration(tmp_path, {"summary": "", "deliverables": [{"path": "调研报告.md"}]})
     assert legacy["deliverables"][0]["exists"] is False
     # 产物目录基准也不能越出工作目录
@@ -360,6 +368,28 @@ def test_delivery_relative_paths_resolve_against_artifact_dir(tmp_path):
     r2 = er.validate_delivery_declaration(tmp_path, {"summary": "", "deliverables": [{"path": "../../x.md"}]},
                                           artifact_dir=art2)
     assert r2["deliverables"] == [] or r2["deliverables"][0]["exists"] is False
+
+
+def test_delivery_bare_filename_never_measures_unrelated_root_file(tmp_path):
+    """本次真机场景端到端：根目录同名文件不参与度量。
+
+    产物目录 9932 字、根目录同名文件 4325 字；员工申报裸文件名「竞品分析.md」。
+    度量必须读产物目录（9932），并且 files[].path 记录完整相对路径。
+    """
+    from doclens.web_v2 import employee_requirements as r
+    art = tmp_path / "员工产物" / "researcher" / "20261211-task"
+    art.mkdir(parents=True)
+    (tmp_path / "竞品分析.md").write_text("字" * 4325, encoding="utf-8")   # 根目录的无关旧文件
+    (art / "竞品分析.md").write_text("字" * 9932, encoding="utf-8")        # 真正的产物
+
+    res = er.validate_delivery_declaration(tmp_path, {"deliverables": [{"path": "竞品分析.md"}]}, artifact_dir=art)
+    declared = [d["path"] for d in res["deliverables"]]
+    assert declared == ["员工产物/researcher/20261211-task/竞品分析.md"]
+
+    m = r.measure(art, tmp_path, [r.Requirement("length", "strict", 3000, None, "chars", "不少于 3000 字", "x")],
+                  declared=declared, tool_calls=[])
+    assert m.length["cjk"] == 9932 and m.unmet == []
+    assert m.length["files"][0]["path"] == "员工产物/researcher/20261211-task/竞品分析.md"
 
 
 def test_employee_tools_are_forbidden_to_employees():

@@ -630,19 +630,19 @@ def measure(artifact_dir: Path, workdir: Path, requirements: list[Requirement],
             elif ext in PARSER_EXTS:
                 raw = _read_via_parser(p)
                 if raw is None:
-                    per_file.append({"path": p.name, "skipped": "解析失败"})
+                    per_file.append({"path": p.relative_to(workdir).as_posix(), "skipped": "解析失败"})
                     continue
                 text = markdown_to_plain(raw)
             else:
-                per_file.append({"path": p.name, "skipped": "不可计数"})
+                per_file.append({"path": p.relative_to(workdir).as_posix(), "skipped": "不可计数"})
                 continue
         except Exception as e:  # noqa: BLE001
-            per_file.append({"path": p.name, "skipped": f"读取失败：{type(e).__name__}"})
+            per_file.append({"path": p.relative_to(workdir).as_posix(), "skipped": f"读取失败：{type(e).__name__}"})
             continue
         c, w = count_text(text)
         cjk += c
         words += w
-        per_file.append({"path": p.name, "cjk": c, "words": w})
+        per_file.append({"path": p.relative_to(workdir).as_posix(), "cjk": c, "words": w})
         if need_sec and ext in TEXT_EXTS:
             try:
                 headings.extend(heading_tree(_read_text(p)))
