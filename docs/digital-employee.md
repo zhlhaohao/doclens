@@ -90,8 +90,7 @@ frontend/src/
   2026-12-05 曾改成「先试工作目录再试产物目录」来救「路径不存在」，结果在根目录存在同名文件时静默指错对象——
   真机：四次评审字数恒为 4325（根目录的旧竞品分析.md），员工实测 9929 / 10027。**别再回退成两处试探**。
 - 先评后做模式的 `modified_files` 仍按工作目录解析（员工改的是既有文件，不是工作台新文件）。
-- `measure()` 的 `files[].path` 是 **workdir 相对路径**（含目录），不是裸文件名；`collect_files` 按已规范化的申报路径
-  （workdir 相对）解析，与校验器同源。改路径口径时**两处一起改**。
+- 校验结果里的 `path` 一律是 **workdir 相对路径**（含目录），不是裸文件名：校验器以产物目录为根解析后规范化到 workdir 相对，`measure()` 的 `collect_files` 再按这份已规范化的路径以 workdir 为根解析（`artifact_root` 返回 workdir）。两处同源，改路径口径时**两处一起改**。
 
 ### 线程与事件循环
 
@@ -110,7 +109,8 @@ frontend/src/
 
 ### 写入边界与交付申报
 
-- `validate_delivery_declaration` 相对路径**先按工作目录、不存在再按产物目录**试，命中产物目录的规范化为工作目录相对路径（与结局卡 reference-click、宿主度量 `collect_files` 同口径）。只按工作目录解析时，员工以产物目录为根的申报全部 `verified=False`，结局卡整卡划线。
+- 申报路径的解析基准：**先做后评的 `deliverables` 一律以产物目录为根**（找不到就报错，见上文「申报路径与度量对象」）；校验结果规范化为**工作目录相对路径**（与结局卡 reference-click、宿主度量 `collect_files` 同口径）。
+- `validate_delivery_declaration` 不传 `artifact_dir` 时相对路径按工作目录解析（无产物上下文的调用方）；先评后做的 `modified_files` 也按工作目录解析。
 - `_SubmitDeliveryCatcher` 以首次申报为准。
 - `bind_write_boundary` 对 `mcp__arxiv__download*` 是**参数级**边界（MCP 在子进程写文件，handler 拦不住，只能管 `output_dir`）：缺省 / 越界 → 强制 `<产物目录>/论文/`。
 - bash `mkdir -p` 写含全角冒号的路径会被 `shell_write_targets` 误拦——已知粗糙点，员工可换 `write_file`。
