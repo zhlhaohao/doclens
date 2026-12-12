@@ -67,15 +67,46 @@ export function sanitizeHtml(html: string): string {
 block.innerHTML = svg;
 ```
 
-**为什么可以不过 sanitize**：mermaid 产出的 svg 来自 `mermaid.render()` 的**受控渲染**，
-输入是 AI/用户写的 mermaid 源码文本——mermaid 自身对源码做解析，不透传任意 HTML
-（与 marked 的 raw passthrough 性质不同）。
+**为什么可以不过（宿主的）sanitize**：mermaid 产出的 svg 来自 `mermaid.render()` 的
+**受控渲染**，输入是 AI/用户写的 mermaid 源码文本——mermaid 自身对源码做解析，
+不透传任意 HTML（与 marked 的 raw passthrough 性质不同）。
 
 **边界**（何时需要重新评估）：若将来允许用户上传任意 `.svg` 文件并内联渲染，
 或 mermaid 配置开了 `htmlLabels` 且标签内容来自不可信源，则必须过 sanitize。
 
 **本 ADR 明确记录**：当前形态是有意决策，不是疏漏——但**依赖 mermaid 自身的安全性**，
 升级 mermaid 大版本时需复核。
+
+**复核补记（2026-12-12，接入文档预览时核对 mermaid 12.4.1）**：`securityLevel: "strict"`
+下 mermaid 在序列化阶段**自己**过一遍 DOMPurify（`cleanUpSvgCode` 之后、非 loose 档位
+统一执行，`ADD_TAGS`/`ADD_ATTR` 走它的白名单）。所以 svg 直注实际有**两层**防线：
+mermaid 内置清洗 + 上面的受控渲染。ADR 原文「未经 sanitize」指未经**宿主的**
+`sanitizeHtml`，不是无清洗——措辞以此为准。
+
+### 4a. mermaid 围栏的两处接线（AI 气泡 / 文档预览）
+
+围栏渲染本体单源在 `src/utils/mermaid-diagram.ts`（`isMermaidLang` / `autoFixMermaid` /
+`mermaidPlaceholder` / `renderMermaidBlocks`），两个宿主各自接线：
+
+| | AI 气泡 `chat-message.ts` | 文档预览 `md-viewer.ts` |
+|---|---|---|
+| marked 实例 | 独立 `createMathMarked()` | 全局 `marked` + `blockRenderer` |
+| 分流位置 | `makeCodeRenderer`（`marked-math.ts`） | `blockRenderer.code` |
+| 回填时机 | `updated()` → `renderRoot` | 单块：`updated()`；分页：`_renderPage(i)` 逐页 |
+| 占位块属性 | 无 | `data-source-line` 行号锚点（§5） |
+
+- 文档预览 **2026-12-12 才接线**（气泡是 2026-12-07）。在此之前 `mermaid-diagram.ts`
+  头注释写「AI 气泡 / 文档预览共用」但预览侧从未接线——注释先行于实现。
+- **行号锚点必须带**：占位 div 缺 `data-source-line` 会从锚点序列消失，其行跨度
+  被并入前一个锚块（同 `table`/`hr` 的教训，`md-viewer.ts` renderer 注释）。
+- **分页模式逐页回填**：pdf/pptx/xlsx/epub 的页是懒渲染的，滚动到才 `_renderPage`，
+  回填必须挂在页级；`updated()` 只管单块模式（否则与首页在途那次重复渲染）。
+- **content 未变的重渲染不丢 svg**：解析记忆化 + `innerHTML` 绑定同值跳过，DOM 不重建。
+- **关键词高亮跳过 svg**：`_highlightKeyword` 的 `<mark>` 是 `createElement` 造的
+  HTML 命名空间元素，插进 SVG 子树不渲染且命中词所在节点标签会整个消失。
+- **样式公共块** `src/styles/mermaid-styles.ts`（`mermaidBlockStyles`）：shadow DOM 下
+  两处各带一份，单源保证观感一致；依赖宿主提供 `.md-body` 包裹层。
+- **验证**：`tests/chat-message-mermaid.spec.ts`（20 例）、`tests/md-viewer-mermaid.spec.ts`（7 例）。
 
 ### 5. 块级行号锚点：preprocess 缓存 + 游标顺序反推 + 前缀表二分
 

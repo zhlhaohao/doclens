@@ -75,6 +75,16 @@ describe("mermaid 语法容错（autoFixMermaid）", () => {
     );
   });
 
+  it("中文节点 id 的裸括号 label 也包引号（\\b 不认 CJK，2026-12-12 回归）", () => {
+    // 修前：`\b` 在中文 id 前不成立 → 整条漏修 → mermaid 报 `got 'PS'`
+    expect(autoFixMermaid("flowchart LR\n  检索 --> 排序[重排 (五因子)]")).toContain(
+      '排序["重排 (五因子)"]',
+    );
+    expect(autoFixMermaid("flowchart TD\n索引器[索引(主)] --> B")).toContain('索引器["索引(主)"]');
+    // 行首的中文 id 同样命中
+    expect(autoFixMermaid("flowchart TD\n节点甲(含 [方括号]) --> B")).toContain('节点甲("含 [方括号]")');
+  });
+
   it("sequenceDiagram 中文分号 → 半角", () => {
     expect(autoFixMermaid("sequenceDiagram\nA->>B: hi；note")).toContain("hi;note");
   });

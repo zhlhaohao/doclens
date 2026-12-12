@@ -46,23 +46,30 @@ export function autoFixMermaid(src: string): string {
   //    （[..] 内的 ()、(..) 内的 []），否则会在内层括号处截断、把闭合
   //    括号留给 close 组，产出 `A["foo (bar")]` 这种不合法结果。
   const ID = String.raw`([A-Za-z0-9_\u4e00-\u9fa5-]+(?:\s*[|][^|\n]*[|])?)\s*`;
+  // 前导边界用 lookbehind 而非 `\b`：JS 的 \b 只认 ASCII 单词字符，中文节点 id
+  // （`排序[重排 (五因子)]`）前面没有单词边界 → 整条漏修、渲染报 `got 'PS'`
+  // （2026-12-12 文档预览真机验收暴露；AI 气泡的中文 id 图同样受影响）。
+  // lookbehind 排除 id 字符集，语义 = 「id 从这里开始」；对 ASCII id 行为不变。
+  const ID_START = String.raw`(?<![A-Za-z0-9_\u4e00-\u9fa5|])`;
   const quoteBody = (open: string, body: string, close: string): string =>
     body.trim() ? `${open}"${body.trim().replace(/"/g, "#quot;")}"${close}` : `${open}${close}`;
   s = s.replace(
-    new RegExp(String.raw`\b${ID}(\[)(?!\s*["'])([^"\n\]]*?[()（）][^"\n\]]*?)(\])`, "g"),
+    new RegExp(String.raw`${ID_START}${ID}(\[)(?!\s*["'])([^"\n\]]*?[()（）][^"\n\]]*?)(\])`, "g"),
     (_m, id: string, open: string, body: string, close: string) => id + quoteBody(open, body, close),
   );
   s = s.replace(
-    new RegExp(String.raw`\b${ID}(\()(?!\s*["'])([^"\n\)]*?[\[\]［］][^"\n\)]*?)(\))`, "g"),
+    new RegExp(String.raw`${ID_START}${ID}(\()(?!\s*["'])([^"\n\)]*?[\[\]［］][^"\n\)]*?)(\))`, "g"),
     (_m, id: string, open: string, body: string, close: string) => id + quoteBody(open, body, close),
   );
   return s;
 }
 
 /** mermaid 占位块的 HTML（renderer 输出，经 sanitize 后仍是这个结构）。
- *  data-mermaid 存原始源码（渲染失败/重渲染时取用，text 内容会被 svg 替换）。 */
-export function mermaidPlaceholder(src: string): string {
-  return `<div class="mermaid-block" data-mermaid="${escapeHtml(src)}"><pre class="mermaid-src">${escapeHtml(src)}</pre></div>\n`;
+ *  data-mermaid 存原始源码（渲染失败/重渲染时取用，text 内容会被 svg 替换）。
+ *  attrs：宿主追加到占位 div 上的额外属性（md-viewer 传 data-source-line 行号
+ *  锚点——缺锚点的块会从它的行定位锚点序列消失；聊天版不传）。 */
+export function mermaidPlaceholder(src: string, attrs = ""): string {
+  return `<div class="mermaid-block"${attrs ? ` ${attrs}` : ""} data-mermaid="${escapeHtml(src)}"><pre class="mermaid-src">${escapeHtml(src)}</pre></div>\n`;
 }
 
 /** 已初始化标志（mermaid.initialize 只能调一次）。 */

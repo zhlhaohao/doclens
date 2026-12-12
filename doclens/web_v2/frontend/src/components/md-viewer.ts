@@ -7,11 +7,13 @@ import markedKatex from "marked-katex-extension";
 import katexStyles from "katex/dist/katex.min.css?inline";
 import { sanitizeHtml } from "../utils/sanitize";
 import { cjkInlineMath, makeSingleLineDisplayMath } from "../utils/marked-math";
+import { isMermaidLang, mermaidPlaceholder, renderMermaidBlocks } from "../utils/mermaid-diagram";
 import type { PageMarker } from "../api/preview";
 import { copyText, createCopiedFlash, COPY_FEEDBACK_MS } from "../utils/clipboard";
 import { bustRawImages } from "./image-viewer";
 import "./icon";
 import { emptyStateStyles } from "../styles/empty-state-styles";
+import { mermaidBlockStyles } from "../styles/mermaid-styles";
 import {
   shadowSelection,
   domTextLength,
@@ -149,6 +151,11 @@ const blockRenderer: any = {
   },
   code(token: any) {
     const line = lineOf(token.raw);
+    // mermaid 围栏（2026-12-12，AI 气泡同款）：不走代码块，输出占位 div、异步
+    // 回填 svg（utils/mermaid-diagram）。必须带行号锚点——缺锚点的块会从锚点
+    // 序列消失，其行跨度被并入前一个锚块（同 table/hr 注释）。
+    const lang = String(token.lang ?? "").match(/^\S+/)?.[0] ?? "";
+    if (isMermaidLang(lang)) return mermaidPlaceholder(token.text, `data-source-line="${line}"`);
     const escaped = escapeHtml(token.text);
     const langAttr = token.lang ? ` class="language-${escapeHtml(token.lang)}"` : "";
     return `<pre data-source-line="${line}"><button class="copy-btn" title="复制代码">复制</button><code${langAttr}>${escaped}</code></pre>\n`;
@@ -275,6 +282,7 @@ export class MdViewer extends LitElement {
   static styles = [
     scrollJumpFabStyles,
     emptyStateStyles,
+    mermaidBlockStyles,
     unsafeCSS(katexStyles),
     css`
     :host { box-sizing: border-box; }
@@ -652,6 +660,8 @@ export class MdViewer extends LitElement {
     this._applyIconSizing(holder);
     this._bindImageClicks(holder);
     this._bindCopyButtons(holder);
+    // 本页的 ```mermaid 围栏 → svg（懒渲染/跳转展开的页都经这里，逐页回填）
+    void renderMermaidBlocks(holder);
     if (this.keyword.trim()) this._highlightKeyword(holder);
   }
 
@@ -775,6 +785,12 @@ export class MdViewer extends LitElement {
       this._applyIconSizing();
       this._bindImageClicks();
       this._bindCopyButtons();
+      // mermaid 围栏（2026-12-12）：content 变化时 .md-body 的 innerHTML 重建，
+      // 已回填的 svg 被冲掉 → 重渲。只管单块模式（分页模式逐页在 _renderPage
+      // 里回填，这里再调会与首页在途的那次重复渲染）。content 未变的重渲染
+      // （复制反馈 / 匹配徽标 / 图片查看）走解析记忆化 + innerHTML 绑定同值
+      // 跳过，svg 不丢，无需重渲；无围栏时零开销（一次 querySelector）。
+      if (!this.pages?.length) void renderMermaidBlocks(this.renderRoot);
     }
     if (changedProps.has("line") || changedProps.has("content")) {
       if (!this.suppressLocate) this._locateAndHighlight();
@@ -1376,6 +1392,10 @@ export class MdViewer extends LitElement {
         if (tag === "SCRIPT" || tag === "STYLE" || tag === "MARK") {
           return NodeFilter.FILTER_REJECT;
         }
+        // mermaid 渲染出的 svg 内文本不打 <mark>：createElement 造的是 HTML
+        // 命名空间元素，插进 SVG 子树不渲染，命中词所在的节点标签会整个消失。
+        // 源文本命中仍计入匹配行（跳转回退闪块，见 _markForMatch）。
+        if (parent.closest("svg")) return NodeFilter.FILTER_REJECT;
         // re 带 g 标志：test 会推进 lastIndex 且跨节点残留——上一节点
         // 命中后，本节点段首的目标词会被跳过而整节点漏高亮（实测：
         // 「城主松平广忠…」ACCEPT 后，「广忠大怒…」被 REJECT）。每次重置。
