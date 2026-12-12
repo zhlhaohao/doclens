@@ -32,7 +32,7 @@ async def run_conversation_turn(
     skills_loader=None, tracer=None, loaded_skill_marker: str = "",
     base_prompt: str = "default", todo_manager=None, bg_manager=None,
     bus=None, fallback_resolver=None, fallback_base_label: str = "",
-    images: Optional[list] = None,
+    images: Optional[list] = None, pending_work_check=None,
 ):
     """执行并持久化一个回合，返回 ``(StreamingAgent, RoundOutcome)``。
 
@@ -66,6 +66,7 @@ async def run_conversation_turn(
         tracer=tracer, base_prompt=base_prompt,
         todo_manager=todo_manager, bg_manager=bg_manager, bus=bus,
         fallback_resolver=fallback_resolver, fallback_base_label=fallback_base_label,
+        pending_work_check=pending_work_check,
     )
     try:
         await agent.run_stream(history, message, session_id, images=images)

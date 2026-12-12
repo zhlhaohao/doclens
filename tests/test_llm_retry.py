@@ -273,3 +273,73 @@ async def _instant_sleep(s):
 
 def _instant_sleep_sync(s):
     return None
+
+
+class TestPendingWorkGuard:
+    """未完成工作退出护栏（2026-12-11）：编排者必须等所有派活有结局才能结束。
+
+    真机：派活后编排者立刻输出「派活在后台运行，你回来说一句进度如何」并结束回合，
+    等待被转嫁给用户。技能文档改了，但提示词不是保证——这里测机制。
+    """
+
+    def _run(self, provider, check, emitter=None):
+        agent = _make_agent(provider, emitter=emitter)
+        agent.pending_work_check = check
+        return asyncio.run(agent.run_stream(
+            [{"role": "user", "content": "做竞品分析"}], "做竞品分析", "sess-pw"))
+
+    def test_turn_pulled_back_when_work_pending(self):
+        """首次纯文字终答被拉回；第二次仍想结束——护栏继续拦（不限次）。"""
+        provider = _ScriptedProvider([
+            {"text": "已派发，后台运行中"},     # 第 1 次：想结束 → 被拉回
+            {"text": "仍在等"},                 # 第 2 次：还想结束 → 再拉回
+        ])
+        state = {"n": 0}
+
+        def check():
+            state["n"] += 1
+            return "仍在运行的派活：研究员（a1）" if state["n"] <= 2 else ""
+
+        emitter = _CountingEmitter()
+        self._run(provider, check, emitter=emitter)
+        # 两次终答都被拉回 → 模型被再次调用
+        assert provider.calls >= 2
+        assert state["n"] >= 2
+
+    def test_turn_ends_when_nothing_pending(self):
+        """无未完成项 → 一次终答即结束，不多调模型。"""
+        provider = _ScriptedProvider([{"text": "完成"}])
+        self._run(provider, lambda: "")
+        assert provider.calls == 1
+
+    def test_work_completes_then_turn_ends(self):
+        """拉回后派活结束（判定转空）→ 允许结束。"""
+        provider = _ScriptedProvider([
+            {"text": "还在跑"}, {"text": "核验完毕，交付如下"},
+        ])
+        state = {"n": 0}
+
+        def check():
+            state["n"] += 1
+            return "仍在运行" if state["n"] == 1 else ""
+
+        self._run(provider, check)
+        assert provider.calls == 2
+
+    def test_check_exception_is_fail_open(self):
+        """判定器抛错 → 放行（宁可漏拦，不可把回合钉死）。"""
+        provider = _ScriptedProvider([{"text": "完成"}])
+
+        def boom():
+            raise RuntimeError("db locked")
+
+        self._run(provider, boom)
+        assert provider.calls == 1
+
+    def test_none_check_keeps_old_behavior(self):
+        """未注入判定（CLI/TUI 等未接线宿主）→ 行为不变。"""
+        provider = _ScriptedProvider([{"text": "完成"}])
+        agent = _make_agent(provider)
+        agent.pending_work_check = None
+        asyncio.run(agent.run_stream([{"role": "user", "content": "x"}], "x", "s"))
+        assert provider.calls == 1

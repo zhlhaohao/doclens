@@ -59,6 +59,11 @@ frontend/src/
 
 ### 派活生命周期 vs 编排回合
 
+- **编排者必须等所有派活有结局才能结束——机制保证**（2026-12-11 晚，ADR-0067 文末第二条修订）。
+  `StreamingAgent(pending_work_check=...)`：模型纯文字终答时若仍有运行中的派活，拉回循环。
+  策略在 `EmployeeChatExtension.pending_work_check`，`CompositeTurnExtension` 合并。
+  不限次拉回（放行一次 = 没有护栏）；判定器出错一律放行（宁可漏拦）。
+  **别再往技能文档里写「长任务可以结束回合」**——写过一次，模型照做，用户得自己回来问「继续」。
 - **编排回合结束不停止派活**（2026-12-11 修订，ADR-0067 文末）。`finish_origin` 只返回运行中的派活；
   级联停止只在用户主动停止（`stop_hook`）或删除主会话（sessions API）时发生。
   **别把 `finish_origin` 改回 `stop_for_origin`**——真机上万字任务的派活（5 张图已画完）被回合结束钩子杀掉过。

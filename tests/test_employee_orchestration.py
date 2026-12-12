@@ -164,7 +164,9 @@ def test_turn_end_extension_reports_pending_without_stopping(tmp_path, monkeypat
     events = asyncio.run(EmployeeChatExtension().finish(ctx, SimpleNamespace(active=True)))
     assert stopped == []
     assert len(events) == 1 and events[0]["level"] == "info"
-    assert "a-run" in events[0]["message"] and "仍在后台运行" in events[0]["message"]
+    assert "a-run" in events[0]["message"] and "未被停止" in events[0]["message"]
+    # 不再引导用户「稍后回来问」——等待是编排者的职责（2026-12-11 晚）
+    assert "稍后回来" not in events[0]["message"]
     assert "已停止" not in events[0]["message"]
     notice = json.loads(store.get_events("main", "orchestration_notice")[0].payload)
     assert notice["assignment_ids"] == ["a-run"] and notice["stopped"] is False
@@ -473,3 +475,73 @@ def test_detail_projection_plain_chat_has_no_fields(tmp_path):
     store = SessionsStore(tmp_path / "sessions.db")
     _main(store)
     assert svc.enrich_session_detail(store.get("main"), store) == {}
+
+
+# ---------------------------------------------------------------------------
+# 未完成工作退出护栏（2026-12-11）：编排者必须等所有派活有结局才能结束
+# ---------------------------------------------------------------------------
+
+
+def test_pending_work_check_reports_running_assignments(tmp_path, monkeypatch):
+    """仍有运行中的派活 → 判定返回非空（列出剩什么）。"""
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    _running_store(tmp_path, monkeypatch)
+    check = EmployeeChatExtension().pending_work_check(_turn_ctx(session_id="main"))
+    hint = check()
+    assert "a-run" in hint and "仍在运行" in hint
+    assert "a-done" not in hint                    # 已结束的不算
+
+
+def test_pending_work_check_empty_when_nothing_running(tmp_path, monkeypatch):
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    store = SessionsStore(tmp_path / "sessions.db")
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
+    check = EmployeeChatExtension().pending_work_check(_turn_ctx(session_id="main"))
+    assert check() == ""
+
+
+def test_pending_work_check_only_own_session(tmp_path, monkeypatch):
+    """只看本会话发起的派活——别的会话在跑不管。"""
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    store = SessionsStore(tmp_path / "sessions.db")
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
+    _assignment(store, "other-run", outcome=None, scope="session:other")
+    check = EmployeeChatExtension().pending_work_check(_turn_ctx(session_id="main"))
+    assert check() == ""
+
+
+def test_pending_work_check_failure_is_fail_open(tmp_path, monkeypatch):
+    """查询出错 → 返回空（宁可漏拦，不可把回合钉死）。"""
+    from doclens.web_v2 import employee_service as svc
+    from doclens.web_v2.employee_chat_extension import EmployeeChatExtension
+
+    def boom(_scope):
+        raise RuntimeError("db locked")
+    monkeypatch.setattr(svc, "running_for_origin", boom)
+    check = EmployeeChatExtension().pending_work_check(_turn_ctx(session_id="main"))
+    assert check() == ""
+
+
+def test_composite_merges_pending_work_checks():
+    """CompositeTurnExtension 合并各扩展的判定：首个非空即返回。"""
+    from doclens.web_v2.turn_extensions import (
+        CompositeTurnExtension, SessionTurnExtension, TurnContext,
+    )
+
+    class A(SessionTurnExtension):
+        def pending_work_check(self, ctx):
+            return lambda: ""
+
+    class B(SessionTurnExtension):
+        def pending_work_check(self, ctx):
+            return lambda: "仍有派活在跑"
+
+    class C(SessionTurnExtension):          # 没有该能力的扩展被跳过
+        pass
+
+    ctx = TurnContext(session_id="s", message="m", slash_skill=None, history=[], store=None)
+    merged = CompositeTurnExtension([A(), C(), B()]).pending_work_check(ctx)
+    assert merged() == "仍有派活在跑"

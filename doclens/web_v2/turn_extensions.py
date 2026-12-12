@@ -37,6 +37,17 @@ class TurnContribution:
     # 请求级停止回调；由 chat.py 与既有中断 hook 生命周期统一登记/注销。
     stop_hook: Optional[Callable[[], None]] = None
     active: bool = False
+    # 「本回合还有没有没干完的活」判定（给 runner 的退出护栏用）。多个扩展
+    # 都提供时合并：任一返回非空即视为有未完成项（提示用 ; 连接）。
+    pending_work_checks: list[Callable[[], str]] = field(default_factory=list)
+
+    def pending_work_check(self) -> str:
+        """合并后的判定：首个非空结果即返回（通常只有一个）。"""
+        for check in self.pending_work_checks:
+            hint = check()
+            if hint:
+                return hint
+        return ""
 
 
 class SessionTurnExtension:
@@ -76,6 +87,32 @@ class CompositeTurnExtension(SessionTurnExtension):
                 )
         merged.parallel_safe_tools = frozenset(parallel_safe_tools)
         return merged
+
+    def pending_work_check(self, ctx: TurnContext) -> Callable[[], str]:
+        """合并各扩展的「未完成工作」判定；无扩展提供时返回恒空的判定。"""
+        checks: list[Callable[[], str]] = []
+        for extension in self.extensions:
+            provider = getattr(extension, "pending_work_check", None)
+            if provider is None:
+                continue
+            try:
+                check = provider(ctx)
+            except Exception:  # noqa: BLE001 — 判定器装配失败不影响回合
+                continue
+            if check is not None:
+                checks.append(check)
+
+        def _merged() -> str:
+            for check in checks:
+                try:
+                    hint = check()
+                except Exception:  # noqa: BLE001
+                    continue
+                if hint:
+                    return hint
+            return ""
+
+        return _merged
 
     def bind_handlers(self, ctx: TurnContext, handlers: dict[str, Callable]) -> None:
         for item in ctx.extension_states:

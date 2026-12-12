@@ -17,7 +17,7 @@ import time
 import uuid
 from contextlib import aclosing
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from ..core.llm.trace import LLMTracer
 from ..core.llm.types import ToolUseBlock  # noqa: F401  (Tool 转换收敛到 tools.basic.to_tool_defs)
@@ -347,6 +347,7 @@ class StreamingAgent:
         fallback_base_label: Optional[str] = None,
         base_prompt: str = "default",
         scratch_dir: Optional[str] = None,
+        pending_work_check: Optional[Callable[[], str]] = None,
     ):
         """
         初始化流式代理。
@@ -379,6 +380,12 @@ class StreamingAgent:
                 ``"default"`` = 现状；``"minimal"`` = 面向无人值守工作代理的
                 精简变体（剔除任务管理/技能加载/向人提问引导；头部注入同步
                 精简——不注技能清单与全局 AGENTS.md）。未知值回落 default。
+            pending_work_check: 「本回合是否还有未完成的工作」判定回调（可选）。
+                宿主注入的策略：返回**非空字符串** = 仍有未完成项，串即给模型的
+                纠正提示（应说明还剩什么、该继续做什么）；返回空串 / None = 可以结束。
+                runner 在模型产出纯文字终答时调用它——非空则把回合拉回循环
+                （与 ``bg_manager`` 的退出护栏同构，见退出点）。None = 不检查
+                （CLI/TUI 等未接线宿主行为不变）。
             scratch_dir: 临时文件目录（可选，相对工作目录的路径）。指定后
                 头部注入的「临时文件」指引指向该目录而非默认的
                 ``<数据目录>/tmp/<session_id>/``——供宿主把工作代理的临时
@@ -419,6 +426,8 @@ class StreamingAgent:
         self.base_prompt = base_prompt if base_prompt in BASE_PROMPT_VARIANTS else "default"
         self.scratch_dir = scratch_dir        # LLM 追踪（调试/缓存命中率观测）：由调用方按会话创建，None 即不落盘
         self.tracer = tracer
+        # 未完成工作判定（宿主策略注入）：纯文字终答时仍有未完成项 → 拉回循环
+        self.pending_work_check = pending_work_check
 
         # 本轮消息起点下标（run_stream 内全部头部/尾部注入完成、追加 user
         # query 之后记录）：web 链路落库 raw_messages 时以此切片。
@@ -722,6 +731,7 @@ class StreamingAgent:
         saw_pending_bg = False
         consecutive_poll_rounds = 0  # 连续纯轮询轮数（退避计算；非纯轮询清零）
         bg_turn_guard_corrections = 0  # 退出护栏纠正次数（限次防乒乓，见退出点）
+        pending_work_corrections = 0   # 未完成工作护栏纠正次数（同上）
         # 结构化交卷：None=调查阶段；True=仅 required_terminal_tool 的交卷阶段。
         terminal_submission_phase = False
         terminal_submission_corrections = 0
@@ -1074,6 +1084,37 @@ class StreamingAgent:
                             }
                         )
                         continue
+                    # === 未完成工作退出护栏（2026-12-11）===
+                    # 宿主注入的 pending_work_check 判定「还有活没干完」（如派活
+                    # 仍在运行）。与后台任务护栏同构：模型纯文字终答时若仍有
+                    # 未完成项，拉回循环并告知还剩什么。
+                    # **不限次**：这是用户要求的硬规则（编排者必须等所有派活
+                    # 有结局才能结束），不是提示——放行一次就等于没有护栏。
+                    # 脱困路径由宿主提供：用户明确说不要等了时，check 返回空。
+                    if self.pending_work_check is not None and pending_work_corrections < 50:
+                        pending_hint = self._eval_pending_work_check()
+                        if pending_hint:
+                            pending_work_corrections += 1
+                            self.logger.warning(
+                                "[StreamingAgent] 未完成工作护栏：%s（第 %d 次拉回）",
+                                pending_hint, pending_work_corrections,
+                            )
+                            messages.append(
+                                {
+                                    "role": "user",
+                                    "content": (
+                                        "<pending-work-guard>\n"
+                                        "本回合发起的工作尚未全部完成，现在结束等于"
+                                        "把等待转嫁给用户。请继续等待并核验结果，"
+                                        "不要输出最终回答。\n"
+                                        f"未完成项：{pending_hint}\n"
+                                        "按未完成项的说明继续调用对应的等待 / 查询工具，"
+                                        "直到拿到完成状态。\n"
+                                        "</pending-work-guard>"
+                                    ),
+                                }
+                            )
+                            continue
                     # === 回合末自动压缩（ADR-0056）===
                     # 终答已流完、emit_done 之前：超阈上下文在此压缩——
                     # 回合全程在完整上下文上执行（压缩不再打断任务），
@@ -1891,6 +1932,18 @@ class StreamingAgent:
 
         self.logger.info(f"[StreamingAgent] LLM 调用完成: stop_reason={stop_reason}")
         return stop_reason
+
+    def _eval_pending_work_check(self) -> str:
+        """调宿主注入的「未完成工作」判定；自身异常按「无未完成」处理。
+
+        宁可漏拦不可误拦：判定器出错时放行（退化为没有护栏），不能因为
+        宿主的查询故障把回合钉死在循环里。
+        """
+        try:
+            return str(self.pending_work_check() or "").strip()
+        except Exception as e:  # noqa: BLE001
+            self.logger.warning("[StreamingAgent] 未完成工作判定异常，按可结束处理: %s", e)
+            return ""
 
     async def _try_fallback_switch(
         self,

@@ -376,6 +376,7 @@ async def _stream_agent_response(
         ),
         fallback_resolver=fallback_resolver,
         fallback_base_label=fallback_base_label,
+        pending_work_check=turn_extensions.pending_work_check(turn_ctx),
     )
 
     # 消费端断开标志（ADR-0028）：SSE 生成器放生本 task 时置位——收尾时

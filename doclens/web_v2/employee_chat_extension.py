@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import logging
+from typing import Callable
 
 from doclens.web_v2 import employee_service, employee_tools
 from doclens.web_v2.turn_extensions import SessionTurnExtension, TurnContext, TurnContribution
@@ -92,8 +93,54 @@ class EmployeeChatExtension(SessionTurnExtension):
         lines.append("</pending-assignments>")
         return [{"role": "user", "content": "\n".join(lines)}]
 
+    def pending_work_check(self, ctx: TurnContext) -> Callable[[], str]:
+        """「本回合还有没有没干完的活」——给 runner 的退出护栏用（2026-12-11）。
+
+        规则由用户定：编排者**必须等所有派活有结局才能结束**，与论文编排一致。
+        仍有运行中的派活 → 返回非空串（列出来剩什么 + 该调哪个工具），runner 拉回循环；
+        没有运行中的 → 返回空，允许结束。
+
+        这是**机制保证**，不靠提示词：技能文档写过「长任务可以结束回合」，
+        模型照做了，用户得自己回来问「继续」——等待被转嫁给用户。
+
+        工具名写在这里而不是 planify：框架不得出现宿主业务名（架构红线，
+        tests/test_architecture.py 守护）。
+
+        判定只看**本会话发起的**派活（``running_for_origin``），别的会话的不管。
+        查询失败返回空（宁可漏拦，不可把回合钉死）。
+        """
+        session_id = ctx.session_id
+
+        def _check() -> str:
+            try:
+                pending = employee_service.running_for_origin(session_id)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("pending work check failed for %s: %s", session_id, exc)
+                return ""
+            if not pending:
+                return ""
+            parts = [
+                f"{a.get('employee_name', '')}（assignment_id={a['assignment_id']}，"
+                f"第 {a.get('iteration', 0)} 轮）"
+                for a in pending
+            ]
+            return (
+                "仍在运行的派活：" + "、".join(parts)
+                + "。继续用 wait_assignment（传上面的 assignment_id）等待，"
+                "完成后用 get_assignment 取结局并核验。"
+            )
+
+        return _check
+
     async def finish(self, ctx: TurnContext, contribution: TurnContribution) -> list[dict]:
-        """编排回合自然结束：**不停止**派活，只提示用户它们仍在后台运行。"""
+        """编排回合结束时的收尾：**不停止**派活，只告知它们仍在运行。
+
+        注意（2026-12-11 晚）：正常情况下走不到「有派活在跑」这一步——
+        ``pending_work_check`` 护栏会在模型想结束 时把它拉回循环。能带着运行中
+        的派活走到这里的只有几条例外路径：``ask_user_question`` 的确定性终止、
+        用户点停止、异常收场、模型坚持终答超过护栏上限。所以这里的提示只陈述
+        事实，**不要引导用户「稍后回来问」**——等待是编排者的职责。
+        """
         import asyncio
         try:
             pending = await asyncio.to_thread(employee_service.finish_origin, ctx.session_id)
@@ -102,10 +149,7 @@ class EmployeeChatExtension(SessionTurnExtension):
             names = "、".join(
                 f"{a.get('employee_name', '')}（{a['assignment_id']}）" for a in pending
             )
-            notice = (
-                f"派活仍在后台运行，未被停止：{names}。"
-                "稍后回来说一句「进度如何」或「结果出来了吗」即可接上；要停就说「停掉派活」。"
-            )
+            notice = f"本回合结束时仍有派活在运行（未被停止）：{names}。"
             logger.info("%s: turn ended with %d assignment(s) still running: %s",
                         ctx.session_id, len(pending),
                         [a["assignment_id"] for a in pending])
