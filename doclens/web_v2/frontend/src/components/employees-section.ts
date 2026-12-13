@@ -104,6 +104,10 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
         <div class="emp-main">
           <div class="emp-name">${e.name}${e.work_mode === "review_first"
             ? html`<span class="mode-badge" title="先评后做：预检 → 修复 → 复审（可修改审查范围外的问题相关文件）">先评后做</span>`
+            : nothing}${e.workdir_write
+            ? html`<span class="mode-badge" title="可写整个知识库：产物目录不再是写入边界（ADR-0134）">全库可写</span>`
+            : nothing}${e.unconditional_pass
+            ? html`<span class="mode-badge" title="免检通过：评审照常给分列问题，但不设通过门槛、不返工（ADR-0134）">免检通过</span>`
             : nothing}</div>
           <div class="emp-desc">${e.description || "（无描述）"}</div>
         </div>

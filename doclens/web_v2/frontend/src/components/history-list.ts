@@ -189,6 +189,7 @@ export class HistoryList extends LitElement {
     }
     .assign-child .st { flex-shrink: 0; font-family: var(--cortex-font-mono); }
     .assign-child .st.passed { color: var(--cortex-success-ink); }
+    .assign-child .st.uncond { color: var(--cortex-primary); }
     .assign-child .st.warn { color: var(--cortex-warning); }
     .assign-child .st.failed { color: var(--cortex-danger); }
     .assign-child .st.running { color: var(--cortex-primary); }
@@ -263,9 +264,10 @@ export class HistoryList extends LitElement {
   }
 
   /** 子行结局徽标（与 history-item 的 emp-tag 同文案）。 */
-  private _childStatus(a: { outcome: string | null; score: number | null }): { text: string; cls: string } {
+  private _childStatus(a: { outcome: string | null; score: number | null; unconditional?: boolean }): { text: string; cls: string } {
     const o = a.outcome;
     if (!o) return { text: "进行中", cls: "running" };
+    if (o === "passed" && a.unconditional) return { text: `免检通过 · ${a.score ?? ""} 分`.trim(), cls: "uncond" };
     if (o === "passed") return { text: `✓ ${a.score ?? ""}`.trim(), cls: "passed" };
     if (o === "exhausted") return { text: `未达标 ${a.score ?? ""}`.trim(), cls: "warn" };
     if (o === "review_failed") return { text: "评审失败", cls: "failed" };

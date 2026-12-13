@@ -28,6 +28,9 @@ export interface AssignmentInfo {
   artifact_dir: string | null;
   task: string | null;
   stopped: boolean | null;
+  /** ADR-0134：免检通过——passed 不代表分数过阈值 */
+  unconditional: boolean | null;
+  acceptance_criteria: string | null;
 }
 
 /** 派活工具步骤（给 chat-message / chat-stream 过滤 trace 用）。 */
@@ -54,6 +57,10 @@ function merge(target: AssignmentInfo, src: Record<string, unknown>): void {
   }
   if (typeof src.score === "number") target.score = src.score;
   if (typeof src.stopped === "boolean") target.stopped = src.stopped;
+  if (typeof src.unconditional === "boolean") target.unconditional = src.unconditional;
+  if (typeof src.acceptance_criteria === "string" && src.acceptance_criteria) {
+    target.acceptance_criteria = src.acceptance_criteria;
+  }
 }
 
 /** 一条 AI 消息的全部 tool_steps → 派活卡列表（按 assignment_id 聚合，保序）。 */
@@ -74,6 +81,7 @@ export function assignmentCardsOf(steps: ToolStep[] | undefined): AssignmentInfo
         assignment_id: id, employee_id: null, employee_name: null,
         status: null, outcome: null, score: null, request_id: null,
         artifact_dir: null, task: null, stopped: null,
+        unconditional: null, acceptance_criteria: null,
       };
       byId.set(id, info);
       order.push(id);
@@ -84,6 +92,8 @@ export function assignmentCardsOf(steps: ToolStep[] | undefined): AssignmentInfo
       if (typeof task === "string") info.task = task;
       const rid = s.input?.request_id;
       if (typeof rid === "string" && rid) info.request_id = rid;
+      const ac = s.input?.acceptance_criteria;
+      if (typeof ac === "string" && ac) info.acceptance_criteria = ac;
     }
   }
   return order.map((id) => byId.get(id)!);
@@ -96,7 +106,11 @@ export function assignmentStatusOf(info: AssignmentInfo): { text: string; cls: s
     if (info.stopped) return { text: "停止中…", cls: "warn" };
     return { text: "进行中", cls: "running" };
   }
-  if (outcome === "passed") return { text: `✓ ${info.score ?? ""}`.trim(), cls: "passed" };
+  if (outcome === "passed") {
+    // 免检通过（ADR-0134）：不用 ✓，分数只是参考
+    if (info.unconditional) return { text: `免检通过 · ${info.score ?? ""} 分`.trim(), cls: "uncond" };
+    return { text: `✓ ${info.score ?? ""}`.trim(), cls: "passed" };
+  }
   if (outcome === "exhausted") return { text: `未达标 ${info.score ?? ""}`.trim(), cls: "warn" };
   if (outcome === "budget_exhausted") return { text: "预算耗尽", cls: "warn" };
   if (outcome === "review_failed") return { text: "评审失败", cls: "failed" };

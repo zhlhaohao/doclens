@@ -9,6 +9,10 @@ export interface Employee {
   work_mode: "work_first" | "review_first";
   /** 审查范围（review_first 必填）：既有对象所在目录，相对知识库工作目录 */
   review_scope: string | null;
+  /** 可写整个知识库（ADR-0134）：写入边界取知识库根而非产物目录，与工作模式解耦 */
+  workdir_write: boolean;
+  /** 免检通过（ADR-0134）：评审照跑但分数不决定去留，提交即达标、不返工 */
+  unconditional_pass: boolean;
   /** 启用开关：停用后不可派活、不进派活清单（进行中的不受影响） */
   enabled: boolean;
   prompt: string;
@@ -147,6 +151,10 @@ export interface AssignmentStartEvent {
   task: string;
   work_mode?: "work_first" | "review_first";
   review_scope?: string;
+  /** ADR-0134：本次派活的验收标准 / 员工是否免检通过 / 是否全库可写 */
+  acceptance_criteria?: string;
+  unconditional_pass?: boolean;
+  workdir_write?: boolean;
 }
 
 export interface AssignmentEndEvent {
@@ -156,6 +164,11 @@ export interface AssignmentEndEvent {
   employee_id: string | null;
   tokens_spent?: number;
   token_budget?: number;
+  /** ADR-0134：免检通过——passed 不代表分数过阈值；带评审要点供结局卡如实转述 */
+  unconditional?: boolean;
+  unconditional_pass?: boolean;
+  review_issues?: string[];
+  review_summary?: string;
 }
 
 /** 派活状态投影（ADR-0068 派活卡轮询用）：get_assignment 服务语义。 */
@@ -180,6 +193,13 @@ export interface AssignmentState {
   tokens_spent: number;
   token_budget: number;
   unqualified_delivery: boolean;
+  /** ADR-0134 */
+  workdir_write?: boolean;
+  unconditional_pass?: boolean;
+  acceptance_criteria?: string;
+  unconditional?: boolean;
+  review_issues?: string[];
+  review_summary?: string;
 }
 
 /** 查询派活状态（主会话派活卡轮询）。404 抛出（派活会话已删除），调用方停止轮询。 */

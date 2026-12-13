@@ -104,6 +104,7 @@ export class HistoryItem extends LitElement {
     .emp-tag doclens-icon { font-size: 14px; }
     .emp-tag .st { font-family: var(--cortex-font-mono); }
     .emp-tag .st.passed { color: var(--cortex-success-ink); }
+    .emp-tag .st.uncond { color: var(--cortex-primary); }
     .emp-tag .st.failed { color: var(--cortex-danger); }
     .emp-tag .st.warn { color: var(--cortex-warning); }
     /* 加星按钮（2026-09-17）：常显淡色描边星；加星后实心主题色。
@@ -224,6 +225,7 @@ export class HistoryItem extends LitElement {
     const outcome = a?.outcome ?? null;
     let st: { text: string; cls: string; title: string };
     if (!outcome) st = { text: "进行中", cls: "", title: "派活进行中" };
+    else if (outcome === "passed" && a?.unconditional) st = { text: `免检通过 · ${a?.score ?? ""} 分`.trim(), cls: "uncond", title: "免检通过：评审未设门槛，分数仅供参考" };
     else if (outcome === "passed") st = { text: `✓ ${a?.score ?? ""}`.trim(), cls: "passed", title: "已达标" };
     else if (outcome === "exhausted") st = { text: `未达标 ${a?.score ?? ""}`.trim(), cls: "warn", title: "轮数耗尽，未达标" };
     else if (outcome === "review_failed") st = { text: "评审失败", cls: "failed", title: "评审失败" };

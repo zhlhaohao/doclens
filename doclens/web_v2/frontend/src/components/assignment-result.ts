@@ -73,11 +73,13 @@ export class AssignmentResult extends LitElement {
     .card.passed { border-left-color: var(--cortex-success); }
     .card.unmet { border-left-color: var(--cortex-warning); }
     .card.error { border-left-color: var(--cortex-danger); }
+    .card.unconditional { border-left-color: var(--cortex-primary); }
     .head { display: flex; align-items: center; gap: var(--cortex-space-3); flex-wrap: wrap; }
     .head doclens-icon { font-size: 18px; }
     .passed .head doclens-icon { color: var(--cortex-success); }
     .unmet .head doclens-icon { color: var(--cortex-warning); }
     .error .head doclens-icon { color: var(--cortex-danger); }
+    .unconditional .head doclens-icon { color: var(--cortex-primary); }
     .title { font-size: var(--cortex-fs-sm); font-weight: 600; color: var(--cortex-text); }
     .verdict {
       font-size: var(--cortex-fs-xs); font-weight: 600; padding: 2px 8px;
@@ -86,6 +88,7 @@ export class AssignmentResult extends LitElement {
     .passed .verdict { background: var(--cortex-surface-muted); color: var(--cortex-success-ink); }
     .unmet .verdict { background: var(--cortex-surface-muted); color: var(--cortex-warning); }
     .error .verdict { background: var(--cortex-danger-soft); color: var(--cortex-danger); }
+    .unconditional .verdict { background: var(--cortex-primary-soft); color: var(--cortex-primary); }
     .meta { margin-left: auto; font-size: var(--cortex-fs-xs); color: var(--cortex-text-subtle); }
     .hint { margin: var(--cortex-space-2) 0 0 0; font-size: var(--cortex-fs-xs); color: var(--cortex-text-subtle); }
     .section {
@@ -139,11 +142,15 @@ export class AssignmentResult extends LitElement {
     const d = this.data;
     const e = d.end;
     const outcome = e.outcome ?? "interrupted";
-    const cls = outcome === "passed" ? "passed"
+    // 免检通过（ADR-0134）：passed 不代表分数过阈值——用中性色，不用「达标」的成功色
+    const unconditional = Boolean(e.unconditional);
+    const cls = unconditional ? "unconditional"
+      : outcome === "passed" ? "passed"
       : outcome === "exhausted" || outcome === "budget_exhausted" ? "unmet" : "error";
-    const icon = outcome === "passed" ? "badge-check"
+    const icon = unconditional ? "badge-alert"
+      : outcome === "passed" ? "badge-check"
       : outcome === "stopped" || outcome === "interrupted" ? "circle-x" : "alert-triangle";
-    const label = OUTCOME_LABEL[outcome] ?? outcome;
+    const label = unconditional ? "免检通过 · 评审未设门槛" : (OUTCOME_LABEL[outcome] ?? outcome);
     const score = e.score !== null && e.score !== undefined ? `${e.score} 分` : "—";
     const tokens = fmtTokens(e.tokens_spent);
     const deliverables = d.delivery?.deliverables ?? [];
@@ -161,13 +168,20 @@ export class AssignmentResult extends LitElement {
           <span class="verdict">${label}</span>
           <span class="meta">最终 ${score} · ${e.iterations} 轮${tokens ? ` · ${tokens} token` : ""}</span>
         </div>
-        ${outcome === "passed"
+        ${outcome === "passed" && !unconditional
           ? html`<p class="hint">会话已归还为普通对话，可以继续发消息；评审不再自动触发。</p>`
-          : outcome === "exhausted" || outcome === "budget_exhausted"
-            ? html`<p class="hint">以下材料是<strong>未达标交付</strong>，可参考但不是合格产物；要再试请重新派活。</p>`
-            : outcome === "review_failed"
-              ? html`<p class="hint">评审回合未正常提交结果，派活终止；已落盘的产物保留，可手动续聊或重新派活。</p>`
-              : html`<p class="hint">已落盘的产物保留；要继续请重新派活或手动续聊。</p>`}
+          : unconditional
+            ? html`<p class="hint"><strong>这次没有设通过门槛</strong>：评审照常打分并列问题，但不据此返工。
+                ${e.review_issues?.length
+                  ? html`评审指出 ${e.review_issues.length} 个问题——${e.review_issues.slice(0, 3).map((i) => html`「${i}」`)}${e.review_issues.length > 3 ? " 等" : ""}。`
+                  : html`评审未列出必须修正的问题。`}
+                ${e.review_summary ? html`<span title=${e.review_summary}> ${e.review_summary.length > 120 ? e.review_summary.slice(0, 120) + "…" : e.review_summary}</span>` : null}
+                请自行判断是否接收。</p>`
+            : outcome === "exhausted" || outcome === "budget_exhausted"
+              ? html`<p class="hint">以下材料是<strong>未达标交付</strong>，可参考但不是合格产物；要再试请重新派活。</p>`
+              : outcome === "review_failed"
+                ? html`<p class="hint">评审回合未正常提交结果，派活终止；已落盘的产物保留，可手动续聊或重新派活。</p>`
+                : html`<p class="hint">已落盘的产物保留；要继续请重新派活或手动续聊。</p>`}
         <div class="section">
           <div class="section-title"><doclens-icon name="folder"></doclens-icon>产物目录</div>
           <div class="dir">${d.artifactDir}</div>

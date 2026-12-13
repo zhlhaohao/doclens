@@ -124,7 +124,7 @@ export interface Session {
   /** 加星（2026-09-17）：置顶 + 删除保护；旧数据缺省视为 false */
   starred?: boolean;
   /** 数字员工派活的结局摘要（仅派活会话；ADR-0070）。outcome 为空 = 进行中 */
-  assignment?: { outcome: AssignmentOutcome | null; score: number | null; iterations: number };
+  assignment?: { outcome: AssignmentOutcome | null; score: number | null; iterations: number; unconditional?: boolean };
   /** 派活归属（ADR-0068）：来自哪个主会话 / 哪个逻辑步骤 */
   origin_session_id?: string | null;
   origin_request_id?: string | null;

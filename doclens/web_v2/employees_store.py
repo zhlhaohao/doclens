@@ -113,6 +113,12 @@ def _decorate(emp: dict) -> dict:
     # 工作模式缺省兜底（ADR-0071）：旧员工无此字段 = 先做后评，零迁移
     if not out.get("work_mode"):
         out["work_mode"] = "work_first"
+    # 全库可写缺省兜底（ADR-0134）：旧员工无此字段 = 仅产物目录，零迁移
+    if out.get("workdir_write") is None:
+        out["workdir_write"] = False
+    # 免检通过缺省兜底（ADR-0134）：旧员工无此字段 = 正常门槛判定，零迁移
+    if out.get("unconditional_pass") is None:
+        out["unconditional_pass"] = False
     if out.get("review_scope") is None:
         out["review_scope"] = None
     llm_ids = _llm_preset_ids()

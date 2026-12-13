@@ -172,6 +172,7 @@ class ReviewResult:
     recovered_by_submission: bool = False  # 调查未交卷，经独立提交回合恢复
     measures: Optional[dict] = None   # 宿主度量（ADR-0072）；None = 本次未度量
     raw_score: Optional[int] = None   # 封顶前的模型原分；None = 未封顶
+    unconditional: bool = False       # 免检通过（ADR-0134）：分数未参与达标判定
 
     def to_payload(self, iteration: int, threshold: int) -> dict:
         return {
@@ -189,6 +190,7 @@ class ReviewResult:
             "recovered_by_submission": self.recovered_by_submission,
             "measures": self.measures,
             "raw_score": self.raw_score,
+            "unconditional": self.unconditional,
         }
 
 
@@ -382,7 +384,8 @@ def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
                        work_skills: list[str], mode: str = MODE_WORK_FIRST,
                        review_scope: str = "",
                        requirements: Optional[list[reqs.Requirement]] = None,
-                       skill_tools_available: list[str] | None = None) -> str:
+                       skill_tools_available: list[str] | None = None,
+                      workdir_write: bool = False) -> str:
     """专属提示词 + 员工工作规则（追加在精简基础提示词之后；技能按需加载不预载）。
 
     ``requirements``（ADR-0072 / ADR-0133）：编排者提取并经用户确认的可数要求。其中有
@@ -392,6 +395,10 @@ def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
     ``skill_tools_available``：技能正文点名、且运行时确实注册了的工具。显式
     告知员工可避免它误判「这些工具不存在」而改用 ``bash`` 自建通道——那会绕过
     宿主的工具调用计数，使检索量等度量系统性失效（2026-12-08 真机教训）。
+
+    ``workdir_write``（ADR-0134）：全库可写。工作规则改述为「可写整个知识库」，
+    产物目录降级为临时文件与留档的落点；并要求申报交付物路径——全库可写下
+    评审不再能靠产物目录定位交付物，申报是唯一可靠线索（见「交付物线索」）。
     """
     parts: list[str] = ["# Your role\n\n" + prompt.strip()]
     if mode == MODE_REVIEW_FIRST:
@@ -404,6 +411,18 @@ def build_system_extra(prompt: str, workdir: Path, artifact_dir: Path,
             "**不要修改与问题无关的文件**，复审会用 diff 核实改动面。",
             f"- 临时脚本、预检报告、评审笔记放工作台下的 `{SCRATCH_SUBDIR}/` 或工作台根。",
             "- 完成后用一两句话说明改了哪些既有文件（路径）。",
+        ]
+    elif workdir_write:
+        rules = [
+            "# 数字员工工作规则（可写整个知识库）\n\n",
+            f"- 工作目录：`{workdir.as_posix()}`；本次任务的产物目录：`{artifact_dir.as_posix()}`。",
+            "- 你**可以修改知识库工作目录内的任何文件**，也可以在任务指定的位置新建文件。",
+            "- 产物目录只放临时文件与留档，**不是交付物必须所在的位置**；交付物放任务要求的地方。",
+            f"- 临时脚本与中间文件放产物目录下的 `{SCRATCH_SUBDIR}/`。",
+            "- 只做任务要求的事，**不要顺手改动与任务无关的文件**。",
+            "- 完成后调用 `submit_deliverables` **申报每一份交付物的路径**——评审与编排者靠它找到"
+            "你做了什么；全库可写下不申报，评审只能在整个知识库里猜哪些是这次的改动。",
+            "- 完成后用一两句话说明产出了哪些文件（路径）。",
         ]
     else:
         rules = [
@@ -470,12 +489,17 @@ def build_figure_rules(want: str) -> str:
 def build_brief(task: str, artifact_dir: Path, has_template: bool, threshold: int,
                 criteria: str, max_iterations: int,
                 mode: str = MODE_WORK_FIRST, review_scope: str = "",
-                is_git_repo: bool = False) -> str:
+                is_git_repo: bool = False, workdir_write: bool = False,
+                unconditional_pass: bool = False,
+                acceptance_criteria: str = "") -> str:
     """首条用户消息：派活说明（系统段）+ 用户原话。
 
     review_first（ADR-0071）：说明里写「先预检 → 按问题修复 → 复审」流程与
     **问题导向写入授权**（权限不告知员工不敢改、范围不约束员工顺手改）；
     本消息后紧跟预检指令连续落库、中间不跑模型，故此处不写「等待预检」。
+
+    ``workdir_write`` / ``unconditional_pass`` / ``acceptance_criteria``（ADR-0134）：
+    全库可写的写入授权告知、免检通过的评审说明、本次派活的验收标准。
     """
     if mode == MODE_REVIEW_FIRST:
         return (
@@ -497,14 +521,36 @@ def build_brief(task: str, artifact_dir: Path, has_template: bool, threshold: in
         "产物目录内已放置模板拷贝，请在其基础上填写/改写，不要另起文件名。"
         if has_template else "本次无模板。"
     )
+    write_note = (
+        "写入权限：你可以修改知识库工作目录内的任何文件、在任务指定的位置新建文件；"
+        "产物目录只放临时文件与留档。只做任务要求的事，不要顺手改动与任务无关的文件。"
+        if workdir_write else
+        f"写入权限：只能写入产物目录（含其子目录）；工作成果必须落盘到产物目录。"
+    )
+    if unconditional_pass:
+        review_note = (
+            "评审：你的产物会由评审打分并列出问题，但**分数不决定任务是否完成**——"
+            "评审提交即结束，不会返工。分数与问题会原样给用户看。"
+        )
+    else:
+        review_note = (
+            f"评审：你的产物将由评审按以下标准打分，达到 {threshold} 分才算完成；"
+            f"最多 {max_iterations} 轮，未达标会收到返工意见。"
+        )
+    extra_criteria = (
+        f"\n本次验收标准（编排者提、用户已确认；与上述评审标准一并适用）:\n{acceptance_criteria.strip()}\n"
+        if acceptance_criteria.strip() else ""
+    )
     return (
         "<assignment>\n"
         f"产物目录：{artifact_dir.as_posix()}\n"
         f"模板：{tpl}\n"
         f"临时文件：产物目录下的 {SCRATCH_SUBDIR}/（不参与评审）\n"
-        f"评审：你的产物将由评审按以下标准打分，达到 {threshold} 分才算完成；"
-        f"最多 {max_iterations} 轮，未达标会收到返工意见。\n"
+        f"知识库{'是' if is_git_repo else '不是'} git 仓库。\n"
+        f"{write_note}\n"
+        f"{review_note}\n"
         f"<criteria>\n{criteria.strip()}\n</criteria>\n"
+        f"{extra_criteria}"
         "</assignment>\n\n"
         f"{task.strip()}"
     )
@@ -603,7 +649,10 @@ def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
                        threshold: int, tool_rounds: int = 0,
                        phase: str = PHASE_REVIEW, review_scope: str = "",
                        work_mode: str = MODE_WORK_FIRST,
-                       measures: Optional[dict] = None) -> str:
+                       measures: Optional[dict] = None,
+                       acceptance_criteria: str = "", unconditional_pass: bool = False,
+                       workdir_write: bool = False, declared: Optional[list[str]] = None,
+                       is_git_repo: bool = False) -> str:
     """评审/预检指令（ADR-0065/0066）：以用户消息形态落库（带标签），驱动评审回合。
 
     ``tool_rounds`` > 0 时在指令里明示本回合的工具调用上限——让模型据此规划
@@ -618,6 +667,11 @@ def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
 
     ``measures``（ADR-0072）：宿主对任务明示要求的度量结果，渲染成
     ``<host-measures>`` 段附在指令末尾；空 / None 则不附（机制静默）。
+
+    ``acceptance_criteria`` / ``unconditional_pass`` / ``workdir_write`` / ``declared``
+    （ADR-0134）：本次派活的验收标准、免检通过、全库可写与员工已申报的交付物。
+    全库可写时**产物目录不再是交付物线索**——线索改为申报路径，未申报则范围是
+    整个知识库；三种情形都告知是否 Git 仓库，评审可用 ``git status`` 缩小查找范围。
     """
     cap = (
         f"工具调用上限：本评审回合最多 {tool_rounds} 次工具调用（达到即强制结束，"
@@ -626,6 +680,15 @@ def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
     )
     hm = format_measures(measures) if measures else ""
     hm_block = (f"\n{hm}\n" if hm else "")
+    ac = (acceptance_criteria or "").strip()
+    ac_line = f"- 本次验收标准（编排者提、用户已确认；与评审标准一并适用）：{ac}\n" if ac else ""
+    git_line = f"- 知识库{'是' if is_git_repo else '不是'} git 仓库" + (
+        "（可用 `git status` / `git diff` 查看本次改动了哪些文件）。\n" if is_git_repo else "。\n")
+    pass_line = (
+        "- 达标判定：**本次不做门槛判定**——分数只作参考，照实给分并列出问题；"
+        "评审提交即结束，不会返工。\n"
+        if unconditional_pass else f"- 通过阈值：{threshold} 分\n"
+    )
     if phase == PHASE_PRE_REVIEW:
         return (
             f"<{PRE_REVIEW_TAG} skill=\"{skill}\">\n"
@@ -653,13 +716,47 @@ def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
             f"- 工作台（预检报告与笔记在此）：{artifact_dir.as_posix()}\n"
             f"- 原始任务：{task.strip()}\n"
             f"- 评审标准：{criteria.strip()}\n"
-            f"- 通过阈值：{threshold} 分\n"
+            f"{ac_line}"
+            f"{pass_line}"
+            f"{git_line}"
             "要求：用工具核实，不凭印象；每条意见指向具体位置。不要修改被评审的对象。\n"
             "**核实改动面**：检查本次修复是否只动了预检问题相关的文件"
             "（可用 git diff 或文件对比，非 git 目录用别的方法），把结果写进 checks。\n"
             "**这是抽查不是审计**：核实 2–4 处即可，不要逐条核对每个数字。\n"
             "分析完成后**调用 submit_review 提交结果**——这是评审回合唯一被接受的结束方式。\n"
             f"{cap}"
+            f"</{REVIEW_ORDER_TAG}>"
+        )
+    if workdir_write:
+        # 全库可写（ADR-0134）：产物目录不是交付物线索。以申报为准；未申报则评审自寻。
+        if declared:
+            lead = (
+                "- 交付物（员工申报，评审对象）：\n"
+                + "".join(f"  - `{p}`\n" for p in declared)
+                + "- 产物目录不是交付物所在，不要去那里找。\n"
+            )
+        else:
+            lead = (
+                "- 交付物：员工**未申报**。请结合原始任务**在知识库工作目录内**查找本次改动"
+                "（下面注明了是否 git 仓库——是的话用 `git status` / `git diff` 最快）。"
+                "找不到明确的改动时，如实写进 issues，不要凭空评一个分数。\n"
+            )
+        return (
+            f"<{REVIEW_ORDER_TAG} skill=\"{skill}\" threshold=\"{threshold}\">\n"
+            "请使用评审技能评审本次交付物：\n"
+            f"- 评审技能：`{skill}`（先 load_skill 加载，按其方法评审）\n"
+            f"{lead}"
+            f"- 产物目录（仅临时文件与留档）：{artifact_dir.as_posix()}\n"
+            f"- 原始任务：{task.strip()}\n"
+            f"- 评审标准：{criteria.strip()}\n"
+            f"{ac_line}"
+            f"{pass_line}"
+            f"{git_line}"
+            "要求：用工具核实，不凭印象；每条意见指向具体位置。不要修改被评审的交付物。"
+            "**这是抽查不是审计**：核实 2–4 处即可，不要逐条核对每个数字。\n"
+            "分析完成后**调用 submit_review 提交结果**——这是评审回合唯一被接受的结束方式。\n"
+            f"{cap}"
+            f"{hm_block}"
             f"</{REVIEW_ORDER_TAG}>"
         )
     return (
@@ -669,7 +766,9 @@ def build_review_order(skill: str, artifact_dir: Path, task: str, criteria: str,
         f"- 产物目录：{artifact_dir.as_posix()}\n"
         f"- 原始任务：{task.strip()}\n"
         f"- 评审标准：{criteria.strip()}\n"
-        f"- 通过阈值：{threshold} 分\n"
+        f"{ac_line}"
+        f"{pass_line}"
+        f"{git_line}"
         "要求：用工具核实，不凭印象；每条意见指向具体位置。不要修改被评审的交付物。"
         "**这是抽查不是审计**：核实 2–4 处即可，不要逐条核对每个数字。\n"
         "分析完成后**调用 submit_review 提交结果**——这是评审回合唯一被接受的结束方式。\n"
@@ -1041,6 +1140,8 @@ class AssignmentState:
     stop_requested: bool = False
     origin_scope: str = ""
     request_id: str = ""
+    #: 最后一次评审结果（循环函数回填，供 _loop 的结束条目留档免检标记与评审要点）
+    last_review: Optional["ReviewResult"] = None
 
 
 _active: dict[str, AssignmentState] = {}       # session_id -> state
@@ -1401,7 +1502,8 @@ def _loaded_skill_marker() -> str:
     return LOADED_SKILL_MARKER
 
 
-def validate_delivery_declaration(workdir: Path, data: dict, artifact_dir: Optional[Path] = None) -> dict:
+def validate_delivery_declaration(workdir: Path, data: dict, artifact_dir: Optional[Path] = None,
+                                  workdir_write: bool = False) -> dict:
     """核验申报路径存在且在工作目录内；只验证交接事实，不判断质量。
 
     相对路径的解析基准（2026-12-11 修订，取代 2026-12-05 的「先试工作目录再试产物目录」）：
@@ -1413,6 +1515,10 @@ def validate_delivery_declaration(workdir: Path, data: dict, artifact_dir: Optio
     先评后做模式：``artifact_dir`` 是工作台，但员工的实际交付是对既有文件的修改
     （``modified_files``），那些路径以**工作目录**为根——员工在派活说明里看到的是绝对路径
     或工作目录相对路径。故该模式仍按工作目录解析。
+
+    全库可写（``workdir_write``，ADR-0134）：交付物可能落在知识库任意位置，
+    相对路径以**工作目录**为根——员工的写入边界就是工作目录，它写「README.md」时
+    指的是知识库根的文件，而不是产物目录下的同名文件。
     """
     root = workdir.resolve()
     art = artifact_dir.resolve() if artifact_dir is not None else None
@@ -1434,10 +1540,11 @@ def validate_delivery_declaration(workdir: Path, data: dict, artifact_dir: Optio
         return relative, True, ""
 
     items = []
+    deliverable_base = root if workdir_write else (art or root)
     for item in data.get("deliverables") or []:
         if not isinstance(item, dict):
             continue
-        path, exists, error = _check(str(item.get("path") or ""), art or root)
+        path, exists, error = _check(str(item.get("path") or ""), deliverable_base)
         if path:
             items.append({
                 "path": path, "kind": str(item.get("kind") or ""),
@@ -1460,15 +1567,17 @@ def validate_delivery_declaration(workdir: Path, data: dict, artifact_dir: Optio
 
 class _SubmitDeliveryCatcher:
     def __init__(self, store, session_id: str, workdir: Path, on_declare=None,
-                 artifact_dir: Optional[Path] = None):
+                 artifact_dir: Optional[Path] = None, workdir_write: bool = False):
         self.store, self.session_id, self.workdir = store, session_id, workdir
         self.artifact_dir = artifact_dir
+        self.workdir_write = workdir_write
         self.on_declare = on_declare
         self.result: Optional[dict] = None
 
     def __call__(self, **kw):
         if self.result is None:
-            self.result = validate_delivery_declaration(self.workdir, kw, self.artifact_dir)
+            self.result = validate_delivery_declaration(
+                self.workdir, kw, self.artifact_dir, workdir_write=self.workdir_write)
             self.store.append_event(self.session_id, KIND_DELIVERY, self.result)
             if self.on_declare is not None:
                 try:
@@ -1528,7 +1637,8 @@ class _TurnRunner:
                  tools_allow: list[str] | None = None, tools_deny: list[str] | None = None,
                  requirements: Optional[list[reqs.Requirement]] = None,
                  work_preset: Optional[dict] = None, review_preset: Optional[dict] = None,
-                 thinking_depth: str = "auto"):
+                 thinking_depth: str = "auto", unconditional_pass: bool = False,
+                 acceptance_criteria: str = "", workdir_write: bool = False):
         self.store = store
         self.session_id = session_id
         self.runtime, self.workdir = runtime, workdir
@@ -1544,6 +1654,11 @@ class _TurnRunner:
         self.artifact_dir = artifact_dir
         self.review_scope = review_scope
         self.work_mode = work_mode
+        # ADR-0134：免检通过（分数不做门槛判定）、本次派活的验收标准（编排者提、用户确认）、
+        # 全库可写（交付物线索以申报为准）。
+        self.unconditional_pass = bool(unconditional_pass)
+        self.acceptance_criteria = (acceptance_criteria or "").strip()
+        self.workdir_write = bool(workdir_write)
         self.spent = 0
         # 兜底模型（ADR-0061）：预设随切换更新，下回合以新预设重建解析器。
         self.work_preset = work_preset
@@ -1581,7 +1696,7 @@ class _TurnRunner:
             tools=self.tools + [DELIVERY_TOOL_SCHEMA],
             handlers={**self.handlers, "submit_deliverables": _SubmitDeliveryCatcher(
                 self.store, self.session_id, self.workdir, on_declare=self._remember_declared,
-                artifact_dir=self.artifact_dir)},
+                artifact_dir=self.artifact_dir, workdir_write=self.workdir_write)},
             skills_loader=self.skills_loader, system_extra=self.system_extra,
             interrupt=self.interrupt, tracer=self.tracer, max_tool_rounds=self.max_rounds,
             keep_tools_on_force=("submit_deliverables",),
@@ -1635,10 +1750,31 @@ class _TurnRunner:
 
     async def _measure(self) -> Optional[dict]:
         """评审前度量（worker 线程）。没有可度量要求 → None（机制静默）；
-        度量本身抛错 → 记为失败、评审照常（ADR-0072 §8）。"""
+        度量本身抛错 → 记为失败、评审照常（ADR-0072 §8）。
+
+        全库可写且未申报交付物时**跳过并注明**（ADR-0134）：产物目录里只有临时文件，
+        退回扫目录等于对着一个几乎空的目录得出 0——那会把「没申报」误报成「字数不达标」。
+        检索量不依赖文件，仍然照常统计。
+        """
         if not self.requirements or not any(
                 r.tier in reqs.MEASURABLE_TIERS for r in self.requirements):
             return None
+        if self.workdir_write and not self.declared:
+            only_sources = all(r.kind == "sources" for r in self.requirements)
+            if only_sources:
+                pass  # 检索量只看工具调用记录，不依赖交付物，照常度量
+            else:
+                src = None
+                if any(r.kind == "sources" for r in self.requirements):
+                    try:
+                        src = reqs.count_sources(self.source_tool_calls)
+                    except Exception:  # noqa: BLE001
+                        src = None
+                return {
+                    "requirements": [r.__dict__ for r in self.requirements],
+                    "length": None, "sections": None, "sources": src, "figures": None,
+                    "unmet": [], "skipped": "全库可写且未申报交付物，字数 / 章节 / 图表未度量",
+                }
         try:
             m = await asyncio.to_thread(
                 reqs.measure, self.artifact_dir, self.workdir, self.requirements,
@@ -1717,6 +1853,11 @@ class _TurnRunner:
             self.review_skill, self.artifact_dir, self.task, self.criteria, self.threshold,
             self.review_rounds, phase=phase, review_scope=self.review_scope,
             work_mode=self.work_mode, measures=measures,
+            acceptance_criteria=self.acceptance_criteria,
+            unconditional_pass=self.unconditional_pass and phase == PHASE_REVIEW,
+            workdir_write=self.workdir_write,
+            declared=list(self.declared) if self.declared else None,
+            is_git_repo=(self.workdir / ".git").exists(),
         )
         if ensure:
             self.store.ensure_message_user(self.session_id, order)
@@ -1782,7 +1923,13 @@ class _TurnRunner:
             r.phase = phase
             r.recovered_by_submission = recovered
             r.measures = measures
-            capped = self._cap_if_unmet(r, measures)
+            if self.unconditional_pass and phase == PHASE_REVIEW:
+                # 免检通过（ADR-0134）：分数不做门槛判定，也不封顶——封顶的前提是
+                # 「明确要求未达标就不许达标」，而这里本来就不以分数定去留。原分照记。
+                r.unconditional = True
+                capped = r
+            else:
+                capped = self._cap_if_unmet(r, measures)
             self._log_review(phase, emitter, submit_turn_tokens, capped, recovered, measures,
                              started_model=started_model, switched=switched)
             return capped
@@ -1842,7 +1989,8 @@ def _pick_review_provider(cfg: dict, depth: str, provider, model, work_preset: O
 
 async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str,
                 system_extra: str, pre_review_message: str = "",
-                requirements: Optional[list[reqs.Requirement]] = None) -> None:
+                requirements: Optional[list[reqs.Requirement]] = None,
+                acceptance_criteria: str = "") -> None:
     """派活主循环（后台 task）：按工作模式分支。
 
     work_first：工作回合 → 评审回合 → 返工指令，直至结局。
@@ -1890,9 +2038,12 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
     # 工具，不参与写入边界。
     vision_tools, vision_handlers = build_vision_injection(allowed, workdir, artifact_dir)
     base_handlers.update(vision_handlers)
-    if mode == MODE_REVIEW_FIRST:
-        # 问题导向写入（ADR-0071）：写入边界 = 知识库工作目录；
-        # 「只改 issues 相关位置」是提示词约束，改动面由复审 diff 核实。
+    # 写入边界的根（ADR-0134 把「流程顺序」与「能写哪里」解耦）：
+    # - workdir_write：全库可写，任何工作模式下边界都是知识库工作目录；
+    # - review_first（问题导向写入，ADR-0071）：边界同为知识库工作目录，
+    #   「只改 issues 相关位置」是提示词约束，改动面由复审 diff 核实；
+    # - 其余：仅本次产物目录。
+    if bool(cfg.get("workdir_write")) or mode == MODE_REVIEW_FIRST:
         base_handlers = bind_write_boundary(base_handlers, workdir, workdir)
     else:
         base_handlers = bind_write_boundary(base_handlers, artifact_dir, workdir)
@@ -1924,6 +2075,9 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         tools_allow=cfg.get("tools_allow") or [], tools_deny=cfg.get("tools_deny") or [],
         requirements=requirements,
         work_preset=work_preset, review_preset=review_preset, thinking_depth=depth,
+        unconditional_pass=bool(cfg.get("unconditional_pass")),
+        acceptance_criteria=acceptance_criteria,
+        workdir_write=bool(cfg.get("workdir_write")),
     )
 
     store.append_event(session_id, KIND_START, {
@@ -1933,6 +2087,9 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         "work_mode": mode, "review_scope": review_scope,
         "origin_scope": state.origin_scope, "request_id": state.request_id,
         "requirements": [r.__dict__ for r in runner.requirements],
+        "acceptance_criteria": runner.acceptance_criteria,
+        "unconditional_pass": runner.unconditional_pass,
+        "workdir_write": runner.workdir_write,
     })
     outcome: str = OUTCOME_INTERRUPTED
     final_score: Optional[int] = None
@@ -1960,10 +2117,20 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         last_review = ReviewResult(score=None, passed=False, kind="failed", error=str(e))
         store.append_event(session_id, KIND_REVIEW, last_review.to_payload(state.iteration, threshold))
     finally:
-        store.append_event(session_id, KIND_END, {
+        # 循环正常返回时不经过上面的异常分支；免检标记与评审要点要从 state 上取。
+        final_review = last_review if last_review is not None else state.last_review
+        end_payload = {
             "outcome": outcome, "score": final_score, "iterations": state.iteration,
             "employee_id": state.employee_id, "tokens_spent": runner.spent, "token_budget": budget,
-        })
+            "unconditional_pass": runner.unconditional_pass,
+        }
+        if final_review is not None and final_review.unconditional:
+            # 免检通过（ADR-0134）：结局 passed 不蕴含分数过阈值，结束条带标记与评审要点，
+            # 让结局卡与编排者能分辨「这是免检通过」而非「达阈值」。
+            end_payload["unconditional"] = True
+            end_payload["review_issues"] = list(final_review.issues)
+            end_payload["review_summary"] = final_review.summary
+        store.append_event(session_id, KIND_END, end_payload)
         # 派活留档（实验数据）：结局落定后写产物目录，失败不影响结局。
         write_assignment_record(
             artifact_dir, session_id=session_id,
@@ -2021,6 +2188,7 @@ async def _loop_work_first(state, runner: _TurnRunner, first_message: str, budge
             break
         # ---- 评审回合 ----
         last_review = await runner.review(PHASE_REVIEW)
+        state.last_review = last_review
         if runner.interrupt.is_set():
             outcome = OUTCOME_STOPPED
             break
@@ -2028,6 +2196,9 @@ async def _loop_work_first(state, runner: _TurnRunner, first_message: str, budge
         if last_review.kind == "failed":
             outcome = OUTCOME_REVIEW_FAILED
             break
+        if last_review.unconditional:
+            # 免检通过（ADR-0134）：评审正常提交即达标，不比阈值、不返工。
+            return OUTCOME_PASSED, last_review.score
         if last_review.score is not None and last_review.score >= threshold:
             return OUTCOME_PASSED, last_review.score
         if budget and runner.spent >= budget:
@@ -2050,6 +2221,7 @@ async def _loop_review_first(state, runner: _TurnRunner, first_message: str,
     pre = await runner.review(PHASE_PRE_REVIEW, ensure=False)
     if runner.interrupt.is_set():
         return OUTCOME_STOPPED, None
+    state.last_review = pre
     store.append_event(session_id, KIND_REVIEW, pre.to_payload(0, threshold))
     if pre.kind == "failed":
         return OUTCOME_REVIEW_FAILED, None
@@ -2088,6 +2260,7 @@ async def _loop_review_first(state, runner: _TurnRunner, first_message: str,
             break
         # ---- 复审 ----
         last_review = await runner.review(PHASE_REVIEW)
+        state.last_review = last_review
         if runner.interrupt.is_set():
             outcome = OUTCOME_STOPPED
             break
@@ -2136,17 +2309,21 @@ def _new_session(employee: dict, task: str) -> str:
 
 
 def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: str,
-                     requirements: Any = None) -> dict:
+                     requirements: Any = None, acceptance_criteria: str = "") -> dict:
     """worker 线程预处理：校验要求、预留员工、建目录与会话，不创建 asyncio task。
 
     ``requirements``（ADR-0133）：编排者提取并经用户确认的可数要求，**必填**——
     空数组表示「用户确认无可数要求」，``None`` / 缺失与结构不合法一律
     ``REQUIREMENTS_INVALID``（400），不建目录、不建会话。宿主不解析 task 文本。
+
+    ``acceptance_criteria``（ADR-0134）：编排者提、经用户确认的本次验收标准，可选；
+    原样带进评审指令，与员工固有的评审标准并列。宿主不解析、不校验内容。
     """
     from doclens.web_v2.chat_interrupt import register_interrupt_hook
     from doclens.web_v2.deps import get_agent, get_sessions_store
 
     task = (task or "").strip()
+    acceptance_criteria = (acceptance_criteria or "").strip()
     if not task:
         raise DispatchError("任务不能为空", "EMPTY_TASK", 400)
     mode = employee.get("work_mode") or MODE_WORK_FIRST
@@ -2200,15 +2377,20 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
                 raise
 
         session_id = _new_session(employee, task)
+        workdir_write = bool(employee.get("workdir_write"))
         system_extra = build_system_extra(
             employee.get("prompt") or "", workdir, artifact_dir, employee.get("skills_allow") or [],
             mode=mode, review_scope=review_scope, requirements=validated,
             skill_tools_available=employee.get("_skill_tools_available"),
+            workdir_write=workdir_write,
         )
         brief = build_brief(
             task, artifact_dir, has_template, int(employee.get("score_threshold") or 90),
             employee.get("review_criteria") or "", int(employee.get("max_iterations") or 5),
             mode=mode, review_scope=review_scope, is_git_repo=(workdir / ".git").exists(),
+            workdir_write=workdir_write,
+            unconditional_pass=bool(employee.get("unconditional_pass")),
+            acceptance_criteria=acceptance_criteria,
         )
         store = get_sessions_store()
         store.ensure_message_user(session_id, brief)
@@ -2218,6 +2400,9 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
             "work_mode": mode, "review_scope": review_scope,
             "origin_scope": origin_scope, "request_id": request_id,
             "requirements": [r.__dict__ for r in validated],
+            "acceptance_criteria": acceptance_criteria,
+            "unconditional_pass": bool(employee.get("unconditional_pass")),
+            "workdir_write": workdir_write,
         })
         pre_review_message = ""
         if mode == MODE_REVIEW_FIRST:
@@ -2241,7 +2426,7 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
         cfg = {k: (list(v) if isinstance(v, list) else v) for k, v in employee.items()}
         return {"state": state, "cfg": cfg, "task": task, "brief": brief,
                 "system_extra": system_extra, "pre_review_message": pre_review_message,
-                "requirements": validated}
+                "requirements": validated, "acceptance_criteria": acceptance_criteria}
     except Exception:
         with _lock:
             _active.pop(reserved.session_id, None)
@@ -2263,6 +2448,7 @@ def start_prepared_dispatch(prepared: dict) -> dict:
         state, prepared["cfg"], prepared["task"], prepared["brief"],
         prepared["system_extra"], prepared["pre_review_message"],
         requirements=prepared.get("requirements"),
+        acceptance_criteria=prepared.get("acceptance_criteria") or "",
     ))
     if not try_register(state.session_id, task_obj):
         task_obj.cancel()
@@ -2273,10 +2459,12 @@ def start_prepared_dispatch(prepared: dict) -> dict:
 
 
 def dispatch(employee: dict, task: str, *, origin_scope: str = "", request_id: str = "",
-             requirements: Any = None) -> dict:
-    """兼容入口：同步预处理 + 当前事件循环启动。``requirements`` 必填（ADR-0133）。"""
+             requirements: Any = None, acceptance_criteria: str = "") -> dict:
+    """兼容入口：同步预处理 + 当前事件循环启动。``requirements`` 必填（ADR-0133）；
+    ``acceptance_criteria`` 可选（ADR-0134，编排者提、用户确认的本次验收标准）。"""
     return start_prepared_dispatch(
-        prepare_dispatch(employee, task, origin_scope, request_id, requirements=requirements),
+        prepare_dispatch(employee, task, origin_scope, request_id, requirements=requirements,
+                         acceptance_criteria=acceptance_criteria),
     )
 
 

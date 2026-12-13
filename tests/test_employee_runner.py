@@ -195,13 +195,14 @@ def _fake_world(tmp_path: Path, monkeypatch, *, score_plan: list, usage_per_turn
     return SimpleNamespace(store=store, state=state, artifact_dir=artifact_dir, workdir=workdir, seen=seen)
 
 
-async def _run_loop(world, cfg, task="写周报", requirements=None):
+async def _run_loop(world, cfg, task="写周报", requirements=None, acceptance_criteria=""):
     brief = er.build_brief(task, world.artifact_dir, False, 90, "三节齐全", 3)
     world.store.ensure_message_user(world.state.session_id, brief)
     reqs = er.reqs.validate_requirements(requirements if requirements is not None else [])
     extra = er.build_system_extra("你是周报撰写员。", world.workdir, world.artifact_dir, ["work-a"],
                                   requirements=reqs)
-    await er._loop(world.state, cfg, task, brief, extra, requirements=reqs)
+    await er._loop(world.state, cfg, task, brief, extra, requirements=reqs,
+                   acceptance_criteria=acceptance_criteria)
 
 
 def _events(store, sid, kind):
@@ -662,8 +663,10 @@ def test_dispatch_passes_requirements_to_loop_and_records_them(tmp_path, monkeyp
     captured = {}
     real_loop = er._loop
 
-    async def fake_loop(state, cfg, task, first_message, system_extra, pre_review_message="", requirements=None):
+    async def fake_loop(state, cfg, task, first_message, system_extra, pre_review_message="",
+                        requirements=None, acceptance_criteria=""):
         captured["requirements"] = requirements
+        captured["acceptance_criteria"] = acceptance_criteria
         captured["system_extra"] = system_extra
         store = w.store
         store.append_event(state.session_id, er.KIND_END, {"outcome": er.OUTCOME_STOPPED, "score": None,
@@ -1286,3 +1289,218 @@ def test_employees_store_model_missing_allows_empty(tmp_path, monkeypatch):
     assert es._decorate(dict(base))["model_missing"] is False
     assert es._decorate({**base, "model_preset_id": "gone"})["model_missing"] is True
     assert es._decorate({**base, "model_preset_id": "ds"})["model_missing"] is False
+
+
+# ---------------------------------------------------------------------------
+# 9. 通用型员工（ADR-0134）：免检通过 / 全库可写 / 验收标准
+# ---------------------------------------------------------------------------
+
+
+def test_unconditional_pass_skips_threshold(tmp_path, monkeypatch):
+    """免检通过：评审 40 分 + 有 issues，仍以 passed 结束，一轮即止、不返工。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[40])
+    asyncio.run(_run_loop(w, {**CFG, "unconditional_pass": True}))
+    end = _events(w.store, "sess-test", er.KIND_END)[0]
+    assert end["outcome"] == er.OUTCOME_PASSED and end["score"] == 40
+    assert end["iterations"] == 1
+    assert end["unconditional"] is True
+    assert end["unconditional_pass"] is True
+    assert end["review_issues"] == ["补来源"] and end["review_summary"] == "ok"
+    assert [t["kind"] for t in w.seen["turns"]] == ["work", "review"]     # 没有返工回合
+    rev = _events(w.store, "sess-test", er.KIND_REVIEW)[0]
+    assert rev["unconditional"] is True and rev["passed"] is False         # passed 字段如实，不改
+    assert rev["threshold"] == 90
+
+
+def test_unconditional_pass_does_not_cap(tmp_path, monkeypatch):
+    """免检通过不封顶：明确要求未达标时 raw_score 不动（封顶的前提是以分数定去留）。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    (w.artifact_dir / "报告.md").write_text("短", encoding="utf-8")       # 远不到 3000 字
+    reqs_in = [{"kind": "length", "tier": "strict", "min": 3000, "quote": "不少于 3000 字"}]
+    asyncio.run(_run_loop(w, {**CFG, "unconditional_pass": True}, requirements=reqs_in))
+    rev = _events(w.store, "sess-test", er.KIND_REVIEW)[0]
+    assert rev["score"] == 95 and rev["raw_score"] is None                 # 未封顶
+    assert rev["measures"]["unmet"] == ["不少于 3000 字"]                   # 事实照报
+    assert _events(w.store, "sess-test", er.KIND_END)[0]["outcome"] == er.OUTCOME_PASSED
+
+
+def test_threshold_still_applies_without_unconditional_flag(tmp_path, monkeypatch):
+    """对照：没开免检通过的员工，40 分照常返工（既有行为不变）。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[40, 40, 40])
+    asyncio.run(_run_loop(w, CFG))
+    end = _events(w.store, "sess-test", er.KIND_END)[0]
+    assert end["outcome"] == er.OUTCOME_EXHAUSTED and end["iterations"] == 3
+    assert "unconditional" not in end
+
+
+def test_unconditional_pass_review_failed_still_fails(tmp_path, monkeypatch):
+    """免检通过不免除结束契约：评审未提交仍是评审失败。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95], review_submits=False,
+                    fallback_review_submits=False)
+    asyncio.run(_run_loop(w, {**CFG, "unconditional_pass": True}))
+    end = _events(w.store, "sess-test", er.KIND_END)[0]
+    assert end["outcome"] == er.OUTCOME_REVIEW_FAILED
+
+
+def test_workdir_write_changes_boundary_root(tmp_path, monkeypatch):
+    """全库可写：写入边界取知识库根——产物目录外的写入不再被拒。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    (w.workdir / "README.md").write_text("原", encoding="utf-8")
+    captured = {}
+
+    real_boundary = er.bind_write_boundary
+
+    def spy(handlers, root, workdir):
+        captured["root"] = root
+        return real_boundary(handlers, root, workdir)
+
+    monkeypatch.setattr(er, "bind_write_boundary", spy)
+    asyncio.run(_run_loop(w, {**CFG, "workdir_write": True}))
+    assert captured["root"] == w.workdir
+    handlers = {"write_file": lambda *a, **k: "ok"}
+    bounded = real_boundary(dict(handlers), w.workdir, w.workdir)
+    assert bounded["write_file"](str(w.workdir / "README.md")) == "ok"
+
+
+def test_workdir_write_false_keeps_artifact_boundary(tmp_path, monkeypatch):
+    """对照：未开全库可写的员工，边界仍是产物目录（既有行为不变）。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    captured = {}
+    real_boundary = er.bind_write_boundary
+    monkeypatch.setattr(er, "bind_write_boundary",
+                        lambda h, root, wd: (captured.__setitem__("root", root), real_boundary(h, root, wd))[1])
+    asyncio.run(_run_loop(w, CFG))
+    assert captured["root"] == w.artifact_dir
+
+
+def test_system_extra_workdir_write():
+    s = er.build_system_extra("x", Path("C:/kb"), Path("C:/kb/员工产物/g/20260101-abc"), [],
+                              workdir_write=True)
+    assert "可以修改知识库工作目录内的任何文件" in s
+    assert "只能写入产物目录" not in s
+    assert "submit_deliverables" in s and "申报每一份交付物的路径" in s
+    s2 = er.build_system_extra("x", Path("C:/kb"), Path("C:/kb/员工产物/g/20260101-abc"), [])
+    assert "只能写入产物目录" in s2
+
+
+def test_review_order_deliverable_lead_by_declaration_mode(tmp_path):
+    art = tmp_path / "员工产物" / "g" / "20260101-abc"
+    art.mkdir(parents=True)
+    # 仅产物目录：线索是产物目录
+    plain = er.build_review_order("rev-a", art, "写周报", "三节齐全", 90)
+    assert f"- 产物目录：{art.as_posix()}" in plain and "通过阈值：90 分" in plain
+    assert "知识库不是 git 仓库" in plain                 # 三种情形都告知是否 git（ADR-0134 §5）
+    assert "git status" not in plain                     # 但非 git 时不给 git 提示
+    # 全库可写 + 已申报：线索是申报路径，明示别去产物目录找
+    ww = er.build_review_order("rev-a", art, "改 README", "三节齐全", 90, workdir_write=True,
+                               declared=["README.md", "docs/x.md"], is_git_repo=True)
+    assert "`README.md`" in ww and "`docs/x.md`" in ww
+    assert "不要去那里找" in ww and "git status" in ww
+    assert "- 产物目录（仅临时文件与留档）" in ww       # 产物目录降级为留档说明，不再是评审对象
+    assert "- 产物目录：" not in ww
+    # 全库可写 + 未申报：让评审自寻，并提示 git
+    ww2 = er.build_review_order("rev-a", art, "改 README", "三节齐全", 90, workdir_write=True,
+                                is_git_repo=True)
+    assert "未申报" in ww2 and "git status" in ww2 and "不要凭空评一个分数" in ww2
+
+
+def test_review_order_acceptance_criteria_and_unconditional_wording(tmp_path):
+    art = tmp_path / "员工产物" / "g" / "20260101-abc"
+    art.mkdir(parents=True)
+    s = er.build_review_order("rev-a", art, "写周报", "三节齐全", 90,
+                              acceptance_criteria="1. 三节齐全\n2. 每节一个来源",
+                              unconditional_pass=True)
+    assert "本次验收标准" in s and "三节齐全\n2. 每节一个来源" in s
+    assert "不做门槛判定" in s and "通过阈值" not in s
+    # 不传验收标准 / 不免检：措辞回到既有形态
+    s2 = er.build_review_order("rev-a", art, "写周报", "三节齐全", 90)
+    assert "本次验收标准" not in s2 and "通过阈值：90 分" in s2
+
+
+def test_brief_carries_acceptance_criteria_and_unconditional_note():
+    s = er.build_brief("写周报", Path("C:/kb/a/b"), False, 90, "三节齐全", 3,
+                       acceptance_criteria="三节齐全", unconditional_pass=True,
+                       workdir_write=True, is_git_repo=True)
+    assert "本次验收标准" in s and "三节齐全" in s
+    assert "分数不决定任务是否完成" in s and "达到 90 分才算完成" not in s
+    assert "可以修改知识库工作目录内的任何文件" in s and "是 git 仓库" in s
+    s2 = er.build_brief("写周报", Path("C:/kb/a/b"), False, 90, "三节齐全", 3)
+    assert "本次验收标准" not in s2 and "达到 90 分才算完成" in s2
+    assert "只能写入产物目录" in s2
+
+
+def test_measure_skips_when_workdir_write_and_no_declaration(tmp_path, monkeypatch):
+    """全库可写且未申报：字数 / 章节 / 图表跳过并注明，不扫目录；检索量照常。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    (w.artifact_dir / "草稿.md").write_text("草" * 5000, encoding="utf-8")  # 不该被当成产物
+
+    async def _go():
+        runner = er._TurnRunner(
+            w.store, "sess-test", runtime=SimpleNamespace(config=SimpleNamespace(planify_context_window=128_000)),
+            workdir=w.workdir, provider=None, model="m", tools=[], handlers={},
+            skills_loader=None, system_extra="", interrupt=asyncio.Event(), tracer=None,
+            max_rounds=0, review_rounds=0, review_provider=None, review_model="m",
+            review_skill="rev-a", task="改 README", criteria="c", threshold=90,
+            artifact_dir=w.artifact_dir, workdir_write=True,
+            requirements=er.reqs.validate_requirements([
+                {"kind": "length", "tier": "strict", "min": 3000, "quote": "不少于 3000 字"},
+            ]),
+        )
+        m = await runner._measure()
+        assert m["skipped"] and "未申报" in m["skipped"]
+        assert m["length"] is None and m["unmet"] == []
+
+    asyncio.run(_go())
+
+
+def test_measure_unchanged_for_artifact_bound_employee(tmp_path, monkeypatch):
+    """对照：仅产物目录可写的员工，未申报仍扫产物目录（既有行为不变）。"""
+    w = _fake_world(tmp_path, monkeypatch, score_plan=[95])
+    (w.artifact_dir / "报告.md").write_text("字" * 3000, encoding="utf-8")
+
+    async def _go():
+        runner = er._TurnRunner(
+            w.store, "sess-test", runtime=SimpleNamespace(config=SimpleNamespace(planify_context_window=128_000)),
+            workdir=w.workdir, provider=None, model="m", tools=[], handlers={},
+            skills_loader=None, system_extra="", interrupt=asyncio.Event(), tracer=None,
+            max_rounds=0, review_rounds=0, review_provider=None, review_model="m",
+            review_skill="rev-a", task="写报告", criteria="c", threshold=90,
+            artifact_dir=w.artifact_dir,
+            requirements=er.reqs.validate_requirements([
+                {"kind": "length", "tier": "strict", "min": 3000, "quote": "不少于 3000 字"},
+            ]),
+        )
+        m = await runner._measure()
+        assert "skipped" not in m and m["length"]["cjk"] == 3000
+
+    asyncio.run(_go())
+
+
+def test_delivery_declaration_resolves_against_workdir_when_workdir_write(tmp_path):
+    """全库可写：申报的相对路径以工作目录为根——README.md 指知识库根的那个。"""
+    (tmp_path / "README.md").write_text("kb", encoding="utf-8")
+    art = tmp_path / "员工产物" / "g" / "20260101-abc"
+    art.mkdir(parents=True)
+    (art / "README.md").write_text("art", encoding="utf-8")
+    r = er.validate_delivery_declaration(
+        tmp_path, {"summary": "", "deliverables": [{"path": "README.md"}]},
+        artifact_dir=art, workdir_write=True)
+    assert r["deliverables"][0]["path"] == "README.md" and r["deliverables"][0]["exists"] is True
+    # 对照：仅产物目录可写时，同一条申报指向产物目录的那个
+    r2 = er.validate_delivery_declaration(
+        tmp_path, {"summary": "", "deliverables": [{"path": "README.md"}]}, artifact_dir=art)
+    assert r2["deliverables"][0]["path"] == "员工产物/g/20260101-abc/README.md"
+
+
+def test_store_backfills_new_flags(tmp_path):
+    _mk_internal_skills(tmp_path, "rev-a")
+    e = es.create_employee(_create_payload())
+    assert e["workdir_write"] is False and e["unconditional_pass"] is False
+    # 旧数据（无这两个键）读时兜底
+    raw = {"id": "old", "name": "old", "created_at": "t", "updated_at": "t",
+           "prompt": "p", "review_skill": "rev-a", "artifact_root": "a", "review_criteria": "c"}
+    d = es._decorate(raw)
+    assert d["workdir_write"] is False and d["unconditional_pass"] is False
+    upd = es.update_employee(e["id"], EmployeeUpdate(workdir_write=True, unconditional_pass=True)
+                             .model_dump(exclude_unset=True))
+    assert upd["workdir_write"] is True and upd["unconditional_pass"] is True

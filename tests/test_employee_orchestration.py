@@ -61,9 +61,17 @@ def test_capability_summary_exposes_skills_not_private_configuration(tmp_path, m
     emp = result["employees"][0]
     assert emp["skills"] == [{"name": "paper-survey", "description": "论文检索与综述"}]
     assert emp["available"] is True and emp["work_mode"] == er.MODE_WORK_FIRST
+    # ADR-0134：两个标记对编排者可见——派活前就该知道这单有没有门槛、能写哪里
+    assert emp["unconditional_pass"] is False and emp["workdir_write"] is False
     serialized = json.dumps(result, ensure_ascii=False)
     assert "私有提示词" not in serialized and "秘密评审法" not in serialized
     assert "review_skill" not in emp and "model_preset_id" not in emp and "tools_allow" not in emp
+    es.create_employee(EmployeeCreate(
+        name="bee", description="工蜂", prompt="p", model_preset_id="p1", artifact_root="员工产物/工蜂",
+        review_criteria="c", review_skill="paper-review", workdir_write=True, unconditional_pass=True,
+    ))
+    bee = next(e for e in svc.list_employees()["employees"] if e["name"] == "bee")
+    assert bee["unconditional_pass"] is True and bee["workdir_write"] is True
 
 
 def test_get_assignment_structures_delivery_and_unqualified_state(tmp_path, monkeypatch):
@@ -545,3 +553,78 @@ def test_composite_merges_pending_work_checks():
     ctx = TurnContext(session_id="s", message="m", slash_skill=None, history=[], store=None)
     merged = CompositeTurnExtension([A(), C(), B()]).pending_work_check(ctx)
     assert merged() == "仍有派活在跑"
+
+
+# ---------------------------------------------------------------------------
+# 通用型员工（ADR-0134）：验收标准入参、免检通过透出
+# ---------------------------------------------------------------------------
+
+
+def test_dispatch_passes_acceptance_criteria_through(tmp_path, monkeypatch):
+    """acceptance_criteria 原样透传到 runner.prepare_dispatch；长度有上限。"""
+    captured = {}
+
+    def fake_prepare(employee, task, origin_scope, request_id, requirements=None,
+                     acceptance_criteria=""):
+        # prepare_dispatch 是同步函数（service 在 to_thread 里调它）；替身也必须是同步的
+        captured.update(task=task, requirements=requirements, acceptance_criteria=acceptance_criteria)
+        raise er.DispatchError("stop here", "STOP", 400)   # 到此为止，不真建派活
+
+    monkeypatch.setattr(er, "prepare_dispatch", fake_prepare)
+    monkeypatch.setattr(es, "get_employee", lambda _id: {
+        "id": "e1", "name": "g", "enabled": True, "model_missing": False,
+        "review_model_missing": False, "skills_missing": [],
+    })
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store",
+                        lambda: SessionsStore(tmp_path / "sessions.db"))
+    with pytest.raises(er.DispatchError) as ei:
+        asyncio.run(svc.dispatch_employee(
+            "e1", "改 README", request_id="general-1", origin_scope="session:main", requirements=[],
+            acceptance_criteria="  1. 三节齐全\n2. 每节一个来源  ",
+        ))
+    assert ei.value.code == "STOP"
+    assert captured["acceptance_criteria"] == "1. 三节齐全\n2. 每节一个来源"   # 去首尾空白，内容原样
+    with pytest.raises(er.DispatchError) as ei2:
+        asyncio.run(svc.dispatch_employee(
+            "e1", "改 README", request_id="general-2", origin_scope="session:main", requirements=[],
+            acceptance_criteria="字" * (svc.MAX_ACCEPTANCE_CRITERIA_CHARS + 1),
+        ))
+    assert ei2.value.code == "ACCEPTANCE_CRITERIA_TOO_LONG"
+
+
+def test_get_assignment_exposes_unconditional_fields(tmp_path, monkeypatch):
+    """免检通过的派活：get_assignment 透出 unconditional 与评审要点，qualified 仍为 True。"""
+    store = SessionsStore(tmp_path / "sessions.db")
+    monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
+    _session(store, "u1")
+    store.append_event("u1", er.KIND_START, {
+        "employee_id": "e1", "employee_name": "general", "artifact_dir": "员工产物/u1",
+        "work_mode": er.MODE_WORK_FIRST, "origin_scope": "session:main", "request_id": "general-1",
+        "acceptance_criteria": "三节齐全", "unconditional_pass": True, "workdir_write": True,
+    })
+    store.append_event("u1", er.KIND_REVIEW, {"iteration": 1, "kind": "review", "phase": "review",
+                                              "score": 40, "passed": False, "unconditional": True})
+    store.append_event("u1", er.KIND_END, {
+        "employee_id": "e1", "outcome": er.OUTCOME_PASSED, "score": 40, "iterations": 1,
+        "tokens_spent": 1, "token_budget": 0, "unconditional_pass": True, "unconditional": True,
+        "review_issues": ["缺来源"], "review_summary": "结构尚可",
+    })
+    a = svc.get_assignment("u1")
+    assert a["status"] == "completed" and a["qualified"] is True
+    assert a["unconditional"] is True and a["unconditional_pass"] is True
+    assert a["workdir_write"] is True and a["acceptance_criteria"] == "三节齐全"
+    assert a["score"] == 40 and a["review_issues"] == ["缺来源"] and a["review_summary"] == "结构尚可"
+    assert a["latest_review"]["unconditional"] is True
+    # 对照：普通派活这些字段是默认值
+    _assignment(store, "p1")
+    p = svc.get_assignment("p1")
+    assert p["unconditional"] is False and p["unconditional_pass"] is False
+    assert p["workdir_write"] is False and p["acceptance_criteria"] == ""
+
+
+def test_dispatch_tool_schema_has_acceptance_criteria():
+    dispatch = next(t for t in employee_tools.tool_definitions() if t["name"] == "dispatch_employee")
+    assert "acceptance_criteria" in dispatch["input_schema"]["properties"]
+    assert "acceptance_criteria" not in dispatch["input_schema"]["required"]     # 可选
+    get_a = next(t for t in employee_tools.tool_definitions() if t["name"] == "get_assignment")
+    assert "unconditional" in get_a["description"]

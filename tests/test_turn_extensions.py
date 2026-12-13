@@ -72,8 +72,22 @@ def test_session_enrichment_returns_extra_fields_without_mutating_model(tmp_path
     store.append_event("s1", "assignment_start", {"employee_id": "e"})
     store.append_event("s1", "assignment_end", {"outcome": "passed", "score": 95, "iterations": 2})
     extra = svc.enrich_session_list([summary], store)
-    assert extra == {"s1": {"assignment": {"outcome": "passed", "score": 95, "iterations": 2}}}
+    # unconditional（ADR-0134）：免检通过的 passed 不代表过阈值，投影须能分辨；普通派活为 False
+    assert extra == {"s1": {"assignment": {"outcome": "passed", "score": 95, "iterations": 2,
+                                          "unconditional": False}}}
     assert not hasattr(summary, "assignment")
+    # 免检通过的结束条 → 投影带 True，历史徽标据此显示「免检通过」而非「✓」
+    now = datetime.now(timezone.utc)
+    store.create(SessionSummary(id="s2", type=SessionType.CHAT, title="t", preview="",
+                                created_at=now, updated_at=now))
+    store.append_event("s2", "assignment_start", {"employee_id": "e"})
+    store.append_event("s2", "assignment_end", {"outcome": "passed", "score": 40, "iterations": 1,
+                                                "unconditional": True})
+    s2 = store.get("s2")
+    s2.mode = "employee"
+    extra2 = svc.enrich_session_list([s2], store)
+    assert extra2["s2"]["assignment"] == {"outcome": "passed", "score": 40, "iterations": 1,
+                                          "unconditional": True}
 
 
 def _plan(store, sql, params=()):

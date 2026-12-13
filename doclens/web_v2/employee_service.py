@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 
 ORCHESTRATOR_SKILL = "employee-orchestrator"
 MAX_WAIT_SECONDS = 60.0
+#: 验收标准的长度上限（ADR-0134）——它原样进评审指令，无上限会让一条派活撑爆评审回合的上下文。
+MAX_ACCEPTANCE_CRITERIA_CHARS = 4000
 _REQUEST_KEY_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 # 同一 ASGI loop 内并发工具可能交错 await；每请求键一把锁，锁内复查持久事件。
 _dispatch_locks: dict[tuple[str, str], asyncio.Lock] = {}
@@ -85,6 +87,10 @@ def list_employees() -> dict:
                 else f"内部技能缺失：{', '.join(missing)}" if missing else ""
             ),
             "running": bool(runner.running_for(emp["id"])),
+            # ADR-0134：免检通过（结局 passed 不代表过阈值，收尾须如实转述）、全库可写。
+            # 编排者派活**前**就要知道——不能等 get_assignment 返回才发现这单没有门槛。
+            "unconditional_pass": bool(emp.get("unconditional_pass")),
+            "workdir_write": bool(emp.get("workdir_write")),
         })
     return {"employees": employees}
 
@@ -102,13 +108,16 @@ def find_assignment(scope: str, request_id: str) -> Optional[dict]:
 
 async def dispatch_employee(
     employee_id: str, task: str, *, request_id: str, origin_scope: str,
-    requirements: Any = None,
+    requirements: Any = None, acceptance_criteria: str = "",
 ) -> dict:
     """在调用方事件循环上异步受理；同步预处理不阻塞 ASGI loop。
 
     ``requirements``：编排者提取并经用户确认的可数要求（ADR-0133，必填；无可数要求
     传 ``[]``）。结构校验在 ``runner.prepare_dispatch`` 内完成，不合法抛
     ``REQUIREMENTS_INVALID``——不建目录、不建会话。
+
+    ``acceptance_criteria``（ADR-0134）：编排者提、经用户确认的本次验收标准，可选；
+    原样带进评审指令，与员工固有的评审标准并列。宿主不解析。
     """
     key = _request_key(request_id)
     if not origin_scope:
@@ -117,6 +126,11 @@ async def dispatch_employee(
         raise runner.DispatchError(
             "缺少可数要求：派活须经编排技能提取并与用户确认后传入 requirements（无可数要求传 []）",
             "REQUIREMENTS_INVALID", 400,
+        )
+    ac = str(acceptance_criteria or "").strip()
+    if len(ac) > MAX_ACCEPTANCE_CRITERIA_CHARS:
+        raise runner.DispatchError(
+            f"验收标准过长（上限 {MAX_ACCEPTANCE_CRITERIA_CHARS} 字符）", "ACCEPTANCE_CRITERIA_TOO_LONG", 400,
         )
     with _dispatch_locks_guard:
         lock = _dispatch_locks.setdefault((origin_scope, key), asyncio.Lock())
@@ -129,6 +143,7 @@ async def dispatch_employee(
         # 预处理在 worker 线程；只有 runner.dispatch 的 task 创建回到调用方 loop。
         prepared = await asyncio.to_thread(
             runner.prepare_dispatch, emp, task, origin_scope, key, requirements=requirements,
+            acceptance_criteria=ac,
         )
         result = runner.start_prepared_dispatch(prepared)
         return {
@@ -186,8 +201,14 @@ def get_assignment(assignment_id: str) -> dict:
         "finished_at": ends[-1].created_at.isoformat() if ends and ends[-1].created_at else None,
         "artifact_dir": start.get("artifact_dir", ""),
         "work_mode": start.get("work_mode", runner.MODE_WORK_FIRST),
+        "workdir_write": bool(start.get("workdir_write")),
+        "unconditional_pass": bool(start.get("unconditional_pass")),
+        "acceptance_criteria": start.get("acceptance_criteria") or "",
         "request_id": start.get("request_id"), "origin_scope": start.get("origin_scope"),
         "score": end.get("score"), "latest_review": latest_review,
+        "unconditional": bool(end.get("unconditional")),
+        "review_issues": list(end.get("review_issues") or []),
+        "review_summary": end.get("review_summary") or "",
         "delivery_summary": delivery_summary,
         "deliverables": deliverables,
         "modified_files": list((declaration or {}).get("modified_files") or []),
@@ -290,8 +311,10 @@ def _assignment_fact(fact: dict) -> dict:
     end = fact.get("end") or {}
     out: dict[str, Any] = {"assignment": (
         {"outcome": end.get("outcome"), "score": end.get("score"),
-         "iterations": end.get("iterations", 0)}
-        if end else {"outcome": None, "score": None, "iterations": 0}
+         "iterations": end.get("iterations", 0),
+         # ADR-0134：免检通过的 passed 不代表分数过阈值，历史徽标须能分辨
+         "unconditional": bool(end.get("unconditional"))}
+        if end else {"outcome": None, "score": None, "iterations": 0, "unconditional": False}
     )}
     origin = _origin_ref(start)
     if origin:

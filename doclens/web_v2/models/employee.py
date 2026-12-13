@@ -52,6 +52,16 @@ class EmployeeBase(BaseModel):
         default=DEFAULT_WORK_MODE,
         description="工作模式：work_first=先做后评（工作→评审→返工）；review_first=先评后做（预检→修复→复审，ADR-0071）",
     )
+    workdir_write: bool = Field(
+        default=False,
+        description="可写整个知识库：写入边界取知识库工作目录而非本次产物目录（ADR-0134）。"
+                    "与工作模式解耦——流程仍由 work_mode 决定。先评后做本就可写全库，此项对它无额外影响",
+    )
+    unconditional_pass: bool = Field(
+        default=False,
+        description="免检通过：评审回合照常给分与列问题，但分数不决定派活去留——评审正常提交即达标，不返工"
+                    "（ADR-0134）。评审未提交仍是评审失败。结局带 unconditional 标记，不蕴含「分数过阈值」",
+    )
     review_scope: Optional[str] = Field(
         default=None,
         max_length=500,
@@ -147,6 +157,8 @@ class EmployeeUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=64)
     description: Optional[str] = Field(default=None, max_length=200)
     work_mode: Optional[WorkMode] = None
+    workdir_write: Optional[bool] = None
+    unconditional_pass: Optional[bool] = None
     review_scope: Optional[str] = Field(default=None, max_length=500)
 
     _v_name = field_validator("name")(_clean_name)

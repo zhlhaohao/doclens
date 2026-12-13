@@ -10,6 +10,7 @@
 | 主会话编排（五工具串并行派活） | 0067 · **0133（派活唯一入口 = 编排技能；可数要求由编排者提取并经用户确认）** |
 | 派活归属呈现（派活卡 / 面包屑 / 历史子行） | 0068（含表达式索引踩坑） |
 | 任务明示要求宿主度量（字数 / 章节 / 检索量 / 图表） | 0072（解析层已被 0133 取代：宿主只校验与度量） |
+| **通用型员工**（免检通过 / 全库可写 / 全量授权 / 验收标准 / 交付物线索） | **0134** |
 | 员工对外 MCP 仅 stdio | 0069（**已作废**：stdio server 与内部通道随 0133 移除） |
 
 ## 模块地图
@@ -22,23 +23,27 @@ doclens/web_v2/
 │                             build_rework_order · bind_write_boundary · internal_skill_loader
 ├── employee_service.py       统一服务（主会话工具 / HTTP 查询与停止共用）；归属投影 _origin_ref / _assignment_fact /
 │                             enrich_session_list / enrich_session_detail
-├── employee_tools.py         主会话五工具：list_employees / dispatch_employee(requirements 必填) / get_assignment / wait_assignment / stop_assignment
+├── employee_tools.py         主会话五工具：list_employees / dispatch_employee(requirements 必填, acceptance_criteria 可选) / get_assignment / wait_assignment / stop_assignment
 ├── employee_chat_extension.py 会话级扩展：用户停止时级联停止、回合结束提示后台运行（不停止）、
 │                                     prepare 注入 <pending-assignments> 待接续清单、_SubmitDeliveryCatcher
 ├── employee_requirements.py  任务明示要求：validate_requirements（结构校验）/ measure / heading_tree / count_sources / figures
 │                             ——不解析任务文本（ADR-0133）；语义理解在 employee-orchestrator 技能
 ├── employees_store.py        员工配置读写；internal_skills_dir() / internal_skill_names() / _decorate（派生 skills_missing）
-├── models/employee.py        Employee 模型：work_mode / review_scope / token_budget / review_tool_rounds / tools_allow / tools_deny / skills_allow
+├── models/employee.py        Employee 模型：work_mode / workdir_write / unconditional_pass / review_scope / token_budget / review_tool_rounds / tools_allow / tools_deny / skills_allow
 ├── api/employees.py          CRUD + 派活查询 / 停止（无派活端点，ADR-0133）
 └── chat_runner.py            attach_emitter / detach_emitter（派活会话思考流）
 
 doclens/employee_presets/     预置员工模板（researcher / code-fixer / paperbanana / …）——整目录未接线，见 ADR-0116
-~/.doclens/employee_skills/   内部技能（开发版 ~/.cortex/，两处 junction 同一份）；独立 SkillLoader，用户调用面不可达
-~/.doclens/digital_employees.json  装机版员工配置，每次 _load 读盘
+~/.doclens/employee_skills/   内部技能（开发版 ~/.cortex/employee_skills 是指向它的符号链接，只此一份）；独立 SkillLoader，用户调用面不可达
+                              内含通用型员工的两份：general-work（通用工作法）/ review-general（通用评审）
+~/.doclens/digital_employees.json  装机版员工配置，每次 _load 读盘；本机已有「通用员工」（ADR-0134）
 
 frontend/src/
-├── components/review-card.ts          评审卡：checks / 宿主度量区 / 预检徽标 / order·rework 折叠
-├── components/assignment-card.ts      派活卡 + utils/assignment-cards.ts
+├── components/review-card.ts          评审卡：checks / 宿主度量区 / 预检徽标 / order·rework 摘出折叠
+├── components/assignment-card.ts      派活卡 + utils/assignment-cards.ts（unconditional → 「免检通过」徽标）
+├── components/assignment-result.ts    结局卡：免检通过用中性色 + 如实转述评审要点，不显示「已达标」
+├── components/employees-section.ts    员工列表：全库可写 / 免检通过徽标（只读列表，无编辑表单）
+├── components/history-item.ts · history-list.ts   历史徽标：免检通过 · N 分
 ├── views/chat-timeline.ts             摘出 <review-order> <rework-order> <pre-review-order> <fix-order> 挂到对应卡片
 ├── views/chat-view.ts                 _assignmentPollTimer / _syncAssignmentPoll / _origin 面包屑
 └── utils/chat-history-controller.ts   有归属且未加星的派活会话折叠为子行
@@ -121,6 +126,21 @@ frontend/src/
 - 中文数字「万」前有阿拉伯数字时是量级词（「2 万字」），`_RE_CN_NUM` 要加 `(?<![\d.])` 后顾，否则重复解析。
 - 度量给评审员的事实必须**自解释**：「正文另引用 0 张」会让评审员怀疑正确数据并要求返工；改成分项明细 + 「不要因引用数产生疑问」。
 - 提示词约束模型行为不可靠（「首轮写够」注入了没起作用）；真保险是不限预算。
+
+### 通用型员工（ADR-0134）
+
+- **`passed` 不再蕴含「分数过阈值」**。免检通过的派活结局也是 `passed`，读结局的地方（前端五处徽标、编排技能的收尾、`get_assignment` 的消费方）必须看 `unconditional` 标记。新增读结局的代码时先问「免检通过怎么显示」。
+- **免检标记挂在 `state.last_review` 上，不是循环返回值**。`_loop_*` 只返回 `(outcome, score)`；`_loop` 的 finally 从 `state.last_review` 取评审要点写结束条。循环里每次评审后都要 `state.last_review = ...`，漏一处结束条就丢 `unconditional`（第一版实现漏过，被测试抓到）。
+- **免检通过不封顶**：`_cap_if_unmet` 的前提是「明确要求未达标就不许达标」，免检通过下不以分数定去留，封顶没有意义；但 `measures.unmet` 照常记录——事实要报，只是不改分。
+- **写入边界的根有两个来源**：`workdir_write` 优先，其次 `work_mode == review_first`。别再往 `work_mode` 上挂新的写入语义——两个概念解耦正是这次改动还的债。
+- **别把 `artifact_root` 设成知识库根来「实现全库可写」**：边界包在派活时新建的子目录上，不包在前缀上；且每次派活在根下留子目录、未申报时度量扫全库。要全库可写就开 `workdir_write`。
+- **全库可写下交付物线索是申报，不是产物目录**。评审指令、交付申报校验器、度量三处都按 `workdir_write` 分支：申报路径以**工作目录**为根解析（仅产物目录可写时以产物目录为根）；未申报时度量**跳过并注明**（`skipped` 键），不退回扫目录。
+- **`acceptance_criteria` 有 4000 字符上限**（`MAX_ACCEPTANCE_CRITERIA_CHARS`），超限 `ACCEPTANCE_CRITERIA_TOO_LONG`。它原样进评审指令与派活说明，无上限会撑爆评审回合上下文。上限校验在 `employee_service.dispatch_employee`，不在 `prepare_dispatch`——测试直接调 runner 时不受此限。
+- **全量授权（`tools_allow=[]`）下 `_check_internal_skills` 跳过「技能点名的工具必须已授权」校验**。通用员工绑的两份技能不点名具体工具，无害；但给全授权员工绑点名 MCP 工具的技能时要自己确认运行时注册了。
+- **结局卡的免检文案要如实转述评审要点**（前 3 条 issues + 总评），不能只显示「免检通过」四个字——用户据此决定收不收，信息不够等于没评。
+- **具名实例叫「工蜂」**（`工蜂-N`，多只同配置可互换）。用户点名工蜂时编排者直接派，不做选人判断；没点名时按「专用优先、工蜂兜底」——没有专用员工明确对应就派工蜂，**不是编排者自己做**。别给单只工蜂配不同的提示词或技能，那它就不是工蜂了。
+- `list_employees` 透出 `unconditional_pass` / `workdir_write`——编排者派活前就知道这单有没有门槛。新增读能力摘要的地方别只看 `description`。
+- 验证：`tests/test_employee_runner.py` 第 9 节（免检通过 / 边界根 / 交付物线索 / 度量跳过 / 申报解析）、`tests/test_employee_orchestration.py`（`acceptance_criteria` 透传与上限、`get_assignment` 新字段）。
 
 ### SkillLoader
 

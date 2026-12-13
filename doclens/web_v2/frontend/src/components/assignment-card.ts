@@ -27,6 +27,7 @@ export class AssignmentCard extends LitElement {
     }
     .card:hover { border-color: var(--cortex-primary); }
     .card.passed { border-left-color: var(--cortex-success); }
+    .card.uncond { border-left-color: var(--cortex-primary); }
     .card.warn { border-left-color: var(--cortex-warning); }
     .card.failed { border-left-color: var(--cortex-danger); }
     .card.running { border-left-color: var(--cortex-primary); }
@@ -47,6 +48,7 @@ export class AssignmentCard extends LitElement {
       background: var(--cortex-surface-muted); color: var(--cortex-text-muted);
     }
     .st.passed { color: var(--cortex-success-ink); }
+    .st.uncond { background: var(--cortex-primary-soft); color: var(--cortex-primary); }
     .st.warn { color: var(--cortex-warning); }
     .st.failed { background: var(--cortex-danger-soft); color: var(--cortex-danger); }
     .st.running { color: var(--cortex-primary); }
@@ -117,6 +119,7 @@ export class AssignmentCard extends LitElement {
           <span class="st ${st.cls}">${st.text}</span>
         </div>
         ${summary ? html`<p class="task" title=${info.task ?? ""}>${summary}</p>` : null}
+        ${info.acceptance_criteria ? html`<p class="task" style="white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical" title=${info.acceptance_criteria}>验收：${info.acceptance_criteria}</p>` : null}
         <div class="foot">
           <span class="jump"><doclens-icon name="arrow-right"></doclens-icon>查看派活会话</span>
           ${running

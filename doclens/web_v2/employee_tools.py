@@ -16,7 +16,11 @@ def tool_definitions() -> list[dict]:
     return [
         {
             "name": "list_employees",
-            "description": "列出可用数字员工的能力摘要（描述、工作模式、工作技能与可用状态），用于选择合适员工。",
+            "description": (
+                "列出可用数字员工的能力摘要（描述、工作模式、工作技能与可用状态），用于选择合适员工。"
+                "unconditional_pass=true 的员工是免检通过：结局 passed 不代表分数过阈值，收尾时须把分数与问题如实转述、不称「达标」。"
+                "workdir_write=true 的员工可写整个知识库。"
+            ),
             "input_schema": {"type": "object", "properties": {}},
         },
         {
@@ -27,6 +31,8 @@ def tool_definitions() -> list[dict]:
                 "requirements 必填：你从用户原话提取并经 ask_user_question 确认的可数要求"
                 "（字数 / 章节 / 检索量 / 图数）；无可数要求传 []。宿主按它确定性度量，"
                 "不再解析 task 文本——确认什么就度量什么。"
+                "acceptance_criteria 可选：本次派活的验收标准（做到什么算好，2–5 条），"
+                "写进派活卡与用户一并确认后传入；宿主原样带给评审，与员工固有评审标准并列。"
             ),
             "input_schema": {"type": "object", "properties": {
                 "employee_id": {"type": "string"},
@@ -52,11 +58,20 @@ def tool_definitions() -> list[dict]:
                         "required": ["kind", "tier", "quote"],
                     },
                 },
+                "acceptance_criteria": {
+                    "type": "string",
+                    "description": "本次派活的验收标准（做到什么算好），编排者提、用户确认；"
+                                   "与员工固有评审标准并列。不传则评审只按员工固有标准",
+                },
             }, "required": ["employee_id", "task", "request_id", "requirements"]},
         },
         {
             "name": "get_assignment",
-            "description": "查询派活状态、结局、评审摘要与经存在性核验的交付申报；不返回整段员工会话。",
+            "description": (
+                "查询派活状态、结局、评审摘要与经存在性核验的交付申报；不返回整段员工会话。"
+                "unconditional=true 表示该派活是免检通过：结局 passed 不代表分数过了阈值，"
+                "须把 score、review_issues、review_summary 如实转述给用户，不要据 passed 称「达标」。"
+            ),
             "input_schema": {"type": "object", "properties": {
                 "assignment_id": {"type": "string"},
             }, "required": ["assignment_id"]},
@@ -101,11 +116,12 @@ def bind_handlers(handlers: dict[str, Callable], session_id: str) -> None:
     async def list_employees():
         return await _call(employee_service.list_employees)
 
-    async def dispatch(employee_id: str, task: str, request_id: str, requirements: Any = None):
+    async def dispatch(employee_id: str, task: str, request_id: str, requirements: Any = None,
+                       acceptance_criteria: str = ""):
         return await _call(
             employee_service.dispatch_employee, employee_id, task,
             request_id=request_id, origin_scope=f"session:{session_id}",
-            requirements=requirements,
+            requirements=requirements, acceptance_criteria=acceptance_criteria,
         )
 
     async def get_assignment(assignment_id: str):

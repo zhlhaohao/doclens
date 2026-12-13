@@ -1954,7 +1954,8 @@ export class ChatView extends LitElement {
     const outcome = a?.outcome ?? null;
     const label =
       !outcome ? "派活进行中 · 完成前不能发消息，可点停止"
-        : outcome === "passed" ? `已达标 · ${a?.score ?? ""} 分`
+        : outcome === "passed" && a?.unconditional ? `免检通过 · 评审 ${a?.score ?? "—"} 分（未设门槛，请自行判断是否接收）`
+          : outcome === "passed" ? `已达标 · ${a?.score ?? ""} 分`
           : outcome === "exhausted" ? `轮数耗尽 · 最终 ${a?.score ?? "—"} 分，未达标`
             : outcome === "review_failed" ? "评审失败，已终止"
               : outcome === "stopped" ? "已停止"
