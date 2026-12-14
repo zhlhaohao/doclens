@@ -140,7 +140,7 @@
   /* ── 文字 ── */
   --cortex-text: #0a1317;            /* ink-deep：标题/正文 */
   --cortex-text-muted: #4b4c4f;      /* slate：次要正文/小节标题 */
-  --cortex-text-subtle: #8595a4;     /* stone：caption/placeholder */
+  --cortex-text-subtle: #667482;     /* slate-light：说明文字/次要信息（≥4.5:1，原 #8595a4 仅 3.07 不达 WCAG AA） */
   --cortex-text-caption: #5d6c7b;    /* steel：footer/最静音 */
 
   /* ── 语义色 ── */
@@ -283,7 +283,7 @@
 
   --cortex-text: #2b2417;            /* 墨：暖深棕 */
   --cortex-text-muted: #5c5342;
-  --cortex-text-subtle: #8d8268;
+  --cortex-text-subtle: #6e6450;     /* 与本主题 text-caption 收敛：原 #8d8268 仅 3.14–3.64 不达 WCAG AA */
   --cortex-text-caption: #6e6450;
 
   --cortex-success: #3d8b4f;

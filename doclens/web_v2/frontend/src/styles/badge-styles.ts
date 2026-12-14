@@ -48,11 +48,13 @@ export const badgeStyles = css`
     border: 1px solid var(--cortex-primary);
     color: var(--cortex-primary);
   }
-  /* 成功徽标（描边色随文字色） */
+  /* 成功徽标（描边色随文字色）。文字用 success-ink 而非 success：
+     success 是图形/边框色（白底 3.28:1），当文字不达 WCAG AA；success-ink 专供浅底文字
+     （白底 5.08:1 / 浅灰底 4.6:1）。2026-12-14 移动端对比度体检发现。 */
   .badge.success {
     background: transparent;
-    border: 1px solid currentColor;
-    color: var(--cortex-success);
+    border: 1px solid var(--cortex-success);
+    color: var(--cortex-success-ink);
   }
   /* 纯文字徽标（无底色无边框——命中数这类弱信息） */
   .badge.plain {
