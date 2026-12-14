@@ -44,12 +44,33 @@ employee_presets/
       method-diagram/SKILL.md         # 工作技能：写描述 → 即梦生图 → inspect_image 审图 → 出候选
       matplotlib-charts/SKILL.md      # 工作技能：统计图（与 researcher 共用同一文件）
       review-diagram/SKILL.md         # 评审技能：四维红线 + 分层聚合 + 文档一致性
+  worker-bee/                         # 工蜂：通用型员工的具名实例（ADR-0134），**多实例**，见下「工蜂的实例化」
+    employee.json                     # workdir_write=true / unconditional_pass=true / tools_allow=[]（全量授权）
+    skills/
+      general-work/SKILL.md           # 工作技能：通用工作法（只写与产物类型无关的纪律）
+      review-general/SKILL.md         # 评审技能：通用评审（以任务 + 验收标准 + 申报交付物为线索）
 ```
 
 技能为**单层单语（zh）**，与内部技能库（`~/.doclens/employee_skills/<名>/SKILL.md`）同构，
 日后接入时可整目录拷贝。评审技能与工作技能同层——内部技能库不区分两者，靠员工的
 `skills_allow` / `review_skill` 字段区分。各员工的技能目录相互独立，不共享（上游
 copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各留一份）。
+
+## 工蜂的实例化（与其他预置不同）
+
+其他预置是「一个员工一个目录」；工蜂是**同一配置的多个具名实例**（`工蜂-1` / `工蜂-2` / …），
+同一只同一时刻只接一单，并行靠多只。实例化时：
+
+1. `employee.json` 的 `name` 是基名「工蜂」，入库时改成 `工蜂-N`（数字，不用花名——配置相同可互换，
+   花名会误导编排者去挑）。其余字段逐字复制，**不要给不同实例配不同的提示词或技能**，那它就不是工蜂了。
+2. 两份技能整目录拷到内部技能库 `~/.doclens/employee_skills/`（开发版 `~/.cortex/employee_skills`
+   是指向它的符号链接，只此一份）。
+3. `model_preset_id` 留空 = 跟随主会话模型。多只同时打同一模型可能撞限流，需要时给部分实例配不同预设。
+4. 编排技能 `employee-orchestrator` 的选人规则：用户点名工蜂即直派；没有专用员工明确对应时派工蜂兜底。
+   **派工蜂必须传 `acceptance_criteria`**——它没有固有的产物要求，免检通过下验收标准是唯一的质量闸门。
+
+员工库按运行形态分两份独立文件（开发版 `~/.cortex/digital_employees.json`、发行版 `~/.doclens/`），
+互不同步，哪一版要用工蜂就得在哪一份里建。
 
 ## 角色归宿（拆解结论）
 
@@ -62,6 +83,7 @@ copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各�
 | 暂缓 | presentation-designer | 技能核心是 Office 工具操作流程，md-only 下无意义 |
 | 不迁 | plugin-builder（Pi Bot 产品绑定）、general-assistant（空壳）、default（团队兜底） | |
 | **非 Pi Bot 来源** | paperbanana | 2026-12-07 新建，**不来自 `planify/roles/` 迁移**——按论文 arXiv 2601.23265（PaperBanana）的方法自建：图种分流（方法示意图走即梦生图 / 统计图走 matplotlib）、提示词规避数学符号（即梦渲染不了花体/下标/⊕⊗，纯文本标签实测 19/19 正确）、`inspect_image` 看图通道（ADR-0073）。真机验收 8 项全过，未达标的根因是即梦画不了细粒度箭头方向 |
+| **非 Pi Bot 来源** | worker-bee（工蜂） | 2026-12-12 自建，**不来自迁移**——通用型数字员工的具名实例（ADR-0134）：不预设产物类型，接其他员工专业领域之外的任务。三处与专用员工相反：免检通过（评审照跑但不设门槛、不返工）、全库可写、全量授权。**多实例**（`工蜂-N` 同配置可互换），与其他「一员工一目录」的预置不同，实例化见上 |
 
 ## 环境相关字段（模板不能直接导入）
 

@@ -33,9 +33,9 @@ doclens/web_v2/
 ├── api/employees.py          CRUD + 派活查询 / 停止（无派活端点，ADR-0133）
 └── chat_runner.py            attach_emitter / detach_emitter（派活会话思考流）
 
-doclens/employee_presets/     预置员工模板（researcher / code-fixer / paperbanana / …）——整目录未接线，见 ADR-0116
+doclens/employee_presets/     预置员工模板（researcher / code-fixer / paperbanana / … / worker-bee 工蜂）——整目录未接线，见 ADR-0116
 ~/.doclens/employee_skills/   内部技能（开发版 ~/.cortex/employee_skills 是指向它的符号链接，只此一份）；独立 SkillLoader，用户调用面不可达
-                              内含通用型员工的两份：general-work（通用工作法）/ review-general（通用评审）
+                              内含通用型员工的两份：general-work（通用工作法）/ review-general（通用评审）——仓库副本在 employee_presets/worker-bee/skills/
 ~/.doclens/digital_employees.json  装机版员工配置，每次 _load 读盘。**与开发版 `~/.cortex/digital_employees.json` 是两份独立文件，无链接**——
                               从仓库跑脚本（PYTHONPATH=.）写的是 `.cortex/` 那份；备份时要备对目录，别 cp 成另一处的旧文件
 
