@@ -15,7 +15,6 @@ import { customElement, state } from "lit/decorators.js";
 import { settingsSectionStyles } from "../styles/settings-section-styles";
 import { emptyStateStyles } from "../styles/empty-state-styles";
 import { formStyles } from "../styles/form-styles";
-import { buttonBaseStyles } from "../styles/button-styles";
 import { dialogCardStyles, dialogHeadStyles } from "../styles/dialog-frame";
 import { ToastFlashMixin } from "../utils/section-mixins";
 import { ApiError } from "../api/client";
@@ -79,7 +78,7 @@ function sameDraft(a: Draft, b: Draft): boolean {
 
 @customElement("employees-section")
 export class EmployeesSection extends ToastFlashMixin(LitElement) {
-  static styles = [settingsSectionStyles, emptyStateStyles, formStyles, buttonBaseStyles,
+  static styles = [settingsSectionStyles, emptyStateStyles, formStyles,
                    dialogCardStyles, dialogHeadStyles, css`
     :host { display: block; font-family: var(--cortex-font); color: var(--cortex-text); }
     .toolbar { display: flex; align-items: center; gap: var(--cortex-space-2); margin-bottom: var(--cortex-space-3); flex-wrap: wrap; }
@@ -118,6 +117,24 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
     .danger { color: var(--cortex-danger); }
     .danger:hover:not(:disabled) { border-color: var(--cortex-danger); }
     .load-error { color: var(--cortex-danger); font-size: var(--cortex-fs-sm); }
+    /* 预置列表在手机上放不下（8 行 ≈ 1250px > 对话框 810px），对话框整体 overflow:auto
+       但最后一行被切一半时看不出还能滚（视觉评审 2026-12-14）。列表自身限高滚动 +
+       底部渐隐，给出「下面还有」的视觉暗示。桌面端 max-height 不触发，无感。 */
+    .preset-frame { position: relative; }
+    .preset-scroll {
+      max-height: min(56vh, 520px);
+      overflow-y: auto;
+      margin: 0 calc(-1 * var(--cortex-space-3));
+      padding: 0 var(--cortex-space-3);
+    }
+    /* 渐隐贴在 frame（不滚动）的底部，不是 scroll 容器里——sticky 伪元素会随内容滚走，
+       列表在顶部时它还在 1246px 处的内容末端，等于没渲染（2026-12-14 实测） */
+    .preset-frame::after {
+      content: "";
+      position: absolute; left: 0; right: 0; bottom: 0;
+      height: 32px; pointer-events: none;
+      background: linear-gradient(to bottom, transparent, var(--cortex-surface));
+    }
     .preset-list { display: flex; flex-direction: column; gap: var(--cortex-space-2); }
     .preset-row {
       display: flex; align-items: center; gap: var(--cortex-space-3);
@@ -129,7 +146,25 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
     .preset-name { font-size: var(--cortex-fs-sm); font-weight: 600; }
     .preset-desc { font-size: var(--cortex-fs-xs); color: var(--cortex-text-muted); }
     .preset-meta { font-size: var(--cortex-fs-xs); color: var(--cortex-text-subtle); margin-top: 2px; }
-    .warn-note { font-size: var(--cortex-fs-xs); color: var(--cortex-warning); margin: var(--cortex-space-2) 0; }
+    .warn-note {
+      font-size: var(--cortex-fs-xs); margin: var(--cortex-space-2) 0;
+      /* --cortex-warning 是徽标/边框色（#f7b928），白底当正文对比度不足（视觉评审 2026-12-14）。
+         改为正文色 + 左侧 warning 色条：语义靠色条与加粗的「覆盖」，不靠文字颜色 */
+      color: var(--cortex-text);
+      padding-left: var(--cortex-space-2);
+      border-left: 3px solid var(--cortex-warning);
+    }
+    /* 确认对话框里的破坏性按钮：实色红底白字（公共块的 .icon-btn.danger 常态透明、hover 才红，
+       那是行内小钮的设计；确认框里是真删，要一眼看出是危险动作） */
+    .icon-btn.solid-danger {
+      background: var(--cortex-danger);
+      border-color: var(--cortex-danger);
+      color: var(--cortex-on-danger);
+      font-weight: 600;
+    }
+    .icon-btn.solid-danger:hover:not(:disabled) { filter: brightness(1.05); }
+    .preset-row .icon-btn { flex-shrink: 0; white-space: nowrap; }
+    .preset-row .preset-main { flex: 1 1 0; min-width: 0; }
     @media (max-width: 1023px) {
       /* 移动端 scroll-area 无顶 padding（settings-view 单列回退后 .scroll-area overflow:visible、
          padding 被内容区接管）——本组件是 tab 面板的第一个子元素，不补顶距会让「新增员工」
@@ -330,11 +365,11 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
         </div>
         <div class="emp-actions">
           ${dirty ? html`
-            <button class="btn primary" type="button" ?disabled=${this._busyId === e.id} @click=${() => this._save(e.id)}>保存</button>
-            <button class="btn" type="button" @click=${() => this._revert(e.id)}>放弃</button>
+            <button class="icon-btn primary" type="button" ?disabled=${this._busyId === e.id} @click=${() => this._save(e.id)}>保存</button>
+            <button class="icon-btn" type="button" @click=${() => this._revert(e.id)}>放弃</button>
           ` : html`<span class="field-hint">${e.updated_at ? `上次修改 ${e.updated_at}` : ""}</span>`}
           <span class="spacer"></span>
-          <button class="btn danger" type="button" ?disabled=${running || this._busyId === e.id}
+          <button class="icon-btn danger" type="button" ?disabled=${running || this._busyId === e.id}
                   title=${running ? "有进行中的派活，先停止再删除" : "真删除；不会删除它引用的内部技能"}
                   @click=${() => { this._deleteId = e.id; }}>
             删除
@@ -375,7 +410,7 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
                 @cancel=${() => { this._presetDialog = false; }} @close=${() => { this._presetDialog = false; }}>
         <div class="head"><h3>新增员工</h3></div><p class="dlg-sub">从随包分发的预置拷贝一份进员工库。</p>
         <p class="warn-note">新增会把预置自带的技能<strong>覆盖</strong>进内部技能库（同名技能被替换；删员工不删技能）。</p>
-        <div class="preset-list">
+        <div class="preset-frame"><div class="preset-scroll"><div class="preset-list">
           ${this._presets.length === 0 ? html`<div class="empty">没有可用的预置。</div>` : nothing}
           ${this._presets.map((p) => html`
             <div class="preset-row ${p.installed ? "off" : ""}">
@@ -388,13 +423,13 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
                   ${p.installed_as.length && p.multi_instance ? html` · 已有 ${p.installed_as.length} 只` : nothing}
                 </div>
               </div>
-              <button class="btn primary" type="button" ?disabled=${p.installed || this._presetBusy}
+              <button class="icon-btn primary" type="button" ?disabled=${p.installed || this._presetBusy}
                       title=${p.installed ? "已在册，不可重复新增" : ""}
                       @click=${() => this._create(p)}>
                 ${p.installed ? "已在册" : "新增"}
               </button>
             </div>`)}
-        </div>
+        </div></div></div>
       </c-dialog>`;
   }
 
@@ -408,8 +443,8 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
         <p class="dlg-sub">真删除，不可撤销。它引用的内部技能不会被删除（可能被其他员工共用）。
         历史派活会话与产物保留，不受影响。</p>
         <div class="dlg-actions" style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
-          <button class="btn" type="button" @click=${() => { this._deleteId = null; }}>取消</button>
-          <button class="btn danger" type="button" @click=${() => this._confirmDelete()}>删除</button>
+          <button class="icon-btn" type="button" @click=${() => { this._deleteId = null; }}>取消</button>
+          <button class="icon-btn solid-danger" type="button" @click=${() => this._confirmDelete()}>删除</button>
         </div>
       </c-dialog>`;
   }
@@ -421,7 +456,7 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
       <div class="toolbar">
         <span class="count">${this._employees.length} 个员工</span>
         <span class="spacer"></span>
-        <button class="btn primary" type="button" @click=${() => this._openPresetDialog()}>
+        <button class="icon-btn primary" type="button" @click=${() => this._openPresetDialog()}>
           <doclens-icon name="plus"></doclens-icon>新增员工
         </button>
       </div>
