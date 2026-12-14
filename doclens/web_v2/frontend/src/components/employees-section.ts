@@ -130,6 +130,14 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
     .preset-desc { font-size: var(--cortex-fs-xs); color: var(--cortex-text-muted); }
     .preset-meta { font-size: var(--cortex-fs-xs); color: var(--cortex-text-subtle); margin-top: 2px; }
     .warn-note { font-size: var(--cortex-fs-xs); color: var(--cortex-warning); margin: var(--cortex-space-2) 0; }
+    @media (max-width: 1023px) {
+      /* 移动端 scroll-area 无顶 padding（settings-view 单列回退后 .scroll-area overflow:visible、
+         padding 被内容区接管）——本组件是 tab 面板的第一个子元素，不补顶距会让「新增员工」
+         按钮顶到 tab 条分隔线。与 mcp-servers-section 的 .wrap / skills-section 的 .toolbar
+         同口径取 --cortex-space-4。 */
+      :host { margin-top: var(--cortex-space-4); }
+      .fields { grid-template-columns: 1fr; }
+    }
   `];
 
   @state() private _employees: Employee[] = [];
