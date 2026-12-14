@@ -11,6 +11,7 @@
 | 派活归属呈现（派活卡 / 面包屑 / 历史子行） | 0068（含表达式索引踩坑） |
 | 任务明示要求宿主度量（字数 / 章节 / 检索量 / 图表） | 0072（解析层已被 0133 取代：宿主只校验与度量） |
 | **通用型员工**（免检通过 / 全库可写 / 全量授权 / 验收标准 / 交付物线索） | **0134** |
+| **员工预置随包分发 + 设置页新增/编辑/删除 + 取消 enabled** | **0135** |
 | 员工对外 MCP 仅 stdio | 0069（**已作废**：stdio server 与内部通道随 0133 移除） |
 
 ## 模块地图
@@ -30,10 +31,10 @@ doclens/web_v2/
 │                             ——不解析任务文本（ADR-0133）；语义理解在 employee-orchestrator 技能
 ├── employees_store.py        员工配置读写；internal_skills_dir() / internal_skill_names() / _decorate（派生 skills_missing）
 ├── models/employee.py        Employee 模型：work_mode / workdir_write / unconditional_pass / review_scope / token_budget / review_tool_rounds / tools_allow / tools_deny / skills_allow
-├── api/employees.py          CRUD + 派活查询 / 停止（无派活端点，ADR-0133）
+├── api/employees.py          CRUD + 预置（GET presets / POST presets/{name}，ADR-0135）+ 派活查询 / 停止（无派活端点，ADR-0133）
 └── chat_runner.py            attach_emitter / detach_emitter（派活会话思考流）
 
-doclens/employee_presets/     预置员工模板（researcher / code-fixer / paperbanana / … / worker-bee 工蜂）——整目录未接线，见 ADR-0116
+doclens/employee_presets/     预置员工模板（researcher / code-fixer / paperbanana / … / worker-bee 工蜂）——**随包分发**，设置页「新增员工」的拷贝源（ADR-0135）；预置不自动入库
 ~/.doclens/employee_skills/   内部技能（开发版 ~/.cortex/employee_skills 是指向它的符号链接，只此一份）；独立 SkillLoader，用户调用面不可达
                               内含通用型员工的两份：general-work（通用工作法）/ review-general（通用评审）——仓库副本在 employee_presets/worker-bee/skills/
 ~/.doclens/digital_employees.json  装机版员工配置，每次 _load 读盘。**与开发版 `~/.cortex/digital_employees.json` 是两份独立文件，无链接**——
@@ -43,7 +44,7 @@ frontend/src/
 ├── components/review-card.ts          评审卡：checks / 宿主度量区 / 预检徽标 / order·rework 摘出折叠
 ├── components/assignment-card.ts      派活卡 + utils/assignment-cards.ts（unconditional → 「免检通过」徽标）
 ├── components/assignment-result.ts    结局卡：免检通过用中性色 + 如实转述评审要点，不显示「已达标」
-├── components/employees-section.ts    员工列表：全库可写 / 免检通过徽标（只读列表，无编辑表单）
+├── components/employees-section.ts    员工管理：六个运行参数行内编辑 / 新增（从预置）/ 真删除；无启用开关（ADR-0135）
 ├── components/history-item.ts · history-list.ts   历史徽标：免检通过 · N 分
 ├── views/chat-timeline.ts             摘出 <review-order> <rework-order> <pre-review-order> <fix-order> 挂到对应卡片
 ├── views/chat-view.ts                 _assignmentPollTimer / _syncAssignmentPoll / _origin 面包屑
@@ -169,8 +170,12 @@ frontend/src/
 ## 验收纪律
 
 - 结局卡必须真点：交付物 `exists` / `verified` 是必查项，「图落盘 + 评审过」不等于用户能打开。
-- 设置页员工列表是只读，员工配置走 API（`POST /api/employees`）或直接改 JSON。
-- 模板（`employee_presets/`）不自动同步到装机版 `digital_employees.json`；改模板后装机版要单独改。
+- 员工配置在设置页「数字员工」tab 改（六个运行参数：工作模型 / 评审模型 / 思考深度 / 分数阈值 / 消耗预算 / 最大迭代数），
+  其余属性不显示——它们是预置定义的身份，要改就改预置、删了重加。也可走 API（`PUT /api/employees/{id}`）或直接改 JSON。
+- 预置（`employee_presets/`）**不会自动同步**到装机版 `digital_employees.json`：要同步就删员工再从预置新增。
+  重加会丢六个运行参数的改动（它们不在预置里），改前记一下。新增会把预置技能**覆盖**进内部库（手改会被冲掉）。
+- **没有停用态**（2026-12-14 取消 `enabled`）：不想用就删。旧 JSON 里残留的 `enabled` 键读时忽略。
+  删员工**不删技能**——六只工蜂共用一份 `general-work`，连带删会让其余的 `skills_missing`。
 
 ### 员工的模型与兜底（2026-12-11）
 

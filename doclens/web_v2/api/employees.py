@@ -1,7 +1,10 @@
 """数字员工 API（ADR-0070/0063）。
 
-- CRUD：``/api/employees``（前端 UI 不暴露增删改，仅供脚本 / 其他客户端）
-- 开关：``POST /api/employees/{id}/enabled``（前端唯一写入口；停用 = 不可派活，不杀进行中）
+- CRUD：``/api/employees``——设置页「数字员工」tab 的新增 / 编辑 / 删除都走这里。
+  编辑只暴露六个运行参数（工作模型、评审模型、思考深度、分数阈值、消耗预算、最大迭代数）。
+- 新增 = 从预置拷贝：``GET /api/employees/presets`` 列预置，``POST /api/employees/presets/{preset}``
+  创建（单实例预置已入库则 409；工蜂可反复新增，名字自动 -N；预置技能覆盖进内部技能库）。
+- 删除 = 真删除：没有停用态（2026-12-14 取消 enabled）；有进行中派活时 409；**不删技能**。
 - 工具 / 技能目录：``/api/employees/tools``、``/api/employees/skills``（表单勾选用）
 - 派活查询与停止：``/api/assignments/{id}``（派活卡轮询；派活本身只经编排技能，ADR-0133）
 - 进行中的派活：``GET /api/employees/{id}/running``
@@ -20,8 +23,9 @@ from doclens.web_v2.models.employee import (
     DeletionBlockedResponse,
     Employee,
     EmployeeCreate,
-    EmployeeEnabledRequest,
     EmployeeListResponse,
+    EmployeePresetItem,
+    EmployeePresetListResponse,
     EmployeeRunInfo,
     EmployeeStopResponse,
     EmployeeUpdate,
@@ -38,13 +42,34 @@ logger = logging.getLogger(__name__)
 def _status_for(code: str) -> int:
     return {
         "NOT_FOUND": 404,
+        "PRESET_NOT_FOUND": 404,
         "NAME_CONFLICT": 409,
+        "PRESET_ALREADY_INSTALLED": 409,
     }.get(code, 400)
 
 
 @router.get("/employees", response_model=EmployeeListResponse)
 async def list_employees():
     return EmployeeListResponse(employees=[Employee(**e) for e in employees_store.list_employees()])
+
+
+# 静态路径须注册在 /employees/{emp_id} 之前
+@router.get("/employees/presets", response_model=EmployeePresetListResponse)
+async def list_presets():
+    """预置清单 + 入库状态：「新增员工」对话框的数据源。"""
+    return EmployeePresetListResponse(
+        presets=[EmployeePresetItem(**p) for p in employees_store.list_presets()],
+    )
+
+
+@router.post("/employees/presets/{preset}", response_model=Employee, status_code=201)
+async def create_from_preset(preset: str):
+    """从预置新增员工：拷配置、算名字、装技能（覆盖）、入库。单实例已入库 → 409。"""
+    try:
+        created = employees_store.create_from_preset(preset)
+    except employees_store.EmployeeError as e:
+        raise CortexAPIError(_status_for(e.code), e.code, str(e))
+    return Employee(**created)
 
 
 # 静态路径须注册在 /employees/{emp_id} 之前
@@ -118,19 +143,6 @@ async def delete_employee(emp_id: str):
     except employees_store.EmployeeError as e:
         raise CortexAPIError(_status_for(e.code), e.code, str(e))
     return {"ok": True}
-
-
-@router.post("/employees/{emp_id}/enabled", response_model=Employee)
-async def set_employee_enabled(emp_id: str, req: EmployeeEnabledRequest):
-    """启用/停用开关——前端唯一的员工写入口（增删改只走 CRUD 路由，UI 不暴露）。
-
-    停用不杀进行中的派活；派活循环自然跑完，之后的 dispatch 被 400 拦。
-    """
-    try:
-        updated = employees_store.set_employee_enabled(emp_id, req.enabled)
-    except employees_store.EmployeeError as e:
-        raise CortexAPIError(_status_for(e.code), e.code, str(e))
-    return Employee(**updated)
 
 
 @router.get("/employees/{emp_id}/running", response_model=EmployeeRunInfo)

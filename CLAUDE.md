@@ -77,7 +77,7 @@ doclens/                          # 业务宿主：分层见「模块边界」
 │   └── static/                   # Vite 构建产物
 ├── tui/                          # 终端界面（Textual）：app.py · commands.py · command_registry.py · theme.py · renderers/ · widgets/——**已过时不再维护**；其中搜索与对话功能已过时不再维护
 ├── skills/                       # 内置技能源（21 个：anti-patterns / ask-files / caveman / code-explain / deep-read / ego-remote / employee-orchestrator / gen-readme / ignore_rules / knowledge_base / megacave / memory-audit / open-window / paper-writing-pipeline / plan / rag-bench / release / repo-wiki / slides-gen / ultracave / wiki-maintain）——**无 book-to-skill 目录**（已由 deep-read 取代）
-├── employee_presets/             # 数字员工预置 **8 个**：researcher / code-fixer / paperbanana / social-media / literature-reviewer / outline-planner / paper-writer / worker-bee（工蜂，多实例）（各含 employee.json + skills/；**整目录未接线、不被任何代码加载**，见 ADR-0116）
+├── employee_presets/             # 数字员工预置 **8 个**：researcher / code-fixer / paperbanana / social-media / literature-reviewer / outline-planner / paper-writer / worker-bee（工蜂，多实例）。**随包分发**（package-data），是设置页「新增员工」的拷贝源（ADR-0135）；预置不自动入库，入库后与预置无关
 ├── arxiv/ · jimeng/ · mailer/ · vendor_pdf2zh/   # MCP 服务与内置第三方（arXiv 下载 / 即梦生图 / SMTP 发信 / PDF 翻译）
 ├── config.py · cortex_cli.py · __main__.py · runtime_info.py · worker_lifecycle.py   # cortex_cli 的离线子命令（`search` / `read_document` / `ai` / `index`）**均已过时不再维护**，只有 `gui` 仍在用
 ├── index_manager.py · index_probe.py · file_watcher.py · event_bus.py · events.py · search_targets.py · formatting.py

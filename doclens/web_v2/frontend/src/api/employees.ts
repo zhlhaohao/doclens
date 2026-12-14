@@ -13,8 +13,6 @@ export interface Employee {
   workdir_write: boolean;
   /** 免检通过（ADR-0134）：评审照跑但分数不决定去留，提交即达标、不返工 */
   unconditional_pass: boolean;
-  /** 启用开关：停用后不可派活、不进派活清单（进行中的不受影响） */
-  enabled: boolean;
   prompt: string;
   tools_allow: string[];
   tools_deny: string[];
@@ -39,7 +37,39 @@ export interface Employee {
   skills_missing: string[];
 }
 
-export type EmployeeInput = Omit<Employee, "id" | "created_at" | "updated_at" | "model_missing" | "review_model_missing" | "skills_missing" | "enabled">;
+export type EmployeeInput = Omit<Employee, "id" | "created_at" | "updated_at" | "model_missing" | "review_model_missing" | "skills_missing">;
+
+/** 设置页可编辑的六个运行参数（2026-12-14）：其余属性不显示、不可改。 */
+export interface EmployeeRuntimePatch {
+  model_preset_id?: string;
+  review_model_presets?: string[];
+  thinking_depth?: Employee["thinking_depth"];
+  score_threshold?: number;
+  token_budget?: number;
+  max_iterations?: number;
+}
+
+/** 员工预置（随包分发的模板）——「新增员工」对话框的一行。 */
+export interface EmployeePreset {
+  preset: string;
+  name: string;
+  description: string;
+  work_mode: "work_first" | "review_first";
+  /** 多实例预置（工蜂）：可反复新增，名字自动 -N */
+  multi_instance: boolean;
+  /** 单实例预置：已入库不可再新增 */
+  installed: boolean;
+  installed_as: string[];
+  /** 点「新增」会得到的名字 */
+  next_name: string | null;
+  /** 预置自带的技能（新增时会覆盖内部库同名技能） */
+  skills: string[];
+}
+
+export const EMPLOYEE_RUNTIME_KEYS: (keyof EmployeeRuntimePatch)[] = [
+  "model_preset_id", "review_model_presets", "thinking_depth",
+  "score_threshold", "token_budget", "max_iterations",
+];
 
 export interface ToolCatalogItem {
   name: string;
@@ -77,17 +107,20 @@ export async function updateEmployee(id: string, patch: Partial<EmployeeInput>):
   return request<Employee>(`/api/employees/${encodeURIComponent(id)}`, { method: "PUT", json: patch });
 }
 
-/** 删除；有进行中派活时后端 409，抛出的 Error.message 为后端 detail。 */
+/** 删除（真删除，没有停用态）；有进行中派活时后端 409，抛出的 Error.message 为后端 detail。 */
 export async function deleteEmployee(id: string): Promise<void> {
   await request<{ ok: true }>(`/api/employees/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
-/** 启用/停用——前端唯一的员工写入口（增删改只在后端 CRUD 路由，UI 不暴露）。 */
-export async function setEmployeeEnabled(id: string, enabled: boolean): Promise<Employee> {
-  return request<Employee>(`/api/employees/${encodeURIComponent(id)}/enabled`, {
-    method: "POST",
-    json: { enabled },
-  });
+/** 预置清单 + 入库状态（「新增员工」对话框的数据源）。 */
+export async function listEmployeePresets(): Promise<EmployeePreset[]> {
+  const r = await request<{ presets: EmployeePreset[] }>("/api/employees/presets");
+  return r.presets;
+}
+
+/** 从预置新增：拷配置、算名字（工蜂自动 -N）、装技能（覆盖）。单实例已入库 → 409。 */
+export async function createFromPreset(preset: string): Promise<Employee> {
+  return request<Employee>(`/api/employees/presets/${encodeURIComponent(preset)}`, { method: "POST" });
 }
 
 export async function getToolCatalog(): Promise<ToolCatalogItem[]> {

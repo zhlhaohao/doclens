@@ -147,6 +147,7 @@ doclens = [
     "web_v2/static/**/*",
     ".env.example",
     "skills/**/*",
+    "employee_presets/**/*",
 ]
 
 [tool.pytest.ini_options]

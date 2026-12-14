@@ -67,10 +67,6 @@ class EmployeeBase(BaseModel):
         max_length=500,
         description="审查范围（review_first）：既有对象所在目录。**本期忽略**——审查范围固定为知识库工作目录（ADR-0071 修订），字段保留供以后三层解析用",
     )
-    enabled: bool = Field(
-        default=True,
-        description="启用开关：停用后不可派活、不进派活清单；进行中的派活不受影响。旧数据缺键 = 启用",
-    )
     prompt: str = Field(
         ...,
         min_length=1,
@@ -182,10 +178,22 @@ class EmployeeUpdate(BaseModel):
     review_tool_rounds: Optional[int] = Field(default=None, ge=0)
 
 
-class EmployeeEnabledRequest(BaseModel):
-    """开关员工（``POST /employees/{id}/enabled``）。开关不走 PUT：前端只给启用/停用，不给编辑。"""
+class EmployeePresetItem(BaseModel):
+    """员工预置（随包分发的模板）的一项——「新增员工」对话框的一行。"""
 
-    enabled: bool
+    preset: str                       # 目录名（接口标识）
+    name: str                         # 预置的员工基名（工蜂的基名是「工蜂」）
+    description: str = ""
+    work_mode: WorkMode = DEFAULT_WORK_MODE
+    multi_instance: bool = False      # 多实例预置（工蜂）：可反复新增，名字自动 -N
+    installed: bool = False           # 单实例预置：已入库不可再新增
+    installed_as: list[str] = Field(default_factory=list)   # 该预置已入库的员工名（单实例 = 0/1 个，工蜂 = N 个）
+    next_name: Optional[str] = None   # 点「新增」会得到的名字（单实例 = 基名；工蜂 = 工蜂-N）
+    skills: list[str] = Field(default_factory=list)         # 预置自带的技能（新增时会覆盖内部库同名技能）
+
+
+class EmployeePresetListResponse(BaseModel):
+    presets: list[EmployeePresetItem]
 
 
 class Employee(EmployeeBase):

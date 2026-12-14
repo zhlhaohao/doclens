@@ -8,9 +8,11 @@ Git 同步，不随知识库切换而变。出厂为空、不预置。
 """
 import json
 import os
+import shutil
 import threading
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 from doclens.config import get_global_cortex_dir
@@ -108,8 +110,6 @@ def internal_skill_names() -> set[str]:
 def _decorate(emp: dict) -> dict:
     """补派生字段（预设缺失 / 内部技能缺失标记），去除非模型字段。"""
     out = {k: emp.get(k) for k in ("id", "name", "created_at", "updated_at", *_FIELDS)}
-    if out.get("enabled") is None:
-        out["enabled"] = True
     # 工作模式缺省兜底（ADR-0071）：旧员工无此字段 = 先做后评，零迁移
     if not out.get("work_mode"):
         out["work_mode"] = "work_first"
@@ -213,23 +213,9 @@ def update_employee(emp_id: str, updates: dict) -> dict:
     return _decorate(target)
 
 
-def set_employee_enabled(emp_id: str, enabled: bool) -> dict:
-    """启用/停用开关（前端唯一写入口；增删改走 CRUD 路由，前端不暴露）。
-
-    不杀进行中的派活——停用只拦新派活。旧记录缺 ``enabled`` 键视为启用。
-    """
-    with _LOCK:
-        data = _load()
-        target = next((e for e in data["employees"] if e.get("id") == emp_id), None)
-        if target is None:
-            raise EmployeeError("员工不存在", code="NOT_FOUND")
-        target["enabled"] = bool(enabled)
-        target["updated_at"] = _now()
-        _save(data)
-    return _decorate(target)
-
-
 def delete_employee(emp_id: str) -> bool:
+    """真删除（2026-12-14 决议：没有停用态，不想用就删）。**不连带删内部技能**——
+    技能可能被其他员工共用（六只工蜂共用一份）或被用户自建的员工引用。"""
     with _LOCK:
         data = _load()
         before = len(data["employees"])
@@ -238,3 +224,132 @@ def delete_employee(emp_id: str) -> bool:
             raise EmployeeError("员工不存在", code="NOT_FOUND")
         _save(data)
     return True
+
+
+# ---------------------------------------------------------------------------
+# 员工预置（随包分发的模板，新增员工的拷贝源；ADR-0116 补记）
+# ---------------------------------------------------------------------------
+
+#: 多实例预置：可反复新增，名字自动 `<基名>-N`（现有最大编号 +1，不复用）
+MULTI_INSTANCE_PRESETS: frozenset[str] = frozenset({"worker-bee"})
+
+
+def presets_dir() -> Path:
+    """预置目录 = 包内 ``doclens/employee_presets/``，不依赖 cwd（发行版在 site-packages 里）。"""
+    return Path(__file__).resolve().parent.parent / "employee_presets"
+
+
+def _preset_names(installed: list[dict]) -> list[str]:
+    return [str(e.get("name") or "") for e in installed]
+
+
+def _norm_name(name: str) -> str:
+    """与 employees_store._normalize_name 同口径（去首尾空白 + casefold）：
+    员工名唯一键是大小写不敏感的，预置判重不能用精确匹配——本机在册 `paperbanana`
+    与预置 `PaperBanana` 精确比较不等，会把已入库的预置误判成「可新增」。"""
+    return str(name or "").strip().casefold()
+
+
+def _instance_prefix_match(name: str, base: str) -> bool:
+    """`name` 是否属于基名 `base` 的实例族：等于基名，或 `<基名>-<数字>`。大小写不敏感。"""
+    n, b = _norm_name(name), _norm_name(base)
+    return n == b or (n.startswith(b + "-") and n[len(b) + 1:].isdigit())
+
+
+def _next_instance_name(base: str, installed_names: list[str]) -> str:
+    """`<基名>-N`：取现有最大编号 + 1。编号只增不复用（历史派活记录记着旧名字）。
+
+    没有任何实例时返回 ``<基名>-1``；裸基名（无 -N）的在册员工视为第 0 号、不参与编号，
+    避免把手工建的「工蜂」与实例混为一谈。
+    """
+    import re
+
+    pat = re.compile(r"^" + re.escape(base) + r"-(\d+)$", re.IGNORECASE)
+    nums = [int(m.group(1)) for n in installed_names if (m := pat.match(n))]
+    return f"{base}-{(max(nums) + 1) if nums else 1}"
+
+
+def list_presets(installed: Optional[list[dict]] = None) -> list[dict]:
+    """列出全部预置及其入库状态。目录不存在（开发态裁剪）→ 空列表，不抛。"""
+    if installed is None:
+        installed = list_employees()
+    installed_names = _preset_names(installed)
+    root = presets_dir()
+    out: list[dict] = []
+    if not root.is_dir():
+        return out
+    for d in sorted(root.iterdir()):
+        f = d / "employee.json"
+        if not d.is_dir() or not f.is_file():
+            continue
+        try:
+            raw = json.loads(f.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        base = str(raw.get("name") or d.name)
+        multi = d.name in MULTI_INSTANCE_PRESETS
+        if multi:
+            installed_as = sorted(n for n in installed_names if _instance_prefix_match(n, base))
+        else:
+            installed_as = [n for n in installed_names if _norm_name(n) == _norm_name(base)]
+        skills_dir = d / "skills"
+        out.append({
+            "preset": d.name,
+            "name": base,
+            "description": str(raw.get("description") or ""),
+            "work_mode": str(raw.get("work_mode") or "work_first"),
+            "multi_instance": multi,
+            "installed": (not multi) and bool(installed_as),
+            "installed_as": installed_as,
+            "next_name": _next_instance_name(base, installed_names) if multi else base,
+            "skills": sorted(p.name for p in skills_dir.iterdir() if p.is_dir()) if skills_dir.is_dir() else [],
+        })
+    return out
+
+
+def _install_preset_skills(preset: str) -> list[str]:
+    """把预置自带的技能拷进内部技能库，**覆盖**同名技能（2026-12-14 决议：技能跟包走）。
+
+    返回实际写入的技能名。单个技能拷贝失败不阻断——员工仍可创建，派活时
+    ``skills_missing`` 会如实报缺。
+    """
+    src_root = presets_dir() / preset / "skills"
+    if not src_root.is_dir():
+        return []
+    dst_root = internal_skills_dir()
+    dst_root.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    for src in sorted(p for p in src_root.iterdir() if p.is_dir()):
+        dst = dst_root / src.name
+        try:
+            if dst.exists():
+                shutil.rmtree(dst)
+            shutil.copytree(src, dst)
+            written.append(src.name)
+        except OSError:
+            continue
+    return written
+
+
+def create_from_preset(preset: str, installed: Optional[list[dict]] = None) -> dict:
+    """从预置新增一个员工：拷 employee.json → 算名字 → 装技能（覆盖）→ 过模型校验入库。
+
+    单实例预置已入库 → ``PRESET_ALREADY_INSTALLED``（409）；预置不存在 → ``PRESET_NOT_FOUND``（404）。
+    """
+    if installed is None:
+        installed = list_employees()
+    item = next((p for p in list_presets(installed) if p["preset"] == preset), None)
+    if item is None:
+        raise EmployeeError(f"预置不存在：{preset}", code="PRESET_NOT_FOUND")
+    if item["installed"]:
+        raise EmployeeError(
+            f"「{item['name']}」已在册（{', '.join(item['installed_as'])}）——要更新请先删除再新增",
+            code="PRESET_ALREADY_INSTALLED",
+        )
+    raw = json.loads((presets_dir() / preset / "employee.json").read_text(encoding="utf-8"))
+    raw["name"] = item["next_name"]
+    _install_preset_skills(preset)
+    try:
+        return create_employee(EmployeeCreate(**raw))
+    except TypeError as e:
+        raise EmployeeError(f"预置 {preset} 的 employee.json 不合法：{e}", code="PRESET_INVALID") from None

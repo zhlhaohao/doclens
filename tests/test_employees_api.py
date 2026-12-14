@@ -1,8 +1,8 @@
 """数字员工 API 层（路由函数直调 + 桩注入，不起 TestClient——对齐 test_manual_compact_api 先例）。
 
 覆盖：CRUD 映射（201/404/409）、工具/技能目录、派活的前置校验（404/400/409）、
-启用/停用开关（404 / 停用拦派活 / 旧数据缺键 = 启用 / PUT 不碰 enabled）、
-删除被进行中派活阻止、停止。
+员工预置（列出 / 从预置新增 / 单实例判重 / 工蜂编号 / 技能覆盖 / 删除不删技能）、
+enabled 已取消（模型无该字段、旧 JSON 残留键忽略）、删除被进行中派活阻止、停止。
 """
 from __future__ import annotations
 
@@ -113,50 +113,146 @@ def test_dispatch_endpoint_removed():
     assert inspect.iscoroutinefunction(api.get_assignment)
 
 
-def test_enabled_toggle(monkeypatch):
-    """启用/停用开关：前端唯一写入口。停用即不可派活（员工清单里标 disabled）、不杀进行中；
-    旧数据缺键 = 启用；PUT 碰不到 enabled。"""
+def test_enabled_is_gone_and_legacy_key_ignored(monkeypatch):
+    """2026-12-14 取消 enabled：模型没有该字段、PUT 碰不到、旧 JSON 里的残留键读时忽略。"""
     monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
                         lambda kind=None: [{"id": "p1", "kind": "llm"}])
     created = asyncio.run(api.create_employee(_req()))
-    assert created.enabled is True
-
-    off = asyncio.run(api.set_employee_enabled(created.id, api.EmployeeEnabledRequest(enabled=False)))
-    assert off.enabled is False and off.id == created.id
-    assert es.get_employee(created.id)["enabled"] is False
-    assert off.updated_at >= created.updated_at   # 开关是一次配置变更，bump updated_at
-
-    # 停用时若有进行中派活：不杀不拦——直接落盘，running 仍在
-    st = er.AssignmentState(session_id="s-run", employee_id=created.id, employee_name="tom",
-                            artifact_dir=Path("/k/a"), started_at="now", iteration=1)
-    er._active["s-run"] = st
-    assert asyncio.run(api.set_employee_enabled(created.id, api.EmployeeEnabledRequest(enabled=True))).enabled is True
-    assert asyncio.run(api.running_assignment(created.id)).session_id == "s-run"
-    er._active.clear()
-
-    with pytest.raises(CortexAPIError) as ei2:
-        asyncio.run(api.set_employee_enabled("nope", api.EmployeeEnabledRequest(enabled=False)))
-    assert ei2.value.status == 404 and ei2.value.code == "NOT_FOUND"
-
-    # PUT 不能改 enabled（开关与编辑职责分离）
-    upd = asyncio.run(api.update_employee(created.id, EmployeeUpdate(score_threshold=70)))
-    assert upd.score_threshold == 70 and upd.enabled is True
-    assert not hasattr(EmployeeUpdate, "enabled") or "enabled" not in EmployeeUpdate.model_fields
-
-
-def test_legacy_record_without_enabled_key_defaults_on(monkeypatch):
-    """旧 JSON 没有 enabled 键 → 视为启用。"""
-    monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
-                        lambda kind=None: [{"id": "p1", "kind": "llm"}])
-    asyncio.run(api.create_employee(_req()))
+    assert not hasattr(created, "enabled")
+    assert not hasattr(api, "set_employee_enabled") and not hasattr(api, "EmployeeEnabledRequest")
+    # 旧 JSON 里可能还留着 enabled 键（升级前停用过的员工）——读时丢弃，不影响可用性
     p = es._path()
     data = json.loads(p.read_text(encoding="utf-8"))
-    for e in data["employees"]:
-        e.pop("enabled", None)
+    data["employees"][0]["enabled"] = False
     p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-
     emp = es.list_employees()[0]
-    assert emp["enabled"] is True
+    assert "enabled" not in emp
+    upd = asyncio.run(api.update_employee(created.id, EmployeeUpdate(score_threshold=70)))
+    assert upd.score_threshold == 70 and not hasattr(upd, "enabled")
+
+
+# ---------------------------------------------------------------------------
+# 员工预置：列出 / 从预置新增 / 单实例判重 / 工蜂多实例编号 / 技能覆盖 / 删除不删技能
+# ---------------------------------------------------------------------------
+
+
+def _fake_presets(tmp_path: Path, monkeypatch) -> Path:
+    """在临时目录造两个预置：单实例 researcher、多实例 worker-bee（各带一个技能副本）。"""
+    root = tmp_path / "presets"
+    for d, (name, skill) in {"researcher": ("研究员", "research-report"),
+                             "worker-bee": ("工蜂", "general-work")}.items():
+        (root / d / "skills" / skill).mkdir(parents=True)
+        (root / d / "employee.json").write_text(json.dumps({
+            "name": name, "description": f"{name} 描述", "prompt": "p", "review_criteria": "c",
+            "review_skill": "rev-a", "artifact_root": "员工产物/x",
+            "skills_allow": [skill] if d == "researcher" else [],
+        }, ensure_ascii=False), encoding="utf-8")
+        (root / d / "skills" / skill / "SKILL.md").write_text(
+            f"---\nname: {skill}\ndescription: {skill} 预置版\n---\n预置正文\n", encoding="utf-8")
+    monkeypatch.setattr(es, "presets_dir", lambda: root)
+    return root
+
+
+def test_list_presets_reports_installed_and_next_name(tmp_path, monkeypatch):
+    _fake_presets(tmp_path, monkeypatch)
+    monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
+                        lambda kind=None: [{"id": "p1", "kind": "llm"}])
+    items = {p["preset"]: p for p in es.list_presets()}
+    assert set(items) == {"researcher", "worker-bee"}
+    assert items["researcher"]["multi_instance"] is False and items["researcher"]["installed"] is False
+    assert items["worker-bee"]["multi_instance"] is True
+    assert items["worker-bee"]["next_name"] == "工蜂-1"
+    assert items["researcher"]["skills"] == ["research-report"]
+
+    es.create_employee(_req(name="研究员", skills_allow=["research-report"]))
+    es.create_employee(_req(name="工蜂-1", skills_allow=[]))
+    es.create_employee(_req(name="工蜂-3", skills_allow=[]))        # 中间删过 2：编号不复用
+    items = {p["preset"]: p for p in es.list_presets()}
+    assert items["researcher"]["installed"] is True
+    assert items["researcher"]["installed_as"] == ["研究员"]
+    assert items["worker-bee"]["installed"] is False                 # 多实例永远可再加
+    assert items["worker-bee"]["installed_as"] == ["工蜂-1", "工蜂-3"]
+    assert items["worker-bee"]["next_name"] == "工蜂-4"              # 最大编号 +1
+
+
+def test_preset_dedup_is_case_insensitive_like_employee_name_key(tmp_path, monkeypatch):
+    """判重与员工名唯一键同口径（casefold）：在册 `paperbanana` 要认出预置 `PaperBanana` 已入库。
+
+    真机踩坑：本机在册小写、预置大写，精确比较把已入库的预置误判成「可新增」。
+    """
+    root = tmp_path / "presets"
+    (root / "pb" / "skills").mkdir(parents=True)
+    (root / "pb" / "employee.json").write_text(json.dumps({
+        "name": "PaperBanana", "prompt": "p", "review_criteria": "c", "review_skill": "rev-a",
+        "artifact_root": "员工产物/x",
+    }), encoding="utf-8")
+    monkeypatch.setattr(es, "presets_dir", lambda: root)
+    monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
+                        lambda kind=None: [{"id": "p1", "kind": "llm"}])
+    es.create_employee(_req(name="paperbanana"))
+    item = es.list_presets()[0]
+    assert item["installed"] is True and item["installed_as"] == ["paperbanana"]
+    with pytest.raises(es.EmployeeError) as ei:
+        es.create_from_preset("pb")
+    assert ei.value.code == "PRESET_ALREADY_INSTALLED"
+    # 工蜂实例族同样大小写不敏感：`Worker-Bee-2` 也算 base `worker-bee` 的实例
+    assert es._instance_prefix_match("Worker-Bee-2", "worker-bee") is True
+    assert es._instance_prefix_match("worker-bee", "worker-bee") is True
+    assert es._instance_prefix_match("worker-bee-x", "worker-bee") is False   # 后缀非数字不算实例
+    assert es._instance_prefix_match("worker-bee-2-extra", "worker-bee") is False
+
+
+def test_create_from_preset_single_instance_rejects_duplicate(tmp_path, monkeypatch):
+    _fake_presets(tmp_path, monkeypatch)
+    monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
+                        lambda kind=None: [{"id": "p1", "kind": "llm"}])
+    first = asyncio.run(api.create_from_preset("researcher"))
+    assert first.name == "研究员" and first.skills_missing == []
+    with pytest.raises(CortexAPIError) as ei:
+        asyncio.run(api.create_from_preset("researcher"))
+    assert ei.value.status == 409 and ei.value.code == "PRESET_ALREADY_INSTALLED"
+    with pytest.raises(CortexAPIError) as ei2:
+        asyncio.run(api.create_from_preset("nope"))
+    assert ei2.value.status == 404 and ei2.value.code == "PRESET_NOT_FOUND"
+
+
+def test_create_from_preset_worker_bee_numbers_and_skills_overwrite(tmp_path, monkeypatch):
+    """工蜂可反复新增，编号 +1；预置技能覆盖内部库同名技能（用户手改会被冲掉，是决议）。"""
+    _fake_presets(tmp_path, monkeypatch)
+    monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
+                        lambda kind=None: [{"id": "p1", "kind": "llm"}])
+    # 内部库里已有一个「手改过」的 general-work
+    lib = es.internal_skills_dir() / "general-work"
+    lib.mkdir(parents=True)
+    (lib / "SKILL.md").write_text("---\nname: general-work\n---\n用户手改版\n", encoding="utf-8")
+
+    b1 = asyncio.run(api.create_from_preset("worker-bee"))
+    b2 = asyncio.run(api.create_from_preset("worker-bee"))
+    assert (b1.name, b2.name) == ("工蜂-1", "工蜂-2")
+    assert b2.skills_missing == []
+    assert "预置正文" in (lib / "SKILL.md").read_text(encoding="utf-8")       # 被覆盖
+    assert "用户手改版" not in (lib / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_delete_employee_keeps_shared_skills(tmp_path, monkeypatch):
+    """删除不连带删技能：两只工蜂共用 general-work，删一只后另一只仍可用、技能仍在。"""
+    _fake_presets(tmp_path, monkeypatch)
+    monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
+                        lambda kind=None: [{"id": "p1", "kind": "llm"}])
+    b1 = asyncio.run(api.create_from_preset("worker-bee"))
+    b2 = asyncio.run(api.create_from_preset("worker-bee"))
+    assert (es.internal_skills_dir() / "general-work" / "SKILL.md").exists()
+    asyncio.run(api.delete_employee(b1.id))
+    assert es.get_employee(b1.id) is None
+    assert (es.internal_skills_dir() / "general-work" / "SKILL.md").exists()
+    assert es.get_employee(b2.id)["skills_missing"] == []
+
+
+def test_presets_dir_resolves_inside_package():
+    """预置目录随包定位，不依赖 cwd（发行版在 site-packages）。"""
+    d = es.presets_dir()
+    assert d.name == "employee_presets" and d.parent.name == "doclens"
+    assert (d / "worker-bee" / "employee.json").is_file()
 
 
 def test_delete_blocked_and_stop_when_running(monkeypatch):

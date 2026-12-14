@@ -32,8 +32,6 @@ _dispatch_locks_guard = threading.Lock()
 def _validate_employee(emp: Optional[dict]) -> dict:
     if emp is None:
         raise runner.DispatchError("员工不存在", "NOT_FOUND", 404)
-    if not emp.get("enabled", True):
-        raise runner.DispatchError(f"员工「{emp['name']}」已停用", "EMPLOYEE_DISABLED", 400)
     if emp.get("model_missing") or emp.get("review_model_missing"):
         raise runner.DispatchError("员工模型预设缺失", "MODEL_MISSING", 400)
     if emp.get("skills_missing"):
@@ -70,8 +68,6 @@ def list_employees() -> dict:
     }
     employees = []
     for emp in employees_store.list_employees():
-        if not emp.get("enabled", True):
-            continue
         missing = list(emp.get("skills_missing") or [])
         employees.append({
             "id": emp["id"], "name": emp["name"],
