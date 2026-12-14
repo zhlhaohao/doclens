@@ -221,3 +221,167 @@ def test_reconcile_reap_triggers_sync(monkeypatch):
     asyncio.run(mgr._reconcile_once())  # noqa: SLF001
     assert len(calls) == 1
 
+
+# ---------- failed 自动重连（2026-12-14 事故：瞬时断流 → server 永久下线） ----------
+
+
+def test_retry_backoff_sequence():
+    """30 → 60 → 120 → 240 → 300 封顶；0/负数按首次处理。"""
+    from doclens.mcp_client import _retry_backoff
+
+    assert _retry_backoff(0) == 30.0
+    assert _retry_backoff(1) == 30.0
+    assert _retry_backoff(2) == 60.0
+    assert _retry_backoff(3) == 120.0
+    assert _retry_backoff(4) == 240.0
+    assert _retry_backoff(5) == 300.0
+    assert _retry_backoff(50) == 300.0   # 封顶，不会指数爆炸
+
+
+def test_describe_error_expands_exception_group():
+    """ExceptionGroup 必须展开子异常类型与消息（str() 只给「N sub-exception」）。"""
+    from doclens.mcp_client import _describe_error
+
+    eg = ExceptionGroup("unhandled errors in a TaskGroup", [ConnectionResetError("boom")])
+    out = _describe_error(eg)
+    assert "ExceptionGroup[1]" in out
+    assert "ConnectionResetError" in out
+    assert "boom" in out
+    # 普通异常原样给类型 + 消息
+    assert _describe_error(ValueError("bad")) == "ValueError: bad"
+
+
+def test_unavailable_text_tells_llm_not_to_retry():
+    """短路文案必须明确「重试无效」——否则 agent 持旧工具快照反复撞墙。"""
+    from doclens.mcp_client import _unavailable_text
+
+    failed = _unavailable_text("anysearch", "failed")
+    assert "重试本工具当前无效" in failed and "自动重连" in failed
+    # 每种不可用状态都必须带明确的「别重试」指令（措辞可以是「请勿」或「不要」）
+    for status in ("failed", "connecting", "removed", "stopped"):
+        text = _unavailable_text("srv", status)
+        assert "重试" in text
+        assert ("请勿" in text) or ("不要" in text)
+
+
+def _failed_manager(monkeypatch, *, failed_ago: float, retry_count: int = 1):
+    """建一个含 failed 连接、且 _spawn 被记录（不真建协程）的 manager。"""
+    import time
+
+    from doclens import mcp_client
+    from doclens.mcp_client import McpClientManager, _ServerConnection
+
+    monkeypatch.setattr(mcp_client, "builtin_server_configs", lambda: [])
+    mgr = McpClientManager()
+    cfg = {"id": "srv1", "name": "anysearch", "transport": "http", "url": "http://x/mcp"}
+    conn = _ServerConnection(cfg)
+    conn.status = "failed"
+    conn.error = "Connection closed"
+    conn.retry_count = retry_count
+    conn.failed_at = time.monotonic() - failed_ago
+    mgr._connections["srv1"] = conn  # noqa: SLF001
+    spawned = []
+    monkeypatch.setattr(
+        mgr, "_spawn",
+        lambda sid, c, retry_count=0: spawned.append((sid, retry_count)),
+    )
+    monkeypatch.setattr(mcp_servers_store, "get_all_raw", lambda: [dict(cfg)])
+    return mgr, spawned
+
+
+def test_reconcile_failed_backoff_not_due_no_respawn(monkeypatch):
+    """退避未到期：不重连（避免坏 server 每 10s 重试刷日志）。"""
+    import asyncio
+
+    mgr, spawned = _failed_manager(monkeypatch, failed_ago=1.0, retry_count=1)
+    asyncio.run(mgr._reconcile_once())  # noqa: SLF001
+    assert spawned == []
+    assert mgr._connections["srv1"].status == "failed"  # noqa: SLF001
+
+
+def test_reconcile_failed_backoff_due_auto_respawn(monkeypatch):
+    """退避到期：自动重连并继承 retry_count（失败计数跨重建累积）。"""
+    import asyncio
+
+    mgr, spawned = _failed_manager(monkeypatch, failed_ago=31.0, retry_count=1)
+    asyncio.run(mgr._reconcile_once())  # noqa: SLF001
+    assert spawned == [("srv1", 1)]
+
+
+def test_reconcile_failed_retry_count_grows_backoff(monkeypatch):
+    """第 3 次失败退避 120s：60s 前不重连，121s 后才重连。"""
+    import asyncio
+
+    mgr, spawned = _failed_manager(monkeypatch, failed_ago=60.0, retry_count=3)
+    asyncio.run(mgr._reconcile_once())  # noqa: SLF001
+    assert spawned == []
+
+    mgr, spawned = _failed_manager(monkeypatch, failed_ago=121.0, retry_count=3)
+    asyncio.run(mgr._reconcile_once())  # noqa: SLF001
+    assert spawned == [("srv1", 3)]
+
+
+def test_reconcile_failed_no_timestamp_retries(monkeypatch):
+    """failed_at 缺失（异常路径兜底）：立即可重试，不因时间戳缺失永久卡死。"""
+    import asyncio
+
+    mgr, spawned = _failed_manager(monkeypatch, failed_ago=0.0)
+    mgr._connections["srv1"].failed_at = None  # noqa: SLF001
+    asyncio.run(mgr._reconcile_once())  # noqa: SLF001
+    assert spawned == [("srv1", 1)]
+
+
+# ---------- handler 短路（按 server_id 现查连接表 + 文案 + 日志） ----------
+
+
+def _handler_manager(status=None, *, in_table=True, session=None):
+    from doclens.mcp_client import McpClientManager, _ServerConnection
+
+    mgr = McpClientManager()
+    cfg = {"id": "srv1", "name": "anysearch", "transport": "http", "url": "http://x/mcp"}
+    conn = _ServerConnection(cfg)
+    conn.session = session
+    if status:
+        conn.status = status
+    if in_table:
+        mgr._connections["srv1"] = conn  # noqa: SLF001
+    mgr._loop = object()   # 非 None：短路判定走连接状态而非 loop 缺失
+    return mgr, conn, mgr._make_handler(conn, "search")
+
+
+def test_handler_failed_returns_no_retry_text_and_logs(caplog):
+    """failed 连接：文案明确别重试，且短路必须有日志（旧实现静默）。"""
+    import logging
+
+    mgr, _conn, handler = _handler_manager("failed")
+    with caplog.at_level(logging.WARNING, logger="doclens.mcp_client"):
+        out = handler(query="x")
+    assert "重试本工具当前无效" in out
+    assert any("短路" in r.getMessage() for r in caplog.records)
+
+
+def test_handler_connecting_returns_no_retry_text():
+    _mgr, _conn, handler = _handler_manager("connecting")
+    out = handler(query="x")
+    assert "不要连续重试" in out
+
+
+def test_handler_removed_from_table_never_calls_stale_session():
+    """连接已从表中摘除：即便旧闭包对象挂着 session，也绝不投递调用。"""
+    _mgr, _conn, handler = _handler_manager("ok", in_table=False, session=object())
+    out = handler(query="x")
+    assert "已下线" in out
+
+
+def test_handler_reads_live_connection_not_closure():
+    """自动重连会换新连接对象：旧 handler 必须用表里的新连接，而非闭包旧对象。"""
+    from doclens.mcp_client import _ServerConnection
+
+    mgr, old, handler = _handler_manager("ok", session=object())
+    new = _ServerConnection(dict(old.cfg))
+    new.status = "failed"       # 重连后又失败
+    new.session = None
+    mgr._connections["srv1"] = new  # noqa: SLF001
+    out = handler(query="x")
+    assert "连接已断开" in out   # 读的是新连接状态，不是旧闭包的 ok
+

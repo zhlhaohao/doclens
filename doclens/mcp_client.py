@@ -23,6 +23,8 @@ import asyncio
 import json
 import logging
 import threading
+import time
+import traceback
 from typing import Any, Dict, List, Optional, Tuple
 
 from doclens.worker_lifecycle import WorkerStopState, join_thread
@@ -43,11 +45,78 @@ REAP_GRACE = 5.0               # reconcile 收割单个会话的宽限（秒）
 RESULT_MAX_CHARS = 30_000      # 工具结果截断上限（字符）
 RECONCILE_INTERVAL = 10.0      # 配置对账轮询间隔（秒）；热更新延迟上限即为此值
 
-# 状态机：disabled → connecting → ok / failed（failed 等下次变更或手动重连）
+# 状态机：disabled → connecting → ok / failed
+# failed 不再是终态：_reconcile_once 按退避自动重连（见 RETRY_BACKOFF_*）
 STATUS_DISABLED = "disabled"
 STATUS_CONNECTING = "connecting"
 STATUS_OK = "ok"
 STATUS_FAILED = "failed"
+
+# failed 自动重连退避（秒）：30 → 60 → 120 → 240 → 300（封顶）。
+# 粒度受 RECONCILE_INTERVAL 约束——到点后的首个对账轮才真正重连。
+# 连续失败次数只增不减，连接成功即清零（_run_connection 内）。
+RETRY_BACKOFF_BASE = 30.0
+RETRY_BACKOFF_CAP = 300.0
+
+
+def _retry_backoff(retry_count: int) -> float:
+    """第 ``retry_count`` 次失败后应等待的秒数（指数退避，封顶 RETRY_BACKOFF_CAP）。
+
+    retry_count 从 1 起（首次失败）；0 视为首次，取基数。
+    """
+    n = max(int(retry_count), 1) - 1
+    # 指数上限：30 × 2^4 已超封顶，再大只做无谓的大整数运算
+    return min(RETRY_BACKOFF_BASE * (2 ** min(n, 8)), RETRY_BACKOFF_CAP)
+
+
+def _unavailable_text(server_name: str, status: str) -> str:
+    """连接不可用时返回给 LLM 的短路文案（必须明确「重试无效」）。
+
+    进行中对话持旧工具表快照（见模块 docstring），看不到工具已被摘除——
+    文案若只说「不可用」，LLM 会持续重试（2026-12-14 anysearch 断流后
+    7 分钟内 16 次调用、白烧约 31.8 万 token）。
+    """
+    if status == STATUS_FAILED:
+        return (
+            f"Error: MCP server '{server_name}' 连接已断开，宿主正在按退避策略自动重连。"
+            "重试本工具当前无效，请勿重复调用；请改用其他工具，或等待重连完成后再试。"
+        )
+    if status == STATUS_CONNECTING:
+        return (
+            f"Error: MCP server '{server_name}' 正在建立连接（握手尚未完成）。"
+            "请稍后再试一次或改用其他工具，不要连续重试。"
+        )
+    if status == "removed":
+        return (
+            f"Error: MCP server '{server_name}' 已下线（配置已删除或连接已收割）。"
+            "本次调用无效，请勿重试本工具，改用其他工具。"
+        )
+    return (
+        f"Error: MCP server '{server_name}' 不可用（状态: {status}）。"
+        "本次调用无效，请勿重试本工具，改用其他工具。"
+    )
+
+
+def _describe_error(exc: BaseException) -> str:
+    """异常摘要：展开 ExceptionGroup 子异常。
+
+    ``str(ExceptionGroup)`` 只给「unhandled errors in a TaskGroup (1 sub-exception)」，
+    子异常类型与消息全丢（2026-12-14 anysearch 断流排障卡在这里）。
+    """
+    parts: List[str] = []
+
+    def _walk(e: BaseException, depth: int) -> None:
+        subs = getattr(e, "exceptions", None)
+        if subs and depth < 3:
+            parts.append(f"{type(e).__name__}[{len(subs)}]")
+            for sub in subs:
+                _walk(sub, depth + 1)
+        else:
+            parts.append(f"{type(e).__name__}: {e}")
+
+    _walk(exc, 0)
+    return " ← ".join(parts)
+
 
 # 触发重连的配置指纹字段（这些变了才重连；name/notes 等变动不需要）
 _RECONNECT_FIELDS = (
@@ -207,6 +276,9 @@ class _ServerConnection:
         self.error: Optional[str] = None
         self.task: Optional[asyncio.Task] = None
         self._closed = asyncio.Event()
+        # 自动重连退避：最近一次失败的单调时钟时间戳 + 连续失败次数
+        self.failed_at: Optional[float] = None
+        self.retry_count: int = 0
 
     def fingerprint(self) -> tuple:
         """连接相关字段的指纹（变更 → 需要重连）。"""
@@ -378,6 +450,22 @@ class McpClientManager:
                 await self._reap(server_id, conn)
                 self._spawn(server_id, cfg)
                 dirty = True
+            # failed 不再是终态：退避到期即自动重连（2026-12-14 修复）。
+            # 旧行为下瞬时断流会让 server 永久下线，直到人工手动重连。
+            elif conn.status == STATUS_FAILED and self._failed_retry_due(conn):
+                logger.info(
+                    "[mcp-client] 自动重连 %s（第 %d 次失败后退避 %ds 到期）",
+                    cfg.get("name"), conn.retry_count,
+                    int(_retry_backoff(conn.retry_count)),
+                )
+                # failed 协程正常已自然退出（异常在 _run_connection 内被吞并记状态），
+                # 仍走 _reap 兜底：协程若卡在 SDK 清理里未退，收割能取消它，
+                # 避免同一 server_id 叠两条连接。
+                await self._reap(server_id, conn)
+                # retry_count 继承：失败计数跨重建累积，成功时由 _run_connection 清零
+                self._spawn(server_id, cfg, retry_count=conn.retry_count)
+                # 工具表不变（failed 连接的工具早已在失败分支同步摘除），
+                # 不置 dirty——避免每次退避重试刷一条「工具表已同步」INFO
 
         # disabled 且从未建连的补壳（轮询展示 disabled 状态）
         for server_id, cfg in by_id.items():
@@ -389,12 +477,25 @@ class McpClientManager:
         if dirty:
             self._sync_runtime_tools()
 
-    def _spawn(self, server_id: str, cfg: dict) -> None:
+    def _spawn(self, server_id: str, cfg: dict, retry_count: int = 0) -> None:
+        """建连接并挂协程。``retry_count`` 继承上次失败计数（退避连续性）。"""
         conn = _ServerConnection(cfg)
+        conn.retry_count = retry_count
         self._connections[server_id] = conn
         conn.task = asyncio.get_running_loop().create_task(
             self._run_connection(server_id, conn)
         )
+
+    @staticmethod
+    def _failed_retry_due(conn: "_ServerConnection") -> bool:
+        """failed 连接是否已到自动重连时刻（退避到期）。
+
+        failed_at 缺失（理论上不会发生）视为立即可重试——宁可多试一次，
+        也不让 server 因时间戳缺失永久卡死。
+        """
+        if conn.failed_at is None:
+            return True
+        return (time.monotonic() - conn.failed_at) >= _retry_backoff(conn.retry_count)
 
     async def _reap(self, server_id: str, conn: _ServerConnection) -> None:
         """收割单个连接：取消协程 + 等待退出（宽限 REAP_GRACE）。
@@ -466,6 +567,8 @@ class McpClientManager:
                     ]
                     conn.status = STATUS_OK
                     conn.error = None
+                    conn.failed_at = None
+                    conn.retry_count = 0
                     if len(conn.tools) > MCP_MAX_TOOLS_PER_SERVER:
                         logger.warning(
                             "[mcp-client] %s 暴露 %d 个工具，超出上限 %d，截断",
@@ -483,10 +586,17 @@ class McpClientManager:
             raise
         except Exception as e:  # noqa: BLE001
             conn.status = STATUS_FAILED
-            conn.error = str(e)
+            # str(ExceptionGroup) 只给「(N sub-exception)」，子异常类型与消息全丢
+            conn.error = _describe_error(e)
             conn.session = None
             conn.tools = []
-            logger.warning("[mcp-client] 连接 %s 失败: %s", name, e)
+            conn.failed_at = time.monotonic()
+            conn.retry_count += 1
+            logger.warning(
+                "[mcp-client] 连接 %s 失败（第 %d 次，%ds 后自动重连）: %s\n%s",
+                name, conn.retry_count, int(_retry_backoff(conn.retry_count)),
+                conn.error, "".join(traceback.format_exception(e)),
+            )
             self._sync_runtime_tools()
 
     def _open_transport(self, cfg: dict):
@@ -563,21 +673,47 @@ class McpClientManager:
         return tools, handlers
 
     def _make_handler(self, conn: _ServerConnection, tool_name: str):
-        """构建单个工具 handler：闭包绑定连接与工具名，跨 loop 投递。
+        """构建单个工具 handler：闭包绑定 server_id 与工具名，跨 loop 投递。
 
         handler 可能从 uvicorn loop（GUI chat）被调用——同步函数内经
         ``run_coroutine_threadsafe`` 投递到专属 loop 并阻塞等结果。
         planify streaming runner 对同步 handler 用 ``asyncio.to_thread``，
         因此阻塞等待不卡请求 loop。
+
+        **按 server_id 现查连接表**，不闭包绑死建表时的 conn：自动重连会为
+        同一 server_id 换新的 _ServerConnection 对象，进行中对话持的旧
+        handler 若绑死旧对象，重连成功后仍然永远短路（2026-12-14 事故）。
         """
         server_name = conn.cfg.get("name", "")
-        timeout = float(conn.cfg.get("timeout", 30))
+        server_id = conn.cfg.get("id")
 
         def handler(**kwargs: Any) -> str:
-            session = conn.session
+            # 现查连接表：自动重连会为同一 server_id 换新 _ServerConnection 对象
+            cur = self._connections.get(server_id) if server_id else None
+            if cur is None:
+                # 连接已从表中摘除（配置删除 / 收割中 / 重连间隙）——旧闭包对象
+                # 的 session 已失效，绝不能再投递调用
+                logger.warning(
+                    "[mcp-client] 短路 %s/%s：连接已不在连接表中（已下线或收割中）",
+                    server_name, tool_name,
+                )
+                return _unavailable_text(server_name, "removed")
+            session = cur.session
             loop = self._loop
-            if session is None or loop is None or self._stop_requested.is_set():
-                return f"Error: MCP server '{server_name}' 不可用（未连接或已停止）"
+            if self._stop_requested.is_set() or loop is None:
+                status = "stopped"
+            elif session is None:
+                status = cur.status
+            else:
+                status = None
+            if status is not None:
+                # 短路分支此前无日志——agent 持续撞墙在日志里完全隐形
+                logger.warning(
+                    "[mcp-client] 短路 %s/%s：连接不可用（状态 %s）",
+                    server_name, tool_name, status,
+                )
+                return _unavailable_text(server_name, status)
+            timeout = float(cur.cfg.get("timeout", 30))
             future = asyncio.run_coroutine_threadsafe(
                 session.call_tool(tool_name, dict(kwargs)), loop
             )
@@ -587,7 +723,19 @@ class McpClientManager:
                 logger.warning(
                     "[mcp-client] 调用 %s/%s 失败: %s", server_name, tool_name, e
                 )
-                return f"Error: {e}"
+                if isinstance(e, TimeoutError):
+                    return (
+                        f"Error: MCP server '{server_name}' 工具 {tool_name} 调用超时"
+                        f"（{timeout:g}s 未返回）。请勿原样重试："
+                        "缩小请求规模，或改用其他工具。"
+                    )
+                if cur.status != STATUS_OK:
+                    # 连接已掉线（协程侧已转 failed 并摘工具）——按不可用文案短路
+                    return _unavailable_text(server_name, cur.status)
+                return (
+                    f"Error: MCP server '{server_name}' 工具 {tool_name} 调用失败：{e}。"
+                    "请勿原样重试；先检查参数，或改用其他工具。"
+                )
             return normalize_tool_result(result)
 
         return handler

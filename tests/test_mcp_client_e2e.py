@@ -13,6 +13,7 @@ import pytest
 from doclens.web_v2 import mcp_servers_store
 
 FIXTURE = Path(__file__).parent / "fixtures" / "mcp_echo_server_fixture.py"
+FLAKY = Path(__file__).parent / "fixtures" / "mcp_flaky_server_fixture.py"
 
 
 @pytest.fixture(autouse=True)
@@ -144,3 +145,41 @@ def test_failed_server_does_not_block(manager):
     assert snap is not None
     assert snap["error"]
     assert "bash" in [t["name"] for t in manager._runtime.tools]
+
+
+def test_failed_server_auto_reconnects_after_backoff(manager, monkeypatch, tmp_path):
+    """failed 不再是终态：首次启动失败 → 退避到期自动重连 → 工具恢复可用。
+
+    回归 2026-12-14 anysearch 断流事故：旧行为下 failed 永不自动重连，
+    server 在进程生命周期内永久下线，需人工手动重连。
+    """
+    from doclens import mcp_client
+
+    # 退避基数收窄到 0.5s（生产 30s），配合 fixture 的 RECONCILE_INTERVAL=0.2s
+    monkeypatch.setattr(mcp_client, "RETRY_BACKOFF_BASE", 0.5)
+    marker = tmp_path / "flaky_marker"
+    created = mcp_servers_store.create_server({
+        "name": "flaky",
+        "transport": "stdio",
+        "command": sys.executable,
+        "args": ["-X", "utf8", str(FLAKY), str(marker)],
+        "env": {},
+        "timeout": 15,
+    })
+    sid = created["id"]
+
+    # 首次启动故意失败 → failed
+    assert _wait_status(manager, sid, "failed", timeout=30) is not None, \
+        manager.status_snapshot()
+
+    # 无人工干预：自动重连回 ok（marker 已写，第二次启动正常提供工具）
+    snap = _wait_status(manager, sid, "ok", timeout=30)
+    assert snap is not None, manager.status_snapshot()
+    assert snap["tool_count"] == 1
+    assert "mcp__flaky__echo" in [t["name"] for t in manager._runtime.tools]
+    # 成功连接后失败计数清零
+    assert manager._connections[sid].retry_count == 0  # noqa: SLF001
+    assert manager._connections[sid].failed_at is None  # noqa: SLF001
+    # 重连后旧 handler 也能正常调用（按 server_id 现查连接表）
+    result = manager._runtime.tool_handlers["mcp__flaky__echo"](text="恢复")
+    assert result == "恢复"
