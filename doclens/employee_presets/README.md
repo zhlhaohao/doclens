@@ -47,7 +47,7 @@ employee_presets/
       matplotlib-charts/SKILL.md      # 工作技能：统计图（与 researcher 共用同一文件）
       review-diagram/SKILL.md         # 评审技能：四维红线 + 分层聚合 + 文档一致性
   worker-bee/                         # 工蜂：通用型员工的具名实例（ADR-0134），**多实例**，见下「工蜂的实例化」
-    employee.json                     # workdir_write=true / unconditional_pass=true / tools_allow=[]（全量授权）
+    employee.json                     # workdir_write=true / unconditional_pass=false（2026-12-15 改，原 true）/ tools_allow=[]（全量授权）
     skills/
       general-work/SKILL.md           # 工作技能：通用工作法（只写与产物类型无关的纪律）
       review-general/SKILL.md         # 评审技能：通用评审（以任务 + 验收标准 + 申报交付物为线索）

@@ -273,9 +273,12 @@ def test_store_model_and_skill_missing_derived(tmp_path, monkeypatch):
 
 def test_resolve_tools_allow_deny_forbidden():
     tools = [{"name": n} for n in ("read_file", "write_file", "bash", "task", "ask_user_question", "load_skill")]
-    assert er.resolve_tools(tools, [], []) == ["read_file", "write_file", "bash", "load_skill"]
+    # 空白名单 = 全部已注册 − 禁用，再放行注入型工具（INJECTED_TOOLS）
+    assert er.resolve_tools(tools, [], []) == ["read_file", "write_file", "bash", "load_skill", "inspect_image"]
     assert er.resolve_tools(tools, ["read_file", "bash", "task"], []) == ["read_file", "bash"]
-    assert er.resolve_tools(tools, [], ["bash", "load_skill"]) == ["read_file", "write_file"]
+    assert er.resolve_tools(tools, [], ["bash", "load_skill"]) == ["read_file", "write_file", "inspect_image"]
+    # 黑名单能单独禁掉注入型工具
+    assert er.resolve_tools(tools, [], ["inspect_image"]) == ["read_file", "write_file", "bash", "load_skill"]
     assert "load_skill" not in er.FORBIDDEN_TOOLS
 
 
@@ -365,8 +368,7 @@ def test_inspect_image_is_employee_only():
 
     它不在全局工具注册（agent_integration 只注册 KB / grep 工具）——主对话
     的模型本来就能直接看图（用户上传的图片走 image block），绕道视觉模型
-    反而多一次调用、且拿到的是二手转述。故只在员工 tools_allow 显式列出
-    时注入。
+    反而多一次调用、且拿到的是二手转述。故只在员工派活时注入。
     """
     runtime_tools = [{"name": n} for n in (
         "read_file", "grep", "glob", "write_file", "bash", "load_skill",
@@ -387,15 +389,22 @@ def test_inspect_image_is_employee_only():
     assert "inspect_image" not in other
     assert er.build_vision_injection(other, wd, art) == ([], {})
 
-    # 白名单为空（= 全部工具）也不应意外拿到——它不在 runtime.tools 里
+    # 白名单为空（= 全部授权，ADR-0134）→ 注入型工具也在「全部」之内。
+    # 2026-12-15 回归：工蜂 tools_allow=[] 曾拿不到它，评审无法看图，
+    # 编排者用 read_file 读 PNG 撑爆上下文（7861 定时任务 GLM 400）。
     empty = set(er.resolve_tools(runtime_tools, [], []))
-    assert "inspect_image" not in empty
-    assert er.build_vision_injection(empty, wd, art) == ([], {})
+    assert "inspect_image" in empty, "空白名单 = 能给的都给，必须覆盖注入型工具"
+    tools, handlers = er.build_vision_injection(empty, wd, art)
+    assert [t["name"] for t in tools] == ["inspect_image"]
+    assert list(handlers) == ["inspect_image"]
 
-    # 黑名单能禁掉注入型工具
+    # 黑名单能禁掉注入型工具（白名单非空 / 为空两条路径都要禁得住）
     denied = set(er.resolve_tools(runtime_tools, ["inspect_image"], ["inspect_image"]))
     assert "inspect_image" not in denied
     assert er.build_vision_injection(denied, wd, art) == ([], {})
+    denied_empty = set(er.resolve_tools(runtime_tools, [], ["inspect_image"]))
+    assert "inspect_image" not in denied_empty
+    assert er.build_vision_injection(denied_empty, wd, art) == ([], {})
 
 
 def test_review_result_from_input():

@@ -39,7 +39,7 @@ export interface Employee {
 
 export type EmployeeInput = Omit<Employee, "id" | "created_at" | "updated_at" | "model_missing" | "review_model_missing" | "skills_missing">;
 
-/** 设置页可编辑的六个运行参数（2026-12-14）：其余属性不显示、不可改。 */
+/** 设置页可编辑的运行参数（2026-12-14 六个；2026-12-15 加免检开关）：其余属性不显示、不可改。 */
 export interface EmployeeRuntimePatch {
   model_preset_id?: string;
   review_model_presets?: string[];
@@ -47,6 +47,8 @@ export interface EmployeeRuntimePatch {
   score_threshold?: number;
   token_budget?: number;
   max_iterations?: number;
+  /** ADR-0134：免检通过——评审照跑、分数不做门槛、不返工 */
+  unconditional_pass?: boolean;
 }
 
 /** 员工预置（随包分发的模板）——「新增员工」对话框的一行。 */
@@ -68,7 +70,7 @@ export interface EmployeePreset {
 
 export const EMPLOYEE_RUNTIME_KEYS: (keyof EmployeeRuntimePatch)[] = [
   "model_preset_id", "review_model_presets", "thinking_depth",
-  "score_threshold", "token_budget", "max_iterations",
+  "score_threshold", "token_budget", "max_iterations", "unconditional_pass",
 ];
 
 export interface ToolCatalogItem {

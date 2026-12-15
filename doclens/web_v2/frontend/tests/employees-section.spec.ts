@@ -1,6 +1,6 @@
-/** 数字员工管理区块（2026-12-14 重做）：六个运行参数行内编辑、新增（从预置）、真删除。
+/** 数字员工管理区块（2026-12-14 重做）：六个运行参数行内编辑 + 免检开关（2026-12-15）、新增（从预置）、真删除。
  *
- * 守三条契约：① 没有启用/停用 toggle（enabled 已取消）；② 只暴露六个运行参数，
+ * 守三条契约：① 没有启用/停用 toggle（enabled 已取消）；② 只暴露六个运行参数与免检开关，
  * 其余属性（prompt / tools_allow / skills_allow …）不渲染；③ 预置对话框里单实例已入库置灰、
  * 工蜂可反复新增并显示将得到的名字。
  */
@@ -74,6 +74,7 @@ describe("<employees-section> · 列表与编辑", () => {
   }
 
   it("没有启用/停用 toggle；顶栏有新增按钮；展开后有删除按钮", async () => {
+    // 收起时没有任何 checkbox（展开后才有「免检通过」一个开关，且不是启用/停用）
     expect(el.shadowRoot!.querySelectorAll("input[type=checkbox]")).toHaveLength(0);
     expect(buttons(el).some((b) => b.textContent?.includes("新增员工"))).toBe(true);
     expect(buttons(el).some((b) => b.textContent?.trim() === "删除")).toBe(false);   // 收起时没有
@@ -81,6 +82,8 @@ describe("<employees-section> · 列表与编辑", () => {
     await elementUpdated(el);
     expect(buttons(el).some((b) => b.textContent?.trim() === "删除")).toBe(true);
     expect(visibleText(el)).not.toContain("停用");
+    expect(el.shadowRoot!.querySelectorAll("input[type=checkbox]")).toHaveLength(1);
+    expect(el.shadowRoot!.querySelector(".field-wide .toggle input[type=checkbox]")).not.toBeNull();
   });
 
   it("收起时只显示名字与描述；不泄露提示词、工具白名单、评审标准", () => {
@@ -91,19 +94,60 @@ describe("<employees-section> · 列表与编辑", () => {
     expect(text).not.toContain("私有标准");
   });
 
-  it("展开后恰好是六个运行参数，没有其他字段", async () => {
+  it("展开后恰好是六个运行参数 + 免检开关，没有其他字段", async () => {
     const head = el.shadowRoot!.querySelector(".emp-head") as HTMLElement;
     head.click();
     await elementUpdated(el);
     const labels = [...el.shadowRoot!.querySelectorAll(".field-label")].map((n) => n.textContent?.trim());
-    expect(labels).toEqual(["工作模型", "评审模型", "思考深度", "分数阈值（0–100）", "消耗预算（token / 派活，0 = 不限）", "最大迭代数（轮）"]);
+    expect(labels).toEqual(["工作模型", "评审模型", "思考深度", "分数阈值（0–100）", "消耗预算（token / 派活，0 = 不限）", "最大迭代数（轮）", "免检通过"]);
     // 评审模型单选：选中数组第一个，并提示还有顺延候选
     const selects = el.shadowRoot!.querySelectorAll("select");
     expect((selects[1] as HTMLSelectElement).value).toBe("p-mm");
     expect(visibleText(el)).toContain("另有 1 个顺延候选");
+    // 免检开关：不带说明小字（用户要求配置页少注释），语义只在 title 里
+    const toggle = el.shadowRoot!.querySelector(".field-wide .toggle input[type=checkbox]") as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(el.shadowRoot!.querySelector(".field-wide .field-hint")).toBeNull();
+    expect((toggle.closest(".toggle") as HTMLElement).title).toContain("低于阈值返工");
   });
 
-  it("改动后出现保存/放弃；保存只 PUT 六个字段，评审数组保留第 2 个起的元素", async () => {
+  it("免检开关：打开后草稿变脏、保存 PUT unconditional_pass=true", async () => {
+    updateEmployee.mockResolvedValue(emp({ unconditional_pass: true }));
+    (el.shadowRoot!.querySelector(".emp-head") as HTMLElement).click();
+    await elementUpdated(el);
+    const toggle = el.shadowRoot!.querySelector(".field-wide .toggle input[type=checkbox]") as HTMLInputElement;
+    toggle.checked = true;
+    toggle.dispatchEvent(new Event("change", { bubbles: true }));
+    await elementUpdated(el);
+    expect((toggle.closest(".toggle") as HTMLElement).title).toContain("不做门槛");
+    const save = buttons(el).find((b) => b.textContent?.trim() === "保存")!;
+    expect(save).toBeTruthy();
+    save.click();
+    await elementUpdated(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await elementUpdated(el);
+    expect(updateEmployee).toHaveBeenCalledTimes(1);
+    const [, patch] = updateEmployee.mock.calls[0] as [string, Record<string, unknown>];
+    expect(patch.unconditional_pass).toBe(true);
+    expect(el.shadowRoot!.textContent).toContain("免检通过");
+  });
+
+  it("免检开关：员工已免检时开关初始为开，收起态显示「免检通过」徽标", async () => {
+    listEmployees.mockResolvedValue([emp({ unconditional_pass: true })]);
+    const el2 = await fixture<EmployeesSection>(html`<employees-section></employees-section>`);
+    await elementUpdated(el2);
+    await new Promise((r) => setTimeout(r, 0));
+    await elementUpdated(el2);
+    const badge = el2.shadowRoot!.querySelector(".emp-name .mode-badge[title*='不返工']");
+    expect(badge).not.toBeNull();
+    expect(badge!.textContent?.trim()).toBe("免检通过");
+    (el2.shadowRoot!.querySelector(".emp-head") as HTMLElement).click();
+    await elementUpdated(el2);
+    const toggle = el2.shadowRoot!.querySelector(".field-wide .toggle input[type=checkbox]") as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+  });
+
+  it("改动后出现保存/放弃；保存只 PUT 运行参数，评审数组保留第 2 个起的元素", async () => {
     updateEmployee.mockResolvedValue(emp({ score_threshold: 70 }));
     (el.shadowRoot!.querySelector(".emp-head") as HTMLElement).click();
     await elementUpdated(el);
@@ -120,8 +164,9 @@ describe("<employees-section> · 列表与编辑", () => {
     expect(updateEmployee).toHaveBeenCalledTimes(1);
     const [id, patch] = updateEmployee.mock.calls[0] as [string, Record<string, unknown>];
     expect(id).toBe("e1");
-    expect(Object.keys(patch).sort()).toEqual(["max_iterations", "model_preset_id", "review_model_presets", "score_threshold", "thinking_depth", "token_budget"]);
+    expect(Object.keys(patch).sort()).toEqual(["max_iterations", "model_preset_id", "review_model_presets", "score_threshold", "thinking_depth", "token_budget", "unconditional_pass"]);
     expect(patch.score_threshold).toBe(70);
+    expect(patch.unconditional_pass).toBe(false);
     expect(patch.review_model_presets).toEqual(["p-mm", "p-ds"]);   // 没截断
     expect("prompt" in patch).toBe(false);
   });

@@ -36,7 +36,7 @@ const MODE_BADGE: Record<string, { text: string; title: string }> = {
   review_first: { text: "先评后做", title: "预检 → 修复 → 复审（可修改审查范围外的问题相关文件）" },
 };
 
-/** 一行正在编辑的草稿：六个运行参数的字符串/数字形态（input 直接绑定）。 */
+/** 一行正在编辑的草稿：六个运行参数 + 免检开关（input 直接绑定）。 */
 interface Draft {
   model_preset_id: string;
   review_model: string;        // review_model_presets[0]；"" = 用工作模型自评
@@ -44,6 +44,7 @@ interface Draft {
   score_threshold: number;
   token_budget: number;
   max_iterations: number;
+  unconditional_pass: boolean; // ADR-0134：免检通过（评审照跑、分数不做门槛、不返工）
 }
 
 function draftOf(e: Employee): Draft {
@@ -54,10 +55,11 @@ function draftOf(e: Employee): Draft {
     score_threshold: e.score_threshold,
     token_budget: e.token_budget,
     max_iterations: e.max_iterations,
+    unconditional_pass: Boolean(e.unconditional_pass),
   };
 }
 
-/** 草稿 → PUT 的 patch。只带六个字段；review_model_presets 保留原数组第 2 个起的元素。 */
+/** 草稿 → PUT 的 patch。只带运行参数；review_model_presets 保留原数组第 2 个起的元素。 */
 function patchOf(d: Draft, orig: Employee): EmployeeRuntimePatch {
   const rest = orig.review_model_presets.slice(1);
   return {
@@ -67,13 +69,15 @@ function patchOf(d: Draft, orig: Employee): EmployeeRuntimePatch {
     score_threshold: d.score_threshold,
     token_budget: d.token_budget,
     max_iterations: d.max_iterations,
+    unconditional_pass: d.unconditional_pass,
   };
 }
 
 function sameDraft(a: Draft, b: Draft): boolean {
   return a.model_preset_id === b.model_preset_id && a.review_model === b.review_model
     && a.thinking_depth === b.thinking_depth && a.score_threshold === b.score_threshold
-    && a.token_budget === b.token_budget && a.max_iterations === b.max_iterations;
+    && a.token_budget === b.token_budget && a.max_iterations === b.max_iterations
+    && a.unconditional_pass === b.unconditional_pass;
 }
 
 @customElement("employees-section")
@@ -116,6 +120,46 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
     .emp-actions .spacer { flex: 1; }
     .danger { color: var(--cortex-danger); }
     .danger:hover:not(:disabled) { border-color: var(--cortex-danger); }
+    /* 免检开关（2026-12-15）：占整行，toggle 样式与 mcp-servers-section 同构 */
+    .field.field-wide { grid-column: 1 / -1; }
+    .toggle {
+      position: relative;
+      width: 34px;
+      height: 20px;
+      flex-shrink: 0;
+      cursor: pointer;
+      align-self: flex-start;
+    }
+    .toggle input {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      margin: 0;
+      cursor: pointer;
+    }
+    .toggle .track {
+      position: absolute;
+      inset: 0;
+      border-radius: var(--cortex-radius-pill);
+      background: var(--cortex-surface-muted);
+      border: 1px solid var(--cortex-border);
+      transition: background 0.15s;
+      pointer-events: none;
+    }
+    .toggle .thumb {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--cortex-surface);
+      border: 1px solid var(--cortex-border);
+      transition: left 0.15s;
+      pointer-events: none;
+    }
+    .toggle input:checked ~ .track { background: var(--cortex-primary); border-color: var(--cortex-primary); }
+    .toggle input:checked ~ .thumb { left: 16px; }
     .load-error { color: var(--cortex-danger); font-size: var(--cortex-fs-sm); }
     /* 预置列表在手机上放不下（8 行 ≈ 1250px > 对话框 810px），对话框整体 overflow:auto
        但最后一行被切一半时看不出还能滚（视觉评审 2026-12-14）。列表自身限高滚动 +
@@ -226,11 +270,13 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
     }
   }
 
-  private _setDraft(id: string, key: keyof Draft, raw: string) {
+  private _setDraft(id: string, key: keyof Draft, raw: string | boolean) {
     const d = this._drafts[id];
     if (!d) return;
     let next: Draft;
-    if (key === "score_threshold" || key === "token_budget" || key === "max_iterations") {
+    if (key === "unconditional_pass") {
+      next = { ...d, unconditional_pass: Boolean(raw) };
+    } else if (key === "score_threshold" || key === "token_budget" || key === "max_iterations") {
       const n = Number(raw);
       if (!Number.isFinite(n) || n < 0) return;
       next = { ...d, [key]: n } as Draft;
@@ -362,12 +408,23 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
             <input class="input" type="number" min="1" max="50" .value=${String(d.max_iterations)}
                    @input=${(ev: Event) => this._setDraft(e.id, "max_iterations", (ev.target as HTMLInputElement).value)} />
           </label>
+          <div class="field field-wide">
+            <span class="field-label">免检通过</span>
+            <label class="toggle" title=${d.unconditional_pass
+              ? "评审照跑、给分、列问题，但分数不做门槛、不返工（ADR-0134）"
+              : "低于阈值返工，耗尽轮次后以 exhausted 收场"}>
+              <input type="checkbox" .checked=${d.unconditional_pass}
+                     @change=${(ev: Event) => this._setDraft(e.id, "unconditional_pass", (ev.target as HTMLInputElement).checked)} />
+              <span class="track"></span>
+              <span class="thumb"></span>
+            </label>
+          </div>
         </div>
         <div class="emp-actions">
           ${dirty ? html`
             <button class="icon-btn primary" type="button" ?disabled=${this._busyId === e.id} @click=${() => this._save(e.id)}>保存</button>
             <button class="icon-btn" type="button" @click=${() => this._revert(e.id)}>放弃</button>
-          ` : html`<span class="field-hint">${e.updated_at ? `上次修改 ${e.updated_at}` : ""}</span>`}
+          ` : nothing}
           <span class="spacer"></span>
           <button class="icon-btn danger" type="button" ?disabled=${running || this._busyId === e.id}
                   title=${running ? "有进行中的派活，先停止再删除" : "真删除；不会删除它引用的内部技能"}

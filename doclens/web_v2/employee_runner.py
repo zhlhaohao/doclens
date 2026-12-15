@@ -110,6 +110,17 @@ FORBIDDEN_TOOLS: frozenset[str] = frozenset({
 #: 有写入能力的内置 shell 工具（授权界面提示「写入不受产物目录硬保证」）
 SHELL_TOOLS: frozenset[str] = frozenset({"bash", "powershell"})
 
+#: 注入型工具：**不在全局注册表**（``runtime.tools``）、只在员工派活时由宿主
+#: 现造 schema + handler 塞进工具表（见 :func:`build_vision_injection`）。
+#:
+#: 为什么要单列（2026-12-15）：``resolve_tools`` 对空白名单取「全部已注册
+#: 工具」，注入型工具没注册就不在「全部」里——ADR-0134「空白名单 = 能给的
+#: 都给」对它们落空。工蜂（``tools_allow: []``）与评审因此拿不到看图通道，
+#: 评审只能凭 prompt 元数据与像素统计间接判画面内容，编排者转而用
+#: read_file 读 PNG 撑爆上下文（7861 定时任务 GLM 400 [1261]）。
+#: 空白名单时把这张表一并放行；黑名单 / FORBIDDEN_TOOLS 仍照常生效。
+INJECTED_TOOLS: frozenset[str] = frozenset({"inspect_image"})
+
 #: doclens 注入的知识库工具（工具目录分组用；定义见 kb_tools.py / grep_tools.py）
 KB_TOOL_NAMES: frozenset[str] = frozenset({"search_kb", "read_document", "file_info", "kb_grep"})
 
@@ -295,6 +306,10 @@ def resolve_tools(all_tools: list[dict], allow: list[str], deny: list[str]) -> l
     有些工具**不在全局注册**、只在员工派活时注入（``inspect_image``，
     见 :func:`build_vision_injection`）。若按 ``all_tools`` 过滤，白名单
     写了也拿不到。
+
+    白名单为空（= 全部授权，ADR-0063 / ADR-0134）时，:data:`INJECTED_TOOLS`
+    一并放行——「能给的都给」必须覆盖注入型工具，否则它们对通用型员工
+    永远不可见（见常量注释）。
     """
     names = [t.get("name") for t in all_tools if t.get("name")]
     allow_set = set(allow)
@@ -302,6 +317,9 @@ def resolve_tools(all_tools: list[dict], allow: list[str], deny: list[str]) -> l
     if allow:
         # 注入型工具：白名单显式要、但全局未注册的名字
         base = base + [n for n in allow if n not in set(base) and n not in set(names)]
+    else:
+        # 空白名单 = 全部授权：注入型工具也在「全部」之内
+        base = base + [n for n in INJECTED_TOOLS if n not in set(base)]
     deny_set = set(deny)
     return [n for n in base if n not in deny_set and n not in FORBIDDEN_TOOLS]
 
@@ -898,10 +916,12 @@ def build_vision_injection(
     ``inspect_image`` **不进全局工具注册**（``agent_integration`` 只注册 KB /
     grep 工具）：普通对话的模型本来就能直接看图（用户上传的图片走 image
     block），绕道视觉模型反而多一次调用、且拿到的是二手转述。故只在员工
-    ``tools_allow`` 显式列出它时注入。
+    派活时注入——是否在 ``allowed`` 里由 :func:`resolve_tools` 决定：白名单
+    显式列出、**或白名单为空（= 全部授权，经 :data:`INJECTED_TOOLS` 放行）**
+    时注入；黑名单可禁。
 
     Returns:
-        ``([schema] | [], {"inspect_image": handler} | {})``——白名单不含该
+        ``([schema] | [], {"inspect_image": handler} | {})``——``allowed`` 不含该
         工具时返回两个空容器，员工与评审都看不到它。
     """
     if "inspect_image" not in allowed:
