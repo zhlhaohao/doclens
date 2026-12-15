@@ -48,6 +48,7 @@ results.append({
 
 - 新增 `doclens/vision_tools.py`（`INSPECT_IMAGE_TOOL` schema + `build_vision_tools` + `handle_inspect_image`）；`agent_integration.py` 在 grep 工具注册后追加注册。
 - 员工配置 `tools_allow` 加 `inspect_image`；评审技能用它看图，工作技能用它自筛候选。
+- **修订（2026-12-15）**：`inspect_image` 已不全局注册，改为员工派活时注入（`employee_runner.build_vision_injection`）。注入的放行规则由 `resolve_tools` 统一管：白名单显式列出、**或白名单为空（= 全部授权，经 `INJECTED_TOOLS` 常量放行）**时注入，黑名单 / `FORBIDDEN_TOOLS` 仍可禁。起因：ADR-0134 的通用型员工 `tools_allow: []` 走「全部**已注册**工具」分支，注入型工具没注册就不在「全部」里——工蜂与评审拿不到看图通道，评审只能凭 prompt 元数据与像素统计间接判画面内容，编排者转而用 `read_file` 读 PNG 撑爆上下文（7861 定时任务 GLM 400 [1261]）。「能给的都给」必须覆盖注入型工具。
 - **视觉模型成为数字员工的依赖**：`vision_*` 未配置时工具返回配置指引，员工与评审须如实报告「未经视觉核验」（写进技能铁律），不得凭「调用成功」交付。
 - 员工拿到的是**二手描述**，判断精度取决于视觉模型——链路形态与论文的 Critic（看图后输出文字批评）一致，但精度上限受限于视觉模型。
 - 实测（2026-12-07，GLM-5.4-Pro 视觉预设）：结构化示意图 6 项全准；第二轮能读出花体变量、$\oplus$/$\otimes$、逐条箭头起止方向、图标题画进图里、框内词数（11 词判定准确），并**主动指出未被询问的设计缺陷**（红色箭头配色不一致、运算符悬空无含义、黄框孤立无连线）。
