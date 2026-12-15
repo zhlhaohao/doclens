@@ -3,6 +3,7 @@ import { customElement, property, query, state } from "lit/decorators.js";
 import type { SearchMode } from "../state/types";
 import type { ChatImage } from "../api/chat";
 import { jsbridgePhotoAvailable, takePhotoAsFile, pickPhotoAsFile } from "../utils/jsbridge";
+import { isCoarsePointer } from "../utils/device";
 
 /** 对话图片上限与白名单（ADR-0034，与后端 ChatRequest 校验同口径） */
 const MAX_IMAGES = 4;
@@ -82,6 +83,8 @@ export class InputBox extends LitElement {
     }
     /* 有缩略图行时改为大圆角（pill 上沿套缩略图视觉突兀） */
     .wrapper:has(.thumbs) { border-radius: var(--cortex-radius-xl, 20px); }
+    /* 多行撑高时同样改用大圆角（100px pill 随高度变大，左右弧线吞掉文字区） */
+    .wrapper.expanded { border-radius: var(--cortex-radius-xl, 20px); }
     .wrapper.drag-over {
       border-color: var(--cortex-input-accent);
       background:
@@ -391,6 +394,8 @@ export class InputBox extends LitElement {
   @query("#img-input") private fileInputEl!: HTMLInputElement;
   /** 拖拽悬停高亮 */
   @state() private _dragOver = false;
+  /** 多行撑高态（换行后退出 pill 圆角，改大圆角） */
+  @state() private _expanded = false;
   /** 压缩进行中（粘贴大图时缩略图延迟出现，给个细条占位） */
   @state() private _compressing = false;
 
@@ -417,6 +422,9 @@ export class InputBox extends LitElement {
     if (!ta) return;
     ta.style.height = "auto";
     ta.style.height = `${ta.scrollHeight}px`;
+    // 换行撑高后退出 pill 圆角（单行基线 = min-height，见 textarea 样式）
+    const base = parseFloat(getComputedStyle(ta).minHeight) || 0;
+    this._expanded = ta.offsetHeight > base + 1;
   }
 
   private get trimmed() {
@@ -517,6 +525,9 @@ export class InputBox extends LitElement {
     if (e.key !== "Enter") return;
     // IME 合成期（中文/日文选词确认）不发送：isComposing 或旧版 keyCode 229
     if (e.isComposing || e.keyCode === 229) return;
+    // 移动浏览器（触屏设备）：multiline 下 Enter 只起新行、不发送；桌面不变
+    // （Ctrl/Cmd+Enter 仍可发送）
+    if (this.multiline && isCoarsePointer() && !e.ctrlKey && !e.metaKey) return;
     // multiline：Enter 发送、Shift+Enter 换行；非 multiline：Enter 始终发送
     if (e.shiftKey && this.multiline) return;
     e.preventDefault();
@@ -809,7 +820,7 @@ export class InputBox extends LitElement {
           ?disabled=${fieldDisabled} @input=${this._onInput} @keydown=${this._onKeydown}
           @paste=${this._onPaste} />`;
     return html`
-      <div class="wrapper ${this._dragOver ? "drag-over" : ""}"
+      <div class="wrapper ${this._dragOver ? "drag-over" : ""} ${this._expanded ? "expanded" : ""}"
            @dragover=${(e: DragEvent) => { if (this.attachments) { e.preventDefault(); this._dragOver = true; } }}
            @dragleave=${() => (this._dragOver = false)}
            @drop=${this._onDrop}>

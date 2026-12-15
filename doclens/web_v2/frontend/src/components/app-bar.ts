@@ -405,7 +405,7 @@ export class AppBar extends LitElement {
     }));
   }
 
-  /** 菜单「自动化」：自动化编排管理面板（ADR-0138，与全局配置同级的全屏视图）。 */
+  /** 菜单「自动编排」：自动编排管理面板（ADR-0138，与全局配置同级的全屏视图）。 */
   private _onAutomationClick() {
     this._menuOpen = false;
     this.dispatchEvent(new CustomEvent("navigate", {
@@ -627,7 +627,7 @@ export class AppBar extends LitElement {
           <button class="menu-item" type="button" data-testid="automation-item" @click=${() => this._onAutomationClick()}>
             <doclens-icon class="icon" name="calendar"></doclens-icon>
             <span class="text">
-              <span class="label">自动化</span>
+              <span class="label">自动编排</span>
             </span>
           </button>
           ${this._isMobileViewport ? html`
@@ -635,7 +635,6 @@ export class AppBar extends LitElement {
               <doclens-icon class="icon" name="palette"></doclens-icon>
               <span class="text">
                 <span class="label">切换主题</span>
-                <span class="desc">${APP_THEME_LABELS[this._appTheme]}（点击切换）</span>
               </span>
             </button>
           ` : nothing}

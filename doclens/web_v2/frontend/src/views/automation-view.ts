@@ -1,6 +1,6 @@
 /** 自动化管理面板（ADR-0138）。
  *
- * 独立全屏视图（与设置页同级，app-bar 用户菜单「自动化」进入）：
+ * 独立全屏视图（与设置页同级，app-bar 用户菜单「自动编排」进入）：
  * - 定时任务：增删改启停（单次 / 每天 / 每周 / 每小时 / 间隔 N 分钟）
  * - 队列与运行：并发上限、运行中（可停止）/ 排队中（可取消）/ 最近结束（可跳会话）
  * - 邮件轮询：开关 / 间隔 / 关键词 / 拉取天数（项目本地 .env；IMAP 未配时置灰）
@@ -46,8 +46,8 @@ const STATUS_LABEL: Record<string, string> = {
   canceled: "已取消",
 };
 const ORIGIN_LABEL: Record<string, string> = {
-  schedule: "定时",
-  mail: "邮件",
+  schedule: "定时触发",
+  mail: "邮件触发",
 };
 
 function fmtTime(iso: string | null | undefined): string {
@@ -186,6 +186,31 @@ export class AutomationView extends LitElement {
       padding: var(--cortex-space-3);
       border: 1px solid var(--cortex-border-muted);
       border-radius: var(--cortex-radius-md);
+    }
+    /* 两种实体在同一个列表里：定时任务 = 定时任务定义；运行 = 一次执行实例。
+       视觉上区分：定时任务左侧主题色竖条 + 浅底；运行项普通白底 + 细边框。 */
+    .row.task {
+      border-left: 3px solid var(--cortex-primary);
+      background: color-mix(in srgb, var(--cortex-primary) 6%, var(--cortex-surface));
+    }
+    .row.run {
+      background: var(--cortex-surface);
+    }
+    /* 类型标记（定时任务 / 运行）——比状态徽标更靠前，一眼分清实体种类 */
+    .kind-tag {
+      display: inline-flex; align-items: center; gap: 3px;
+      font-size: var(--cortex-fs-xs); font-weight: 500;
+      padding: 0 6px; border-radius: var(--cortex-radius-sm);
+      border: 1px solid var(--cortex-border);
+      color: var(--cortex-text-muted);
+      background: transparent;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .kind-tag doclens-icon { font-size: 12px; }
+    .row.task .kind-tag {
+      color: var(--cortex-primary);
+      border-color: var(--cortex-primary);
     }
     .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
     .row-title { font-size: var(--cortex-fs-sm); font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -461,9 +486,10 @@ export class AutomationView extends LitElement {
 
   private _renderTaskRow(t: AutomationTask) {
     return html`
-      <div class="row">
+      <div class="row task">
         <div class="row-main">
           <div class="row-title">
+            <span class="kind-tag"><doclens-icon name="calendar"></doclens-icon>定时任务</span>
             <span>${t.name}</span>
             ${t.expired ? html`<span class="badge off">已过期</span>`
               : t.enabled ? html`<span class="badge ok">启用</span>`
@@ -486,9 +512,10 @@ export class AutomationView extends LitElement {
 
   private _renderRunRow(r: AutomationRun, actions: boolean) {
     return html`
-      <div class="row">
+      <div class="row run">
         <div class="row-main">
           <div class="row-title">
+            <span class="kind-tag"><doclens-icon name="history"></doclens-icon>运行</span>
             <span>${r.title || r.id}</span>
             <span class="badge">${ORIGIN_LABEL[r.origin] ?? r.origin}</span>
             <span class="badge ${r.status === "running" ? "ok" : r.status === "queued" ? "" : "off"}">
@@ -680,8 +707,7 @@ export class AutomationView extends LitElement {
     const ov = this._overview;
     return html`
       <header class="page-head">
-        <h2>自动化</h2>
-        <span class="sub">定时 / 邮件触发的数字员工编排（无人值守）</span>
+        <h2>自动编排</h2>
         ${this._flash ? html`<span class="flash">${this._flash}</span>` : nothing}
         <span class="spacer"></span>
         <button class="btn" type="button" @click=${() => this._refresh()}>

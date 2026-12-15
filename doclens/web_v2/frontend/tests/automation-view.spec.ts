@@ -97,6 +97,18 @@ describe("<automation-view>", () => {
     expect(pollToggle.disabled).toBe(true);
   });
 
+  it("定时任务与运行实例在列表中视觉区分（kind-tag + row.task / row.run）", () => {
+    const root = el.shadowRoot!;
+    expect(root.querySelectorAll(".row.task").length).toBe(1);
+    expect(root.querySelectorAll(".row.run").length).toBe(3); // 运行中 + 排队中 + 历史
+    const taskTag = root.querySelector(".row.task .kind-tag")?.textContent?.trim();
+    expect(taskTag).toContain("定时任务");
+    const runTags = [...root.querySelectorAll(".row.run .kind-tag")].map((n) => n.textContent?.trim());
+    expect(runTags.every((t) => t?.includes("运行"))).toBe(true);
+    // 触发来源标签与「定时任务」实体区分开
+    expect(text()).toContain("定时触发");
+  });
+
   it("已过期的单次任务不显示", async () => {
     getOverview.mockResolvedValue(overview({
       tasks: [task(), task({ id: "t-exp", name: "过期单次", schedule_kind: "once", expired: true, enabled: false, next_run_at: null })],

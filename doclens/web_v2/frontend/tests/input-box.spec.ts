@@ -59,6 +59,56 @@ describe("<input-box>", () => {
     input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     expect(submitted).toBe("中文候选");
   });
+
+  it("移动浏览器（pointer: coarse）multiline 下 Enter 不发送（留给原生换行）；桌面不变", async () => {
+    const orig = window.matchMedia;
+    try {
+      // 触屏设备
+      Object.defineProperty(window, "matchMedia", {
+        writable: true, configurable: true,
+        value: (q: string) => ({
+          matches: q.includes("pointer: coarse"), media: q,
+          onchange: null, addListener: () => {}, removeListener: () => {},
+          addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+        }),
+      });
+      const mobile = await fixture(html`<input-box placeholder="hi" button-label="go" multiline></input-box>`);
+      const mInput = mobile.shadowRoot!.querySelector("textarea")!;
+      mInput.value = "第一行";
+      mInput.dispatchEvent(new Event("input", { bubbles: true }));
+      let mSubmitted = "";
+      mobile.addEventListener("submit", (e: any) => (mSubmitted = e.detail.value));
+      const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      mInput.dispatchEvent(ev);
+      expect(mSubmitted).toBe("");
+      expect(ev.defaultPrevented).toBe(false); // 原生换行得以发生
+      // Ctrl+Enter 仍可发送
+      mInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+      expect(mSubmitted).toBe("第一行");
+
+      // 桌面（pointer 非 coarse）：Enter 仍发送
+      Object.defineProperty(window, "matchMedia", {
+        writable: true, configurable: true,
+        value: (q: string) => ({
+          matches: false, media: q,
+          onchange: null, addListener: () => {}, removeListener: () => {},
+          addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
+        }),
+      });
+      const desktop = await fixture(html`<input-box placeholder="hi" button-label="go" multiline></input-box>`);
+      const dInput = desktop.shadowRoot!.querySelector("textarea")!;
+      dInput.value = "桌面";
+      dInput.dispatchEvent(new Event("input", { bubbles: true }));
+      let dSubmitted = "";
+      desktop.addEventListener("submit", (e: any) => (dSubmitted = e.detail.value));
+      dInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      expect(dSubmitted).toBe("桌面");
+    } finally {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true, configurable: true, value: orig,
+      });
+    }
+  });
 });
 
 const MODES: Record<SearchMode, { label: string; icon: string }> = {

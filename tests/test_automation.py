@@ -475,6 +475,63 @@ def test_mail_poll_filters_and_dedupes(monkeypatch):
     assert len(store.list_runs()) == 1
 
 
+def test_mail_poll_skips_own_notice_emails(monkeypatch):
+    """自己发的通知邮件（【自动化编排】前缀）即使命中关键词也不再触发任务。"""
+    raws = [
+        _raw_mail(
+            sender="me@example.com",
+            subject="【自动化编排】任务已创建：数字员工编排任务",
+            body="自动编排任务已创建（邮件触发）。",
+            message_id="<notice@x>",
+        ),
+        _raw_mail(
+            sender="me@example.com", subject="请工蜂整理",
+            body="真的任务正文", message_id="<real@x>",
+        ),
+    ]
+    monkeypatch.setattr(runner, "_imap_connect", lambda cfg: FakeIMAP(raws))
+    monkeypatch.setattr("doclens.web_v2.deps.get_config", lambda: _fake_cfg())
+    monkeypatch.setattr(runner, "_send_notification", lambda **kw: "sent")
+    settings = {
+        "max_concurrent": 1, "mail_poll_enabled": True,
+        "mail_poll_interval_seconds": 300, "mail_poll_keywords": "工蜂,员工编排",
+        "mail_poll_days": 7,
+    }
+    created = runner.poll_mail_once(settings)
+    assert created == 1
+    runs = store.list_runs()
+    assert len(runs) == 1
+    assert runs[0]["mail_message_id"] == "<real@x>"
+    assert runs[0]["mail_subject"] == "请工蜂整理"
+    assert store.mail_seen("<notice@x>") is False
+
+
+def test_imap_connect_sends_id_after_login(monkeypatch):
+    """163 等邮箱要求登录后先发 IMAP ID 才能 SELECT（EXAMINE 返回 Unsafe Login）。"""
+    import imaplib
+
+    calls: list[tuple] = []
+
+    class FakeImap:
+        def __init__(self, host, port, timeout=None):
+            calls.append(("connect", host, port))
+
+        def login(self, user, pw):
+            calls.append(("login", user))
+            return ("OK", [b"LOGIN completed"])
+
+        def xatom(self, *args):
+            calls.append(("xatom",) + args)
+            return ("OK", [b"ID completed"])
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", FakeImap)
+    cfg = _fake_cfg(imap_security="ssl")
+    runner._imap_connect(cfg)
+    kinds = [c[0] for c in calls]
+    assert kinds == ["connect", "login", "xatom"]
+    assert calls[2][1] == "ID"
+
+
 def test_mail_poll_skips_without_imap_host(monkeypatch):
     monkeypatch.setattr("doclens.web_v2.deps.get_config", lambda: _fake_cfg(imap_host=None))
     assert runner.poll_mail_once({"max_concurrent": 1, "mail_poll_enabled": True,

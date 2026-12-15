@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 
 SCHEDULE_KINDS = ("once", "daily", "weekly", "hourly", "interval")
 
+#: 通知邮件的主题前缀——邮件轮询必须跳过它们（否则自发的「已创建/已结束」
+#: 通知会被当成新邮件再次触发，形成自我循环）
+NOTICE_SUBJECT_PREFIX = "【自动化编排】"
+
 #: 自动模式指令（追加在系统提示词尾部；无人在场，跳过确认环节）
 AUTO_MODE_GUIDANCE = """
 
@@ -208,6 +212,13 @@ def _imap_connect(cfg: Any) -> imaplib.IMAP4:
     user = getattr(cfg, "imap_user", None)
     if user:
         client.login(user, getattr(cfg, "imap_password", None) or "")
+        # IMAP ID 扩展（RFC 2971）：网易 163 等邮箱要求登录后先发 ID 才允许
+        # SELECT（否则 EXAMINE 返回「Unsafe Login. Please contact kefu@188.com」）。
+        # 服务器不支持 ID 时忽略（xatom 抛错/返回 NO 都不影响后续）。
+        try:
+            client.xatom("ID", '("name" "doclens" "version" "1.0" "vendor" "doclens")')
+        except Exception as e:  # noqa: BLE001
+            logger.debug("IMAP ID not supported/ignored: %s", e)
     return client
 
 
@@ -278,6 +289,8 @@ def poll_mail_once(settings: Optional[dict] = None) -> int:
                 if from_addr not in self_addrs:
                     continue
                 subject = str(hdr.get("Subject") or "")
+                if subject.strip().startswith(NOTICE_SUBJECT_PREFIX):
+                    continue  # 自己发出的通知邮件，防止回环
                 subj_low = subject.lower()
                 if not any(k in subj_low for k in keywords):
                     continue
@@ -372,7 +385,7 @@ def send_created_notice(run: dict, settings: Optional[dict] = None) -> str:
         *_queue_lines(),
     ])
     status = _send_notification(
-        subject=f"【自动化编排】任务已创建：{run['title']}",
+        subject=f"{NOTICE_SUBJECT_PREFIX}任务已创建：{run['title']}",
         body=body,
     )
     store.update_run(run["id"], notice_created=status)
@@ -419,7 +432,7 @@ def send_finished_notice(run: dict, *, status: str, error: str = "") -> str:
         lines += ["", "输出摘要：", excerpt]
     lines += ["", "当前任务队列：", *_queue_lines(exclude_run_id=run["id"])]
     status_s = _send_notification(
-        subject=f"【自动化编排】任务已结束：{run['title']}（{status}）",
+        subject=f"{NOTICE_SUBJECT_PREFIX}任务已结束：{run['title']}（{status}）",
         body="\n".join(lines),
     )
     store.update_run(run["id"], notice_finished=status_s)
