@@ -110,7 +110,7 @@ results 失败项：`{name, ok:false, code, detail}`。`code` 为服务端错误
 | code | 来源 | HTTP | 场景 |
 |---|---|---|---|
 | `ALREADY_EXISTS` | 服务端 | 409 | 目标已存在且 `overwrite=false` → H5 计入 skipped |
-| `INVALID_TYPE` | 服务端 | 400 | 扩展名不在白名单（`.md .markdown .txt .pdf .docx .doc .docm .pptx .ppt .pps .pot .xlsx .xls .xlsm .csv .rtf .epub .html .htm .png .jpg .jpeg .webp .gif .bmp .tif .tiff`；**无后缀也拒**） |
+| ~~`INVALID_TYPE`~~ | 服务端 | 400 | **已作废（2026-12-15）**：服务端不再做扩展名白名单，任何类型都可上传落盘；保留此行仅为说明旧构建客户端可能收到该码 |
 | `INVALID_NAME` / `RESERVED_NAME` | 服务端 | 400 | 文件名非法 / Windows 保留名（CON、PRN…） |
 | `FILE_NOT_FOUND` | 服务端 | 404 | `dest_dir` 不存在（打开页面后目录被删） |
 | `CONTENT_TOO_LARGE` | 服务端 | 413 | >50MB |
@@ -310,9 +310,10 @@ public class JsPickAndUploadFiles extends BaseJSPlugin {
 | `dest_dir` | 目标目录字符串，默认 `""` = 工作目录根 |
 | `overwrite` | `"true"` / `"false"` 字符串 |
 
-- 成功 200：`{"path":"notes/a.pdf","bytes_written":123,"overwritten":false,"reindex_triggered":true}`（服务端后台增量索引，不阻塞响应）
+- 成功 200：`{"path":"notes/a.pdf","bytes_written":123,"overwritten":false,"reindex_triggered":true,"archive":null,"recompressed":false}`（服务端后台增量索引，不阻塞响应）
+- **`archive` 字段（2026-12-15，ADR-0137）**：文件名是 zip / tar 族压缩包时为 `"zip"` 或 `"tar"`，否则 `null`。H5 收到非 null 即调 `POST /api/files/archive/scan` 弹解压确认框（原生**不需要**处理——原生回传的 `results[].path` 加文件名后缀足够 H5 自行识别）。
 - 失败：`{"code":"...","detail":"..."}`，状态码见 §2.5 对照表
-- **原生不预检扩展名白名单**——服务端 frozenset 是唯一真相源，原生复制必然漂移；服务端对每个文件返回精确 `INVALID_TYPE`，聚合回调里 H5 能按文件展示。原生唯一干预：picker 的 `EXTRA_MIME_TYPES` **尽力过滤**（很多选择器忽略它，仅 UI 提示，不作硬约束）
+- **原生不预检扩展名**——服务端已取消白名单（2026-12-15），任何类型可上传；原生唯一干预：picker 的 `EXTRA_MIME_TYPES` **尽力过滤**（很多选择器忽略它，仅 UI 提示，不作硬约束）
 - **原生预检 50MB**（`OpenableColumns.SIZE`）：超限本地合成 `CONTENT_TOO_LARGE` 项，不发起 HTTP——阈值方向安全（原生=服务端阈值，服务端将来放宽只影响极端场景）
 
 ### 4.3 EXTRA_MIME_TYPES 尽力过滤数组
@@ -419,7 +420,7 @@ adb logcat -s JsPickAndUploadFiles:I BaseWebViewActivity:I
 | 1 | 多选 3 个白名单文件 | success：uploaded=3，H5 列表刷新出新文件，toast「已上传 3」 |
 | 2 | 重复上传同名文件 | ALREADY_EXISTS → skipped，toast「已上传 0，跳过 N」 |
 | 3 | 选 >50MB 文件 | 原生预检 CONTENT_TOO_LARGE，不发起 HTTP（logcat 可证） |
-| 4 | 选 .exe / 无后缀文件 | 服务端 INVALID_TYPE → failed + detail 文案 |
+| 4 | 选 .exe / 无后缀文件 | 2026-12-15 起服务端不再限类型 → 正常上传落盘（无解析器，不索引） |
 | 5 | 选择器返回键 | cancel → H5 静默（无 toast） |
 | 6 | 401：服务端设密码 + 使会话失效 | `unauthorized:true`、剩余项中止、H5 跳登录页（⚠️ 须 LAN IP 直连；`adb reverse` 是环回 IP 闸门豁免，测不了 401） |
 | 7 | 40MB 大 PDF | 流式上传不 OOM（logcat 无 OOM、期间 UI 不卡） |
@@ -456,7 +457,7 @@ function doUpload() {
 ## 8. 已知边界与演进
 
 - **无逐文件进度**：框架 callbackId 一次性消费（jsbridge.js:29 `delete messageHandlers[...]` 无条件执行），completion 多次推送不可行；50MB 单文件只能"上传中"busy 态感知。演进方向：H5 轮询服务端目录 mtime，或框架支持多次反向 messageSend（本期不做）。
-- **服务端白名单是唯一真相源**：原生不做扩展名预检，picker 的 MIME 过滤仅尽力（多数选择器忽略 `EXTRA_MIME_TYPES`）。
+- **服务端不做扩展名预检**（2026-12-15 起上传白名单已取消，任何类型可落盘）：原生同样不预检，picker 的 MIME 过滤仅尽力（多数选择器忽略 `EXTRA_MIME_TYPES`）。
 - **cookie 依赖 X5 CookieManager**：H5 页面与原生上传共享同一 WebView cookie 域；若 H5 经登录页拿到会话，原生自动继承——无需用户二次登录。App 与 PC 不同网络（如蜂窝）时上传失败落 NETWORK_ERROR。
 - **与 WebView 自带 FILE_CHOOSER(100) 的关系**：那条链路 `filePathCallback` 回 Uri 后 H5 拿不到文件内容（X5 内核实际不弹）；本接口是完整"选择+传输"闭环的替代通道。
 - **重名无自动改名**：服务端语义只有 409 或覆盖，无 `a(1).pdf` 式重命名；H5 调用固定 `overwrite:false`，重名即 skipped。
@@ -466,3 +467,4 @@ function doUpload() {
 | 日期 | 内容 |
 |---|---|
 | 2026-08-24 | 契约冻结 + H5 侧接入（jsbridge.ts/files-view.ts）；Android 侧按本文档实现（插件 + 注册 + jsbridge.js + demo 按钮，news 仓库 4 处改动） |
+| 2026-12-15 | 上传白名单取消（`INVALID_TYPE` 作废）；响应新增 `archive` 标记，zip / tar 族上传后 H5 走预解压确认（ADR-0137） |

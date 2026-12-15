@@ -74,6 +74,36 @@ class UploadResponse(BaseModel):
     overwritten: bool
     reindex_triggered: bool
     recompressed: bool = False  # 图像超阈值已自动压缩（适配视觉解析体积上限）
+    archive: Optional[str] = None  # "zip" | "tar" | None——可解压压缩包标记（ADR-0137），前端据此调 scan
+
+
+class ArchiveScanResponse(BaseModel):
+    """预解压（只读清点）结果。target_dir 与用户确认绑定，extract 时须回传核对。"""
+
+    path: str
+    kind: str                      # "zip" | "tar"
+    file_count: int                # 将解出的文件数（不含跳过项）
+    total_bytes: int               # 解压后总字节（按条目声明值累计）
+    skipped_illegal: int           # 文件名在本系统非法、将跳过的条目数
+    skipped_symlink: int           # 符号链接 / 硬链接、将跳过的条目数
+    target_dir: str                # 落点目录（相对 workdir，POSIX）
+
+
+class ExtractRequest(BaseModel):
+    path: str                               # 压缩包相对路径（POSIX）
+    expected_target: Optional[str] = None   # scan 返回的 target_dir；不一致则 409 TARGET_CHANGED
+    delete_archive: bool = False            # 解压成功后删除压缩包
+
+
+class ExtractResponse(BaseModel):
+    path: str
+    target_dir: str
+    extracted: int
+    skipped_illegal: int
+    skipped_symlink: int
+    bytes_written: int
+    deleted_archive: bool
+    reindex_triggered: bool
 
 
 class CreateFileResponse(BaseModel):

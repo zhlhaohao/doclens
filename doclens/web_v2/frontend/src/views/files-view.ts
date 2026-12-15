@@ -2,7 +2,7 @@ import { LitElement, html, css } from "lit";
 import "../components/c-dialog";
 import { customElement, state } from "lit/decorators.js";
 import { store, actions } from "../state/store";
-import { filesApi } from "../api/files";
+import { filesApi, isArchiveName } from "../api/files";
 import type { FileEntry as FileEntryLike } from "../api/files";
 import { gitApi } from "../api/git";
 import { probeUploadTarget, uploadPreview } from "../api/preview";
@@ -21,6 +21,7 @@ import "../components/rename-dialog";
 import "../components/reparse-dialog";
 import "../components/move-dialog";
 import "../components/delete-dialog";
+import "../components/archive-extract-dialog";
 import "../components/skill-toolbox-dialog";
 import "../components/skill-run-dialog";
 import "../components/deep-read-list";
@@ -50,7 +51,7 @@ import { copyText, quotePaths } from "../utils/clipboard";
 import { dialogCardStyles } from "../styles/dialog-frame";
 import { buttonBaseStyles } from "../styles/button-styles";
 
-type DialogKind = "mkdir" | "new-file" | "rename" | "move" | "delete" | "reparse" | "skill-toolbox" | "skill-run" | null;
+type DialogKind = "mkdir" | "new-file" | "rename" | "move" | "delete" | "reparse" | "skill-toolbox" | "skill-run" | "extract" | null;
 
 @customElement("files-view")
 export class FilesView extends LitElement {
@@ -344,6 +345,10 @@ export class FilesView extends LitElement {
 
   @state() private _dialog: DialogKind = null;
   @state() private _reparsePath = ""; // 重新解析目标图像路径
+  /** 解压确认框目标：压缩包相对路径（ADR-0137） */
+  @state() private _extractPath = "";
+  /** 上传后待逐个确认解压的压缩包队列（多包逐个确认，ADR-0137 §10） */
+  private _pendingExtracts: string[] = [];
   /** jsbridge 下载进行中（屏幕中心转圈遮罩，与 preview-pane 下载同视觉） */
   @state() private _downloading = false;
   @state() private _pickedSkill: SkillInfo | null = null; // 工具箱中选中的技能
@@ -813,6 +818,14 @@ export class FilesView extends LitElement {
       void this._downloadSelected(this._state.selectedPaths[0]);
       return;
     }
+    if (name === "extract") {
+      // 单选压缩包（ADR-0137：解压是压缩包的一等操作）
+      if (this._state.selectedPaths.length !== 1) return;
+      const p = this._state.selectedPaths[0];
+      if (!isArchiveName(p.split("/").pop() || "")) return;
+      this._openExtract(p);
+      return;
+    }
     if (name === "skill-toolbox") {
       // 目录也可入选（accept_dirs 技能如 knowledge-base 可做目录范围问答），
       // 只要勾选非空即可开工具箱
@@ -1099,8 +1112,10 @@ export class FilesView extends LitElement {
           }
         }
         try {
-          await filesApi.upload(f, destDir, false);
+          const res = await filesApi.upload(f, destDir, false);
           ok++;
+          // 可解压压缩包 → 入队，上传收尾后逐个弹确认（ADR-0137）
+          if (res.archive && isArchiveName(f.name)) this._pendingExtracts.push(res.path);
         } catch (e: any) {
           if (e?.code === "ALREADY_EXISTS") {
             skipped++;
@@ -1112,8 +1127,42 @@ export class FilesView extends LitElement {
       await this._finishUpload(destDir, ok, skipped, lastError, restored, extraDirs);
     } finally {
       this._uploading = false;
+      this._drainExtractQueue();
     }
   }
+
+  /** 打开解压确认框（上传后入队 / 文件列表选中压缩包「解压」共用）。 */
+  private _openExtract(path: string) {
+    this._extractPath = path;
+    this._dialog = "extract";
+  }
+
+  /** 逐个弹出待确认的压缩包；用户处理完一个再弹下一个。 */
+  private _drainExtractQueue() {
+    if (this._dialog === "extract") return; // 正在处理
+    const next = this._pendingExtracts.shift();
+    if (next) this._openExtract(next);
+  }
+
+  private _onExtractDone = (e: CustomEvent<{ targetDir: string; extracted: number; deletedArchive: boolean }>) => {
+    const { targetDir, extracted, deletedArchive } = e.detail;
+    this._dialog = null;
+    this._extractPath = "";
+    const parent = targetDir.includes("/") ? targetDir.slice(0, targetDir.lastIndexOf("/")) : "";
+    actions.invalidateDir(parent);
+    actions.invalidateDir(targetDir);
+    void this._ensureLoaded(parent);
+    const parts = [`已解压 ${extracted} 个文件到 ${targetDir}/`];
+    if (deletedArchive) parts.push("压缩包已删除");
+    this._showToast(parts.join("，"));
+    this._drainExtractQueue();
+  };
+
+  private _onExtractCancel = () => {
+    this._dialog = null;
+    this._extractPath = "";
+    this._drainExtractQueue();
+  };
 
   /** 上传收尾：失效缓存 + 刷新目录 + toast 汇总（input 路径与 jsbridge 路径共用）。
    *  restored/extraDirs 仅 Web 目录上传路径使用（hash 反查覆盖原文件的
@@ -1161,12 +1210,15 @@ export class FilesView extends LitElement {
         if (!r.ok && r.code !== "ALREADY_EXISTS") {
           lastError = r.detail || r.code || "上传失败";
         }
+        // 原生回传不含 archive 标记，按文件名后缀识别（与后端 _archive_ext 同源）
+        if (r.ok && r.path && isArchiveName(r.name)) this._pendingExtracts.push(r.path);
       }
       await this._finishUpload(destDir, res.uploadedCount, res.skippedCount, lastError);
     } catch (e) {
       this._showToast(e instanceof Error ? e.message : "上传失败");
     } finally {
       this._uploading = false;
+      this._drainExtractQueue();
     }
   }
 
@@ -1713,6 +1765,17 @@ export class FilesView extends LitElement {
           @done=${this._onReparseDone}
           @cancel=${this._cancelDialog}
         ></reparse-dialog>
+      </c-dialog>`;
+    }
+    if (this._dialog === "extract") {
+      const name = this._extractPath.split("/").pop() || this._extractPath;
+      return html`<c-dialog ?open=${true} minWidth="360" @cancel=${this._onExtractCancel}>
+        <archive-extract-dialog
+          .path=${this._extractPath}
+          .name=${name}
+          @done=${this._onExtractDone}
+          @cancel=${this._onExtractCancel}
+        ></archive-extract-dialog>
       </c-dialog>`;
     }
     if (this._dialog === "skill-toolbox") {

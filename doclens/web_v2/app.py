@@ -245,6 +245,8 @@ def create_app() -> FastAPI:
     app.include_router(presets.router, prefix="/api")
     from doclens.web_v2.api import files
     app.include_router(files.router, prefix="/api")
+    from doclens.web_v2.api import archive
+    app.include_router(archive.router, prefix="/api")
     from doclens.web_v2.api import grep
     app.include_router(grep.router, prefix="/api")
     from doclens.web_v2.api import watch

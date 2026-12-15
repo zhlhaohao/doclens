@@ -42,7 +42,35 @@ export interface UploadResponse {
   overwritten: boolean;
   reindex_triggered: boolean;
   recompressed?: boolean;
+  /** "zip" | "tar" | null——可解压压缩包标记（ADR-0137），前端据此调 scanArchive。 */
+  archive?: "zip" | "tar" | null;
 }
+
+/** 预解压（只读清点）结果——ADR-0137。target_dir 与用户确认绑定，extract 时回传核对。 */
+export interface ArchiveScanResponse {
+  path: string;
+  kind: "zip" | "tar";
+  file_count: number;
+  total_bytes: number;
+  skipped_illegal: number;
+  skipped_symlink: number;
+  target_dir: string;
+}
+
+export interface ExtractResponse {
+  path: string;
+  target_dir: string;
+  extracted: number;
+  skipped_illegal: number;
+  skipped_symlink: number;
+  bytes_written: number;
+  deleted_archive: boolean;
+  reindex_triggered: boolean;
+}
+
+/** 可解压后缀（与后端 _archive_ext.py 同源）——前端判断选中项/上传文件是否触发解压流程。 */
+export const ARCHIVE_EXT_RE = /\.(zip|tar|tgz|tar\.gz|tar\.bz2|tar\.xz)$/i;
+export const isArchiveName = (name: string): boolean => ARCHIVE_EXT_RE.test(name);
 
 const qs = (p: string) => `/api/files${p}`;
 
@@ -82,6 +110,15 @@ export const filesApi = {
     fd.append("overwrite", String(overwrite));
     return request<UploadResponse>(qs("/upload"), { method: "POST", body: fd });
   },
+  /** 预解压：只读清点压缩包（ADR-0137）。 */
+  scanArchive: (path: string) =>
+    request<ArchiveScanResponse>("/api/files/archive/scan", { method: "POST", json: { path } }),
+  /** 确认后同步解压。expectedTarget 与 scan 返回值不一致则 409 TARGET_CHANGED。 */
+  extractArchive: (path: string, expectedTarget: string, deleteArchive: boolean) =>
+    request<ExtractResponse>("/api/files/extract", {
+      method: "POST",
+      json: { path, expected_target: expectedTarget, delete_archive: deleteArchive },
+    }),
 };
 
 export { ApiError };

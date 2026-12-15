@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Header, Response, Query, UploadFile
 
 from doclens.index_manager import IndexManager
+from doclens.web_v2.api._archive_ext import archive_kind
 from doclens.web_v2.api._auto_rotate import schedule_auto_rotate
 from doclens.web_v2.api.errors import CortexAPIError
 from doclens.web_v2.api.files_browse import (
@@ -53,19 +54,14 @@ router = APIRouter()
 
 _MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MB
 
-# 上传扩展名白名单（V4）：覆盖知识库支持的文档/图片类型，拒绝可执行脚本等。
-# 不含 .svg（SVG 可携带 <script>，存在 XSS 风险）。
-# doc/docm/ppt/pps/pot/xls/rtf/epub 由 anydoc 解析（ADR-0013）。
-_ALLOWED_UPLOAD_EXT = frozenset({
-    ".md", ".markdown", ".txt", ".pdf", ".docx", ".doc", ".docm",
-    ".pptx", ".ppt", ".pps", ".pot",
-    ".xlsx", ".xls", ".xlsm", ".csv", ".rtf", ".epub", ".html", ".htm",
-    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff",
-    ".log",
-})
+# 上传**不做扩展名限制**（2026-12-15 用户要求放开）：任何类型都可上传落盘。
+# 文件名合法性（validate_name）、50MB 体积上限、目标目录写权限仍照旧校验。
+# 无解析器的类型（如 .zip/.exe）不会被索引，预览走二进制嗅探兜底。
+# ⚠️ 安全面：白名单原用于挡可执行脚本与 SVG（可携带 <script> 的 XSS 风险），
+# 现在放行意味着这些文件也能存进工作目录——落盘不等于可执行，仅供用户自行负责。
 
 
-def _posix_rel(full: Path, base: Path) -> str:
+def posix_rel(full: Path, base: Path) -> str:
     """绝对路径 → 相对 base 的 POSIX 字符串。"""
     rel = full.relative_to(base.resolve())
     return "/".join(rel.parts) if rel.parts else ""
@@ -99,7 +95,7 @@ def _build_entry(full: Path, base: Path, indexed_children: set[str] | None = Non
                  idx: IndexManager | None = None,
                  outside_workdir: bool = False) -> Entry:
     """构建目录条目。outside_workdir=True（ADR-0049 整机浏览）时跳过全部
-    索引/可写探测与相对路径换算（_posix_rel 对 workdir 外路径抛
+    索引/可写探测与相对路径换算（posix_rel 对 workdir 外路径抛
     ValueError）——外部目录恒只读、恒未索引，Entry.path 由调用方覆写为
     绝对规范形。"""
     stat = full.stat()
@@ -113,13 +109,13 @@ def _build_entry(full: Path, base: Path, indexed_children: set[str] | None = Non
     elif indexed_children is not None:
         # ADR-0018：目录页传 indexed_children（单次前缀查询单，~0.3s/页）；
         # 单条目场景（rename 回包等）传 idx 逐条探测
-        rel = _posix_rel(full, base)
+        rel = posix_rel(full, base)
         indexed = full.name in indexed_children
     elif idx is not None:
-        rel = _posix_rel(full, base)
+        rel = posix_rel(full, base)
         indexed = idx.is_path_indexed(str(full), is_dir=is_dir)
     else:
-        rel = _posix_rel(full, base)
+        rel = posix_rel(full, base)
         indexed = False
     # 三态徽标第二态（ADR-0054）：仅登记（ghost 行）——已索引优先，未索引时才判
     if not indexed and not outside_workdir:
@@ -220,7 +216,7 @@ def _indexed_documents(idx: IndexManager, base: Path) -> list[IndexedDocument]:
     return result
 
 
-def _trigger_reindex(idx: IndexManager) -> bool:
+def trigger_reindex_safely(idx: IndexManager) -> bool:
     try:
         idx.trigger_background_reindex()
         return True
@@ -344,7 +340,7 @@ async def list_dir(
                     page_entries.append(_build_entry(full / name, base, outside_workdir=True))
                 except OSError:
                     continue
-            # 覆写 path：_build_entry 的 _posix_rel 只能算 workdir 内相对路径
+            # 覆写 path：_build_entry 的 posix_rel 只能算 workdir 内相对路径
             norm_dir = normalize_browse_path(path).rstrip("/")
             for entry in page_entries:
                 # name 含在 entry.name；重新拼绝对规范形
@@ -417,7 +413,7 @@ async def attrs(
     is_dir = full.is_dir()
     return AttrsResponse(
         name=full.name,
-        path=(normalize_browse_path(path) if outside else _posix_rel(full, base)),
+        path=(normalize_browse_path(path) if outside else posix_rel(full, base)),
         is_dir=is_dir,
         size=0 if is_dir else stat.st_size,
         modified_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
@@ -579,7 +575,7 @@ async def mkdir(
         target.mkdir(parents=False)
     except OSError as e:
         raise CortexAPIError(500, "WRITE_FAILED", f"创建失败: {e}") from e
-    return {"ok": True, "path": _posix_rel(target, base), "reindex_triggered": _trigger_reindex(idx)}
+    return {"ok": True, "path": posix_rel(target, base), "reindex_triggered": trigger_reindex_safely(idx)}
 
 
 # --- POST /files/create ---
@@ -604,8 +600,8 @@ async def create_file(
     except OSError as e:
         raise CortexAPIError(500, "WRITE_FAILED", f"创建失败: {e}") from e
     return CreateFileResponse(
-        path=_posix_rel(target, base),
-        reindex_triggered=_trigger_reindex(idx),
+        path=posix_rel(target, base),
+        reindex_triggered=trigger_reindex_safely(idx),
     )
 
 
@@ -629,7 +625,7 @@ async def delete(
             full.unlink()
     except OSError as e:
         raise CortexAPIError(500, "WRITE_FAILED", f"删除失败: {e}") from e
-    return {"ok": True, "deleted": path, "reindex_triggered": _trigger_reindex(idx)}
+    return {"ok": True, "deleted": path, "reindex_triggered": trigger_reindex_safely(idx)}
 
 
 # --- POST /files/move ---
@@ -675,12 +671,12 @@ async def move(
                 continue
         try:
             shutil.move(str(src), str(target))
-            moved.append(_posix_rel(target, base))
+            moved.append(posix_rel(target, base))
         except OSError as e:
             skipped.append(SkippedItem(from_path=from_path_str, reason=f"WRITE_FAILED:{e}"))
 
     if moved:
-        _trigger_reindex(idx)
+        trigger_reindex_safely(idx)
     return MoveResponse(moved=moved, skipped=skipped)
 
 
@@ -704,7 +700,7 @@ async def rename(
         src.rename(target)
     except OSError as e:
         raise CortexAPIError(500, "WRITE_FAILED", f"重命名失败: {e}") from e
-    _trigger_reindex(idx)
+    trigger_reindex_safely(idx)
     return _build_entry(target, base, idx=idx)
 
 
@@ -726,9 +722,7 @@ async def upload(
 
     filename = file.filename or ""
     validate_name(filename)
-    ext = Path(filename).suffix.lower()
-    if ext not in _ALLOWED_UPLOAD_EXT:
-        raise CortexAPIError(400, "INVALID_TYPE", f"不允许的文件类型: {ext or '(无后缀)'}")
+    ext = Path(filename).suffix.lower()  # 仅供图像压缩/判向用，不做类型校验
 
     target = dest_full / filename
     overwritten = False
@@ -752,13 +746,14 @@ async def upload(
 
     # 图像后台判向自动转正（ADR-0017）：开关/密钥/格式不满足时静默跳过
     schedule_auto_rotate(
-        background_tasks, target, _posix_rel(target, base), idx.index_path, get_config()
+        background_tasks, target, posix_rel(target, base), idx.index_path, get_config()
     )
 
     return UploadResponse(
-        path=_posix_rel(target, base),
+        path=posix_rel(target, base),
         bytes_written=len(data),
         overwritten=overwritten,
         recompressed=recompressed,
-        reindex_triggered=_trigger_reindex(idx),
+        reindex_triggered=trigger_reindex_safely(idx),
+        archive=archive_kind(filename),
     )

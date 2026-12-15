@@ -10,6 +10,7 @@ import {
   parentOfBrowseRoot,
 } from "../utils/browse-path";
 import { sortFileEntries, type FileSortKey } from "../utils/file-sort";
+import { isArchiveName } from "../api/files";
 import { emptyStateStyles } from "../styles/empty-state-styles";
 import { formStyles } from "../styles/form-styles";
 import "./file-row";
@@ -611,6 +612,16 @@ export class FileList extends LitElement {
     return selEntry?.is_dir !== true;
   }
 
+  /** 单选且文件名是可解压压缩包（ADR-0137：解压是压缩包的一等操作）。 */
+  private _canExtractSelected(
+    entries: Array<{ path: string; is_dir: boolean; name: string }>,
+    selectedPaths: string[],
+  ): boolean {
+    if (selectedPaths.length !== 1) return false;
+    const selEntry = entries.find(e => e.path === selectedPaths[0]);
+    return !!selEntry && selEntry.is_dir !== true && isArchiveName(selEntry.name);
+  }
+
   /** mobile header 与桌面 render 共用的七项派生态（AP-33：原先两路径各自
    *  重复计算 readOnly/canRename/canDownload/canAct/canGoUp/breadcrumb/
    *  showSetWorkdir，注释自认「独立计算」——口径靠手工保持一致，已现漂移风险）。 */
@@ -650,6 +661,9 @@ export class FileList extends LitElement {
     const { currentDir, treeCache, selectedPaths } = store.getState().files;
     const { readOnly, canRename, canAct, canGoUp, breadcrumb, showSetWorkdir } = this._toolbarState;
     const canDownload = this._canDownloadSelected(
+      treeCache[currentDir] || [], selectedPaths,
+    );
+    const canExtract = !readOnly && this._canExtractSelected(
       treeCache[currentDir] || [], selectedPaths,
     );
 
@@ -748,6 +762,14 @@ export class FileList extends LitElement {
                   ?disabled=${!canDownload}
                   @click=${this._onMenuItemClick("download")}
                 ><doclens-icon name="download"></doclens-icon>下载</button>
+                ${canExtract
+                  ? html`<button
+                      type="button"
+                      role="menuitem"
+                      data-action="extract"
+                      @click=${this._onMenuItemClick("extract")}
+                    ><doclens-icon name="archive"></doclens-icon>解压</button>`
+                  : null}
                 <button
                   type="button"
                   role="menuitem"
@@ -845,6 +867,7 @@ export class FileList extends LitElement {
     // 七项派生：与 mobile header 同口径（AP-33 归一，注释/ADR 见 _toolbarState）
     const { readOnly, canRename, canAct, canGoUp, breadcrumb, showSetWorkdir } = this._toolbarState;
     const canDownload = this._canDownloadSelected(entries, selectedPaths);
+    const canExtract = !readOnly && this._canExtractSelected(entries, selectedPaths);
     const allSelected = entries.length > 0 && entries.every(e => sel.has(e.path));
     // 加载中判定：请求进行中且当前目录尚未进 cache（首次进入/切换目录）——
     // 与「已加载但为空」区分，避免加载期间闪现误导性的「目录为空」
@@ -931,6 +954,9 @@ export class FileList extends LitElement {
         <button data-action="upload" class=${this.uploading ? "uploading" : ""} ?disabled=${this.uploading || readOnly} @click=${() => this._action("upload")}>${this.uploading ? html`<c-spinner size="12"></c-spinner><span class="btn-label">上传中</span>` : html`<doclens-icon name="upload"></doclens-icon><span class="btn-label">上传</span>`}</button>
         <button data-action="rename" ?disabled=${!canRename} @click=${() => this._action("rename")}><doclens-icon name="pencil"></doclens-icon><span class="btn-label">重命名</span></button>
         <button data-action="download" title="下载选中文件（单选）" ?disabled=${!canDownload} @click=${() => this._action("download")}><doclens-icon name="download"></doclens-icon><span class="btn-label">下载</span></button>
+        ${canExtract
+          ? html`<button data-action="extract" title="解压选中的压缩包到同名子目录" @click=${() => this._action("extract")}><doclens-icon name="archive"></doclens-icon><span class="btn-label">解压</span></button>`
+          : ""}
         <button data-action="move" ?disabled=${!canAct} @click=${() => this._action("move")}><doclens-icon name="arrow-right"></doclens-icon><span class="btn-label">移动</span></button>
         <button data-action="copy-path" ?disabled=${selectedPaths.length === 0} title="复制选中项的路径（多选时每行一个）" @click=${() => this._action("copy-path")}><doclens-icon name="copy"></doclens-icon><span class="btn-label">拷贝路径</span></button>
         <button data-action="skill-toolbox" ?disabled=${!canAct} title="对选中文件运行技能（AI 对话）" @click=${() => this._action("skill-toolbox")}><doclens-icon name="sparkles"></doclens-icon><span class="btn-label">技能工具箱</span></button>
