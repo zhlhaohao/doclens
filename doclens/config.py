@@ -577,6 +577,39 @@ class CortexConfig(BaseSettings):
         description="单次 SMTP 连接/读写超时秒数（MCP 条目超时 = 2×此值 + 余量）",
     )
 
+    # IMAP 收信（ADR-0138 邮件轮询）：与 SMTP_* 并列的机器级凭据。
+    # 轮询开关/间隔/关键词/天数在项目本地 .env（同机多实例各开各的）。
+    imap_host: Optional[str] = Field(
+        default=None,
+        alias="IMAP_HOST",
+        description="IMAP 服务器地址；为空时邮件轮询不可启用",
+    )
+    imap_port: int = Field(
+        default=993,
+        alias="IMAP_PORT",
+        description="IMAP 端口（默认 993 = SSL；STARTTLS 常用 143）",
+    )
+    imap_security: str = Field(
+        default="ssl",
+        alias="IMAP_SECURITY",
+        description="加密方式：ssl（IMAPS，连接即加密）| starttls（明文连接后升级）| none",
+    )
+    imap_user: Optional[str] = Field(
+        default=None,
+        alias="IMAP_USER",
+        description="IMAP 登录用户名（多为邮箱地址）",
+    )
+    imap_password: Optional[str] = Field(
+        default=None,
+        alias="IMAP_PASSWORD",
+        description="IMAP 登录密码 / 授权码（服务商多为授权码）",
+    )
+    imap_timeout: float = Field(
+        default=30.0,
+        alias="IMAP_TIMEOUT",
+        description="单次 IMAP 连接/读写超时秒数",
+    )
+
     # 内置 MCP server 开关（2026-12-04）：默认全开，只记**关闭项**。
     # 黑名单语义——升级新增内置项自动启用，无需迁移配置。
     # 与 key 门槛独立：jimeng/mailer 未配 key 仍不挂载，开关只表达用户意愿。

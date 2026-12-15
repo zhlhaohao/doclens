@@ -10,13 +10,16 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 import { clearSessions, listSessions, starSession } from "../api/sessions";
 import type { SessionSearchScope } from "../api/sessions";
 import { actions, store } from "../state/store";
-import type { Session } from "../state/types";
+import type { Session, SessionFilter } from "../state/types";
 
 /** 历史列表每页条数（与后端分页一致）。 */
 export const HISTORY_PAGE_SIZE = 200;
 
 /** 搜索范围持久化键：用户偏好「全部」下次打开仍是「全部」（同 starPin 惯例）。 */
 export const HISTORY_SEARCH_SCOPE_KEY = "cortex.history.searchScope";
+
+/** 会话类别筛选持久化键（ADR-0138 历史筛选）；缺省两类都显示。 */
+export const HISTORY_SESSION_FILTER_KEY = "cortex.history.sessionFilter";
 
 export interface ChatHistoryOptions {
   /** toast 报告通道。 */
@@ -55,6 +58,8 @@ export class ChatHistoryController implements ReactiveController {
   matched: number | null = null;
   /** 上次使用的范围（对话框预填 + 持久化偏好）。 */
   searchScope: SessionSearchScope;
+  /** 类别筛选（ADR-0138）：普通会话 / 编排类会话是否显示；持久化到 localStorage。 */
+  sessionFilter: SessionFilter;
 
   private host: ReactiveControllerHost;
   private opts: ChatHistoryOptions;
@@ -64,6 +69,7 @@ export class ChatHistoryController implements ReactiveController {
     this.opts = opts;
     this.starPin = this._readStarPin();
     this.searchScope = this._readSearchScope();
+    this.sessionFilter = this._readSessionFilter();
     host.addController(this);
   }
 
@@ -88,6 +94,36 @@ export class ChatHistoryController implements ReactiveController {
     } catch {
       return "text";
     }
+  }
+
+  private _readSessionFilter(): SessionFilter {
+    const fallback: SessionFilter = { normal: true, orchestration: true };
+    try {
+      const raw = localStorage.getItem(HISTORY_SESSION_FILTER_KEY);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw) as Partial<SessionFilter> | null;
+      if (!parsed || typeof parsed !== "object") return fallback;
+      return {
+        normal: parsed.normal !== false,
+        orchestration: parsed.orchestration !== false,
+      };
+    } catch {
+      return fallback;
+    }
+  }
+
+  /** 设置类别筛选（是否显示普通会话 / 编排类会话）；持久化并重绘。 */
+  async setSessionFilter(filter: SessionFilter): Promise<void> {
+    this.sessionFilter = {
+      normal: filter.normal !== false,
+      orchestration: filter.orchestration !== false,
+    };
+    try {
+      localStorage.setItem(HISTORY_SESSION_FILTER_KEY, JSON.stringify(this.sessionFilter));
+    } catch {
+      /* storage 不可用：仅本次会话生效 */
+    }
+    this._touch();
   }
 
   /** 是否有下一页（当前页满）。 */

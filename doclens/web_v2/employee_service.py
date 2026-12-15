@@ -363,6 +363,29 @@ def enrich_session_list(items: list, store) -> dict[str, dict]:
         origin_id = fields.get("origin_session_id")
         if origin_id and origin_id in titles:
             fields["origin_title"] = titles[origin_id]
+    # 编排类会话标注（ADR-0138 历史筛选）：派活会话、自动编排运行会话、
+    # 发起过派活或加载过编排技能的主会话。必须在 children/titles 之后算——
+    # 「主会话发起了派活」看的就是上面挂上的 assignments。
+    chat_items = [s for s in items if s.type == SessionType.CHAT]
+    chat_ids = [s.id for s in chat_items]
+    try:
+        auto_ids = store.automation_run_session_ids(chat_ids)
+    except Exception:  # noqa: BLE001 — 老库/测试桩无此方法时不阻断列表
+        auto_ids = set()
+    try:
+        skill_ids = store.skill_context_session_ids(chat_ids, {ORCHESTRATOR_SKILL})
+    except Exception:  # noqa: BLE001
+        skill_ids = set()
+    for summary in chat_items:
+        fields = enriched.setdefault(summary.id, {})
+        fields["orchestration"] = bool(
+            summary.mode == runner.SESSION_MODE
+            or summary.id in auto_ids
+            or summary.id in skill_ids
+            or "assignment" in fields
+            or "origin_session_id" in fields
+            or "assignments" in fields
+        )
     return enriched
 
 

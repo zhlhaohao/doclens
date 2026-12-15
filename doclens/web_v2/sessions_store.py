@@ -295,6 +295,54 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires ON auth_sessions(expires_at);
 """
 
+#: 自动化编排（ADR-0138）的表结构——独立常量：automation_store 首次连接时
+#: 也要 executescript 一遍（不保证调用时 SessionsStore 已构造）。
+AUTOMATION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS automation_tasks (
+    id            TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    instruction   TEXT NOT NULL,
+    schedule_kind TEXT NOT NULL,
+    schedule_json TEXT NOT NULL,
+    next_run_at   TEXT,
+    last_run_at   TEXT,
+    enabled       INTEGER NOT NULL DEFAULT 1,
+    expired       INTEGER NOT NULL DEFAULT 0,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS automation_runs (
+    id              TEXT PRIMARY KEY,
+    task_id         TEXT,
+    origin          TEXT NOT NULL,
+    title           TEXT NOT NULL DEFAULT '',
+    instruction     TEXT NOT NULL,
+    mail_message_id TEXT,
+    mail_subject    TEXT,
+    status          TEXT NOT NULL,
+    session_id      TEXT,
+    outcome         TEXT NOT NULL DEFAULT '',
+    error           TEXT NOT NULL DEFAULT '',
+    notice_created  TEXT NOT NULL DEFAULT '',
+    notice_finished TEXT NOT NULL DEFAULT '',
+    created_at      TEXT NOT NULL,
+    started_at      TEXT,
+    finished_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_automation_runs_status
+    ON automation_runs(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_automation_runs_task
+    ON automation_runs(task_id, status);
+CREATE TABLE IF NOT EXISTS mail_processed (
+    message_id   TEXT PRIMARY KEY,
+    subject      TEXT NOT NULL DEFAULT '',
+    processed_at TEXT NOT NULL,
+    run_id       TEXT
+);
+"""
+
+_SCHEMA = _SCHEMA + AUTOMATION_SCHEMA
+
 # 登录会话滑动续期节流阈值：剩余有效期超过该值时不写库（避免每个 API 请求都写 SQLite）
 _AUTH_TOUCH_REFRESH_THRESHOLD = timedelta(hours=23)
 
@@ -1087,6 +1135,56 @@ class SessionsStore(_StorePart):
                 params,
             ).fetchone()
         return row["session_id"] if row is not None else None
+
+    def automation_run_session_ids(self, session_ids: list[str]) -> set[str]:
+        """给定会话里哪些是自动编排运行会话（ADR-0138 历史筛选）。
+
+        自动编排运行建的会话 ``session_id`` 记在 ``automation_runs`` 表——
+        运行中的会话还没落 skill_context，只能靠这张表认出来。
+        """
+        if not session_ids:
+            return set()
+        placeholders = ",".join("?" * len(session_ids))
+        with self._lock, self._conn() as conn:
+            rows = conn.execute(
+                f"""SELECT DISTINCT session_id FROM automation_runs
+                    WHERE session_id IN ({placeholders})""",
+                tuple(session_ids),
+            ).fetchall()
+        return {r["session_id"] for r in rows if r["session_id"]}
+
+    def skill_context_session_ids(
+        self, session_ids: list[str], names: set[str],
+    ) -> set[str]:
+        """给定会话里 skill_context 名字命中 ``names`` 的会话集合。
+
+        条目名可能是 ``<name>``（load_skill 注入）或 ``slash:<name>``（斜杠
+        hint，ADR-0066 通路两者并存）——统一剥前缀后比对。用于历史筛选里
+        「加载过编排技能的主会话」识别（ADR-0138）。
+        """
+        if not session_ids or not names:
+            return set()
+        placeholders = ",".join("?" * len(session_ids))
+        with self._lock, self._conn() as conn:
+            rows = conn.execute(
+                f"""SELECT DISTINCT session_id, payload FROM session_items
+                    WHERE kind = 'skill_context' AND session_id IN ({placeholders})""",
+                tuple(session_ids),
+            ).fetchall()
+        out: set[str] = set()
+        for r in rows:
+            try:
+                payload = json.loads(r["payload"])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            name = str(payload.get("name") or "")
+            if name.startswith("slash:"):
+                name = name[len("slash:"):]
+            if name in names:
+                out.add(r["session_id"])
+        return out
 
     def latest_event_payload(self, session_id: str, kind: str) -> Optional[dict]:
         """某类事实最新一条的 JSON payload；不存在/坏 JSON 返回 None。"""

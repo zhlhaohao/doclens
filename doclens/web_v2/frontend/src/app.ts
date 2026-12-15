@@ -31,6 +31,7 @@ import "./views/chat-view";
 import "./views/settings-view";
 import "./views/files-view";
 import "./views/diary-view";
+import "./views/automation-view";
 import "./views/login-view";
 import "./components/app-bar";
 import "./components/reindex-dialog";
@@ -279,6 +280,7 @@ export class CortexApp extends LitElement {
       ${this._mountedViews.has("files") ? html`<files-view ?hidden=${view !== "files"}></files-view>` : null}
       ${this._mountedViews.has("diary") ? html`<diary-view ?hidden=${view !== "diary"}></diary-view>` : null}
       ${this._mountedViews.has("settings") ? html`<settings-view ?hidden=${view !== "settings"}></settings-view>` : null}
+      ${this._mountedViews.has("automation") ? html`<automation-view ?hidden=${view !== "automation"}></automation-view>` : null}
     `;
   }
 
@@ -301,7 +303,7 @@ export class CortexApp extends LitElement {
           ${this._renderView()}
           <ptr-indicator role="status" aria-live="polite"></ptr-indicator>
         </div>
-        <tab-bar .active=${view} .diaryEnabled=${diaryEnabled} @navigate=${this._navigate} ?hidden=${view === "settings"}></tab-bar>
+        <tab-bar .active=${view} .diaryEnabled=${diaryEnabled} @navigate=${this._navigate} ?hidden=${view === "settings" || view === "automation"}></tab-bar>
       </div>
       <reindex-dialog></reindex-dialog>
       ${this._swapTarget !== null ? html`

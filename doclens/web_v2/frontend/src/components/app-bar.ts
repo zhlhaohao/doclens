@@ -405,6 +405,16 @@ export class AppBar extends LitElement {
     }));
   }
 
+  /** 菜单「自动化」：自动化编排管理面板（ADR-0138，与全局配置同级的全屏视图）。 */
+  private _onAutomationClick() {
+    this._menuOpen = false;
+    this.dispatchEvent(new CustomEvent("navigate", {
+      detail: { view: "automation" },
+      bubbles: true,
+      composed: true,
+    }));
+  }
+
   private _onRevertClick() {
     this._menuOpen = false;
     window.dispatchEvent(new CustomEvent("cortex:revert-settings"));
@@ -612,6 +622,12 @@ export class AppBar extends LitElement {
             <doclens-icon class="icon" name="globe"></doclens-icon>
             <span class="text">
               <span class="label">全局配置</span>
+            </span>
+          </button>
+          <button class="menu-item" type="button" data-testid="automation-item" @click=${() => this._onAutomationClick()}>
+            <doclens-icon class="icon" name="calendar"></doclens-icon>
+            <span class="text">
+              <span class="label">自动化</span>
             </span>
           </button>
           ${this._isMobileViewport ? html`

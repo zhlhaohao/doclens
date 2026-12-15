@@ -23,9 +23,9 @@ beforeEach(() => {
 });
 
 describe("route-map", () => {
-  it("VIEW_TO_HASH covers all 6 views", () => {
+  it("VIEW_TO_HASH covers all 7 views", () => {
     expect(Object.keys(VIEW_TO_HASH).sort()).toEqual(
-      ["chat", "diary", "files", "login", "search", "settings"].sort(),
+      ["automation", "chat", "diary", "files", "login", "search", "settings"].sort(),
     );
   });
 
@@ -46,6 +46,7 @@ describe("parseHash", () => {
     expect(parseHash("#/chat")).toBe("chat");
     expect(parseHash("#/files")).toBe("files");
     expect(parseHash("#/settings")).toBe("settings");
+    expect(parseHash("#/automation")).toBe("automation");
     expect(parseHash("#/login")).toBe("login");
     expect(parseHash("#/diary")).toBe("diary");
   });

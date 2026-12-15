@@ -86,6 +86,9 @@ class SessionListItem(OriginFields):
     assignment: Optional[AssignmentStatus] = None
     # 主会话（本页内有派活）附带的子行摘要；无派活的主会话无此字段
     assignments: Optional[list[AssignmentLink]] = None
+    # 编排类会话（ADR-0138 历史筛选）：派活会话 / 自动编排运行会话 /
+    # 发起过派活或加载过编排技能的主会话
+    orchestration: bool = False
 
 
 class SessionListResponse(BaseModel):

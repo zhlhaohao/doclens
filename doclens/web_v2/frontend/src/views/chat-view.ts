@@ -20,7 +20,7 @@ import { customElement, state } from "lit/decorators.js";
 import { store, actions } from "../state/store";
 import { StreamIdleTimeoutError } from "../api/client";
 import { loadSessionMemory } from "../utils/session-memory";
-import type { Session, ChatMessage, ToolStep, PendingAsk } from "../state/types";
+import type { Session, SessionFilter, ChatMessage, ToolStep, PendingAsk } from "../state/types";
 import { chatStream, stopChat, interject } from "../api/chat";
 import type { ChatStreamEvent } from "../api/chat";
 import { validateAskQuestions } from "../api/ask";
@@ -2033,6 +2033,9 @@ export class ChatView extends LitElement {
             .starPin=${this._history.starPin}
             .searchQ=${this._history.search?.q ?? null}
             .searchMatched=${this._history.matched ?? 0}
+            ?filterable=${true}
+            .sessionFilter=${this._history.sessionFilter}
+            @session-filter-change=${(e: CustomEvent<{ filter: SessionFilter }>) => void this._history.setSessionFilter(e.detail.filter)}
             ?importable=${true}
             @select=${(e: CustomEvent<{ session: Session }>) => this._loadSession(e.detail.session)}
             @toggle-star=${(e: CustomEvent<{ session: Session; starred: boolean }>) => void this._history.toggleStar(e.detail.session.id, e.detail.starred)}

@@ -1,6 +1,6 @@
 /** 前端全局状态类型定义。 */
 
-export type ViewId = "search" | "chat" | "settings" | "files" | "diary" | "login";
+export type ViewId = "search" | "chat" | "settings" | "files" | "diary" | "automation" | "login";
 export type FocusState = "initial" | "focus";
 export type SearchMode = "keyword" | "grep";
 
@@ -131,6 +131,15 @@ export interface Session {
   origin_title?: string | null;
   /** 主会话的派活子行（ADR-0068 历史列表折叠）；仅本页内有派活的主会话携带 */
   assignments?: { id: string; title: string; outcome: AssignmentOutcome | null; score: number | null; iterations: number }[];
+  /** 编排类会话（ADR-0138 历史筛选）：派活会话 / 自动编排运行会话 /
+   *  发起过派活或加载过编排技能的主会话 */
+  orchestration?: boolean;
+}
+
+/** 会话历史列表的类别筛选（ADR-0138）：是否显示普通会话 / 编排类会话。 */
+export interface SessionFilter {
+  normal: boolean;
+  orchestration: boolean;
 }
 
 export type AssignmentOutcome = "passed" | "exhausted" | "review_failed" | "stopped" | "interrupted" | "budget_exhausted";

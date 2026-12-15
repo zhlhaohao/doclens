@@ -467,6 +467,34 @@ def test_origin_projection_non_session_scope_has_no_origin(tmp_path):
     assert extra["a1"]["assignment"]["outcome"] == er.OUTCOME_PASSED
 
 
+def test_enrich_marks_orchestration_sessions_for_history_filter(tmp_path, monkeypatch):
+    """历史筛选（ADR-0138）：派活 / 自动编排 / 手动编排主会话标 orchestration=true。"""
+    from doclens.web_v2 import automation_store as astore
+
+    monkeypatch.setattr(astore, "_db_path", lambda: str(tmp_path / "sessions.db"))
+    store = SessionsStore(tmp_path / "sessions.db")
+    _main(store)                       # 主会话（有派活子行 → 编排类）
+    _main(store, sid="plain", title="普通聊天")
+    _assignment(store, "a1", key="research-1")
+    # 手动编排主会话：加载过编排技能（skill_context 条目名带 slash: 前缀）
+    _main(store, sid="manual", title="手动编排")
+    store.append_event("manual", "skill_context", {
+        "name": "slash:employee-orchestrator", "content": "hint",
+    })
+    # 自动编排运行会话：automation_runs.session_id 指向它（运行中还没有 skill_context）
+    _main(store, sid="auto", title="自动编排 · 写诗")
+    run = astore.create_run(origin="schedule", title="写诗", instruction="写一首诗")
+    astore.update_run(run["id"], session_id="auto")
+
+    items = [store.get(x) for x in ("main", "plain", "a1", "manual", "auto")]
+    extra = svc.enrich_session_list(items, store)
+    assert extra["plain"]["orchestration"] is False
+    assert extra["main"]["orchestration"] is True
+    assert extra["a1"]["orchestration"] is True
+    assert extra["manual"]["orchestration"] is True
+    assert extra["auto"]["orchestration"] is True
+
+
 def test_detail_projection_reports_deleted_origin(tmp_path):
     store = SessionsStore(tmp_path / "sessions.db")
     _main(store)

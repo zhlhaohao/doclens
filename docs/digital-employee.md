@@ -55,6 +55,30 @@ frontend/src/
 前端「选择员工…」直派、`POST /employees/{id}/dispatch`、`python -m doclens.employees` stdio server、
 `/api/internal/*` 内部通道**均已移除**。新增派活入口须先修订 ADR-0133。
 
+## 自动化编排（ADR-0138）
+
+定时 / 邮件触发的无人值守编排：一次自动编排运行 = 新建主会话 + 后台加载
+`employee-orchestrator` 跑一个回合（自动模式：不注册 `ask_user_question`，注入
+自动模式指令跳过确认环节，直接从任务文本提取 requirements 并派活）。
+
+```
+doclens/web_v2/
+├── automation_store.py     sessions.db 三张表（automation_tasks / automation_runs / mail_processed）
+│                           + 项目本地 .env 设置读写（CORTEX_AUTOMATION_* / CORTEX_MAIL_POLL_*）
+├── automation_runner.py    调度计算（compose_next_run）/ worker 线程（到期入队 · 出队 · 邮件轮询）
+│                           _execute_run（自动模式主会话回合）/ 通知邮件（仅邮件触发的运行）
+├── api/automation.py       GET /api/automation（总览）· tasks CRUD · settings · runs/{id}/stop
+└── models/automation.py
+doclens/web_v2/frontend/src/views/automation-view.ts   #/automation 全屏面板（app-bar 菜单「自动化」）
+```
+
+- 配置归属：`IMAP_*` 在全局 `.env`（机器级凭据）；轮询开关/间隔/关键词/天数与并发上限在
+  项目本地 `.env`（同机多实例各开各的）；任务与队列在 `sessions.db`。
+- 周期任务上一轮未结束跳过本轮；错过的触发丢弃不补（启动对账重算）；重启时 running 标
+  interrupted、queued 继续排队。
+- 通知邮件仅邮件触发：入队时一封 + 结束时一封，含当前运行中/排队任务列表；发送失败只记
+  `notice_created/notice_finished = failed`，不阻塞任务。
+
 ## 踩坑清单
 
 ### 回合与落库顺序

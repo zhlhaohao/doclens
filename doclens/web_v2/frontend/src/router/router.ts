@@ -20,7 +20,7 @@ let initialized = false;
 let lastMainView: ViewId = DEFAULT_VIEW;
 
 function trackMainView(view: ViewId): void {
-  if (view !== "settings" && view !== "login") lastMainView = view;
+  if (view !== "settings" && view !== "login" && view !== "automation") lastMainView = view;
 }
 
 function currentHash(): string {

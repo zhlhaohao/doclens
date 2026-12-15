@@ -148,7 +148,7 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
     .preset-meta { font-size: var(--cortex-fs-xs); color: var(--cortex-text-subtle); margin-top: 2px; }
     .warn-note {
       font-size: var(--cortex-fs-xs); margin: var(--cortex-space-2) 0;
-      /* --cortex-warning 是徽标/边框色（#f7b928），白底当正文对比度不足（视觉评审 2026-12-14）。
+      /* --cortex-warning 是徽标/边框色，白底当正文对比度不足（视觉评审 2026-12-14）。
          改为正文色 + 左侧 warning 色条：语义靠色条与加粗的「覆盖」，不靠文字颜色 */
       color: var(--cortex-text);
       padding-left: var(--cortex-space-2);

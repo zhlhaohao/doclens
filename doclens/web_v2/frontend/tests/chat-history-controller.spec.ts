@@ -198,4 +198,20 @@ describe("ChatHistoryController 搜索态（ADR-0062）", () => {
     await c.clear();
     expect(clearSessionsMock).toHaveBeenCalledWith("chat", undefined);
   });
+
+  it("sessionFilter：默认两类都显示；setSessionFilter 持久化且可读回", async () => {
+    const { c } = makeController();
+    expect(c.sessionFilter).toEqual({ normal: true, orchestration: true });
+    await c.setSessionFilter({ normal: false, orchestration: true });
+    expect(localStorage.getItem("cortex.history.sessionFilter")).toBe(
+      JSON.stringify({ normal: false, orchestration: true }),
+    );
+    // 新建 controller 从 localStorage 读回
+    const { c: c2 } = makeController();
+    expect(c2.sessionFilter).toEqual({ normal: false, orchestration: true });
+    // 损坏存储值回落默认
+    localStorage.setItem("cortex.history.sessionFilter", "{bad json");
+    const { c: c3 } = makeController();
+    expect(c3.sessionFilter).toEqual({ normal: true, orchestration: true });
+  });
 });

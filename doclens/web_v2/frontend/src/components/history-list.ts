@@ -1,7 +1,7 @@
 import { LitElement, html, css } from "lit";
 import { customElement, property, state } from "lit/decorators.js";
 import { repeat } from "lit/directives/repeat.js";
-import type { Session } from "../state/types";
+import type { Session, SessionFilter } from "../state/types";
 import { emptyStateStyles } from "../styles/empty-state-styles";
 import "./icon";
 
@@ -130,6 +130,41 @@ export class HistoryList extends LitElement {
       align-items: center;
       gap: 2px;
     }
+    /* 会话类别筛选（ADR-0138）：按钮 + 下拉复选面板 */
+    .filter-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .filter-menu {
+      position: absolute;
+      top: calc(100% + 4px);
+      right: 0;
+      z-index: var(--cortex-z-overlay);
+      min-width: 132px;
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      background: var(--cortex-surface);
+      border: 1px solid var(--cortex-border);
+      border-radius: var(--cortex-radius-md);
+      box-shadow: var(--cortex-shadow-md);
+    }
+    .filter-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 6px;
+      border-radius: var(--cortex-radius-sm);
+      font-size: var(--cortex-fs-xs);
+      color: var(--cortex-text);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .filter-item:hover {
+      background: var(--cortex-surface-muted);
+    }
     .pager {
       display: flex;
       justify-content: center;
@@ -218,6 +253,56 @@ export class HistoryList extends LitElement {
   @property({ attribute: false }) searchQ: string | null = null;
   /** 搜索命中的会话总数（搜索态标题用）。 */
   @property({ type: Number }) searchMatched = 0;
+  /** 类别筛选（ADR-0138）：普通会话 / 编排类会话是否显示（父组件持久化）。 */
+  @property({ attribute: false }) sessionFilter: SessionFilter = { normal: true, orchestration: true };
+  /** 显示类别筛选按钮（chat 会话历史专属；search 历史不显示）。 */
+  @property({ type: Boolean }) filterable = false;
+  @state() private _filterOpen = false;
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    document.addEventListener("click", this._onDocClick, true);
+  }
+
+  disconnectedCallback(): void {
+    document.removeEventListener("click", this._onDocClick, true);
+    super.disconnectedCallback();
+  }
+
+  /** 点击筛选面板外部关闭（面板内点击不关，含复选框）。 */
+  private _onDocClick = (e: Event): void => {
+    if (!this._filterOpen) return;
+    const wrap = this.shadowRoot?.querySelector(".filter-wrap");
+    if (wrap && e.composedPath().includes(wrap)) return;
+    this._filterOpen = false;
+  };
+
+  private _onToggleFilterMenu(): void {
+    this._filterOpen = !this._filterOpen;
+  }
+
+  private _onToggleFilter(key: "normal" | "orchestration"): void {
+    const next: SessionFilter = {
+      ...this.sessionFilter,
+      [key]: !this.sessionFilter[key],
+    };
+    this.dispatchEvent(new CustomEvent("session-filter-change", {
+      detail: { filter: next }, bubbles: true, composed: true,
+    }));
+  }
+
+  /** 是否处于「只显示部分类别」的筛选态（按钮高亮 / 空态文案用）。 */
+  private get _filterActive(): boolean {
+    return this.filterable && !(this.sessionFilter.normal && this.sessionFilter.orchestration);
+  }
+
+  /** 按类别筛选后的可见会话（未筛选时原样返回）。 */
+  private get _filteredSessions(): Session[] {
+    if (!this.filterable) return this.sessions;
+    const f = this.sessionFilter;
+    if (f.normal && f.orchestration) return this.sessions;
+    return this.sessions.filter((s) => (s.orchestration ? f.orchestration : f.normal));
+  }
 
   private _onClear() {
     if (this.clearing) return;
@@ -319,6 +404,8 @@ export class HistoryList extends LitElement {
   render() {
     const showBtn = this.sessions.length > 0;
     const searching = this.searchQ !== null;
+    const filtered = this._filteredSessions;
+    const filteredEmpty = this.sessions.length > 0 && filtered.length === 0;
     return html`
       <div class="header">
         ${searching
@@ -327,6 +414,30 @@ export class HistoryList extends LitElement {
             </div>`
           : html`<div class="title">${this.title}</div>`}
         <div class="actions">
+          ${this.filterable ? html`
+            <span class="filter-wrap">
+              <button
+                class="icon-btn ${this._filterOpen || this._filterActive ? "on" : ""}"
+                title=${this._filterActive ? "已启用类别筛选" : "筛选会话类别（普通 / 编排）"}
+                aria-label="筛选会话类别"
+                aria-expanded=${this._filterOpen ? "true" : "false"}
+                @click=${this._onToggleFilterMenu}>
+                <doclens-icon name="filter"></doclens-icon>
+              </button>
+              ${this._filterOpen ? html`
+                <div class="filter-menu" role="menu">
+                  <label class="filter-item">
+                    <input type="checkbox" .checked=${this.sessionFilter.normal}
+                           @change=${() => this._onToggleFilter("normal")}>
+                    普通会话
+                  </label>
+                  <label class="filter-item">
+                    <input type="checkbox" .checked=${this.sessionFilter.orchestration}
+                           @change=${() => this._onToggleFilter("orchestration")}>
+                    编排类会话
+                  </label>
+                </div>` : null}
+            </span>` : null}
           <button
             class="icon-btn ${searching ? "on" : ""}"
             title=${searching ? "修改搜索条件" : "搜索历史会话"}
@@ -365,10 +476,10 @@ export class HistoryList extends LitElement {
             </button>` : null}
         </div>
       </div>
-      ${this.sessions.length === 0
-        ? html`<div class="empty">${searching ? "无匹配会话" : `暂无历史${this.type === "search" ? "搜索" : "会话"}`}</div>`
+      ${filtered.length === 0
+        ? html`<div class="empty">${searching ? "无匹配会话" : filteredEmpty ? "没有符合筛选条件的会话" : `暂无历史${this.type === "search" ? "搜索" : "会话"}`}</div>`
         : repeat(
-            this.sessions,
+            filtered,
             (s) => s.id,
             (s) => this._renderSession(s)
           )}

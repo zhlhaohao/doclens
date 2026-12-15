@@ -102,6 +102,9 @@ async def lifespan(app: FastAPI):
     from doclens.web_v2.watch_broker import get_watch_broker
     # 先绑定事件循环，保证 start_watcher 的回调触发时 broadcast 可用
     get_watch_broker().bind(asyncio.get_running_loop())
+    # 自动化编排 worker（ADR-0138）：调度线程经主事件循环启停自动运行
+    from doclens.web_v2 import automation_runner as _automation_runner
+    _automation_runner.bind_loop(asyncio.get_running_loop())
 
     def _start_components() -> None:
         from pathlib import Path
@@ -136,6 +139,7 @@ async def lifespan(app: FastAPI):
         deps.start_diary_worker()
         deps.start_git_sync()
         deps.start_mcp_client()
+        deps.start_automation_worker()
         # 数字员工（ADR-0070）：把上次进程退出时仍在进行中的派活补记为「已中断」
         try:
             from doclens.web_v2 import employee_runner
@@ -160,6 +164,7 @@ async def lifespan(app: FastAPI):
         except Exception as e:  # noqa: BLE001
             logger.warning("runtime instance unregister failed: %s", e)
         deps.stop_mcp_client()
+        deps.stop_automation_worker()
         deps.stop_git_sync()
         deps.stop_diary_worker()
         deps.stop_vision_worker()
@@ -267,6 +272,8 @@ def create_app() -> FastAPI:
     app.include_router(translate.router, prefix="/api")
     from doclens.web_v2.api import employees
     app.include_router(employees.router, prefix="/api")
+    from doclens.web_v2.api import automation
+    app.include_router(automation.router, prefix="/api")
 
     @app.get("/api/health")
     async def health():

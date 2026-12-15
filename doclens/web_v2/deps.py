@@ -372,6 +372,7 @@ def reset_singletons() -> None:
     stop_diary_worker()
     stop_git_sync()
     stop_mcp_client()
+    stop_automation_worker()
     _reset_translate_service()
     # 会话库周期备份定时器（ADR-0047）：切目录前停掉，新目录构建时重启
     try:
@@ -470,6 +471,7 @@ def swap_workdir(target: str) -> dict:
             stop_mcp_client()
             stop_git_sync()
             stop_diary_worker()
+            stop_automation_worker()
             stop_vision_worker()
             stop_watcher()
             # AP-17：翻译单例冻结了 workdir，不重置则切换后仍读写旧目录
@@ -552,6 +554,7 @@ def swap_workdir(target: str) -> dict:
             start_diary_worker()
             start_git_sync()
             start_mcp_client()
+            start_automation_worker()
 
             from doclens.web_v2.workdir_store import record_workdir
             record_workdir(target)
@@ -863,6 +866,33 @@ def stop_diary_worker(timeout: float = 5.0) -> bool:
 def get_git_sync():
     """获取已注册的 GitSync 单例（可能为 None）。"""
     return _git_sync
+
+
+# ---------------------------------------------------------------------------
+# 自动化编排 worker（ADR-0138）
+# ---------------------------------------------------------------------------
+
+
+def start_automation_worker() -> bool:
+    """启动自动化编排调度线程（定时入队 + 邮件轮询 + 队列出队）。"""
+    try:
+        from doclens.web_v2 import automation_runner
+
+        return automation_runner.start_worker()
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("start_automation_worker failed: %s", exc)
+        return False
+
+
+def stop_automation_worker(timeout: float = 5.0) -> bool:
+    """停止自动化编排调度线程（幂等）。"""
+    try:
+        from doclens.web_v2 import automation_runner
+
+        return automation_runner.stop_worker(timeout=timeout)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("stop_automation_worker: %s", exc)
+        return False
 
 
 def sync_snapshot() -> Optional[dict]:

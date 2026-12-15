@@ -11,6 +11,7 @@ export const VIEW_TO_HASH: Record<ViewId, string> = {
   files: "#/files",
   diary: "#/diary",
   settings: "#/settings",
+  automation: "#/automation",
   login: "#/login",
 };
 
