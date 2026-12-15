@@ -155,6 +155,110 @@ def test_read_small_md_not_affected(workdir):
     assert run_read("small.md", workdir) == "1\t# A\n2\t\n3\thello"
 
 
+# -------------------- read_file: 二进制守卫（2026-12-15）--------------------
+
+
+def _fake_png(width=16, height=16) -> bytes:
+    """最小合法 PNG 签名 + IHDR + 若干 IDAT 乱码，不含真实图像数据。"""
+    import struct
+    import zlib
+
+    sig = b"\x89PNG\r\n\x1a\n"
+    ihdr = struct.pack(">II5B", width, height, 8, 2, 0, 0, 0)
+    chunk = b"IHDR" + ihdr
+    ihdr_chunk = struct.pack(">I", len(ihdr)) + chunk + struct.pack(">I", zlib.crc32(chunk))
+    idat_payload = bytes(range(256)) * 64  # 含 NUL 的伪压缩数据
+    chunk = b"IDAT" + idat_payload
+    idat_chunk = struct.pack(">I", len(idat_payload)) + chunk + struct.pack(">I", zlib.crc32(chunk))
+    return sig + ihdr_chunk + idat_chunk
+
+
+def test_read_binary_png_rejected_with_hint(workdir):
+    """起因回归：编排者对生成图调 read_file，3×80 万字符乱码把 GLM 顶到 400。"""
+    (workdir / "pic.png").write_bytes(_fake_png())
+    out = run_read("pic.png", workdir)
+    assert out.startswith("（pic.png 是二进制文件")
+    assert "inspect_image" in out
+    assert "read_document" not in out
+    assert len(out) < 400
+
+
+@pytest.mark.parametrize("ext", [".jpg", ".jpeg", ".webp", ".gif", ".bmp"])
+def test_read_binary_image_exts_route_to_inspect_image(workdir, ext):
+    # 扩展名判据优先于内容：即便文件体是文本也拒读，避免模型误读
+    (workdir / f"img{ext}").write_bytes(b"\x00\x01\x02\x03")
+    out = run_read(f"img{ext}", workdir)
+    assert "inspect_image" in out
+    assert out.startswith("（")
+
+
+@pytest.mark.parametrize("ext", [".pdf", ".docx", ".pptx", ".xlsx", ".epub"])
+def test_read_binary_doc_exts_route_to_read_document(workdir, ext):
+    (workdir / f"doc{ext}").write_bytes(b"\x00\x01\x02\x03")
+    out = run_read(f"doc{ext}", workdir)
+    assert "read_document" in out
+    assert "inspect_image" not in out
+
+
+def test_read_binary_by_nul_sniff_without_known_ext(workdir):
+    """未知扩展名但内容含 NUL → 通用嗅探拒读，指路 bash。"""
+    (workdir / "blob.dat").write_bytes(b"hello\x00world" + b"\x00" * 100)
+    out = run_read("blob.dat", workdir)
+    assert "是二进制文件" in out
+    assert "bash" in out
+
+
+def test_read_binary_sniff_only_looks_at_head(workdir):
+    """NUL 只嗅探文件头 8KB：8KB 之后才出现 NUL 的文件视为文本（与 git 同口径）。"""
+    (workdir / "late_nul.txt").write_bytes(b"a" * 9000 + b"\x00" + b"b" * 10)
+    out = run_read("late_nul.txt", workdir)
+    assert out.startswith("1\taaaa")
+
+
+def test_read_text_with_utf8_cjk_not_binary(workdir):
+    """中文 / emoji 文本不含 NUL，不被误判。"""
+    (workdir / "zh.txt").write_text("你好，世界 🌍\n第二行\n", encoding="utf-8")
+    out = run_read("zh.txt", workdir)
+    assert out == "1\t你好，世界 🌍\n2\t第二行"
+
+
+def test_read_binary_guard_honors_explicit_offset_limit(workdir):
+    """带 offset/limit 也拒读——模型想「只读几行」绕过守卫同样不行。"""
+    (workdir / "pic.png").write_bytes(_fake_png())
+    out = run_read("pic.png", workdir, offset=1, limit=5)
+    assert "是二进制文件" in out
+
+
+def test_read_empty_binary_ext_file_still_rejected(workdir):
+    """空 .png：扩展名判据生效（size 0），不因 sniff 为空而放行。"""
+    (workdir / "empty.png").write_bytes(b"")
+    out = run_read("empty.png", workdir)
+    assert "inspect_image" in out
+
+
+# -------------------- read_file: 字符数硬上限兜底（2026-12-15）--------------------
+
+
+def test_read_char_cap_truncates_single_huge_line(workdir, monkeypatch):
+    """无空白超长行：词预算失效（1 行 = 1 词），字符上限兜底截断并给续读提示。"""
+    monkeypatch.setattr(basic, "READ_FILE_MAX_CHARS", 1000)
+    # 一行 5000 字符无空白 → 词预算只算几个词，但字符数触顶
+    (workdir / "huge.txt").write_text("x" * 5000 + "\n" + "second\n", encoding="utf-8")
+    out = run_read("huge.txt", workdir)
+    assert "内容已截断" in out
+    assert len(out) < 1500  # 不允许把 5000 字符整行放出去
+    assert "共 2 行" in out
+
+
+def test_read_char_cap_untouched_for_normal_text(workdir):
+    """正常中英文文本先触词预算（或根本不触），字符上限不改变既有行为。"""
+    text = "\n".join(f"line {i} content here" for i in range(200))
+    (workdir / "normal.txt").write_text(text, encoding="utf-8")
+    out = run_read("normal.txt", workdir)
+    assert out.startswith("1\tline 0 content here")
+    assert "内容已截断" not in out
+
+
 # -------------------- read_file: py/ts 签名摘要 --------------------
 
 

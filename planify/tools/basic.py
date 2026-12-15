@@ -600,11 +600,71 @@ def join_word_slice(pairs: list[tuple[str, str]]) -> str:
     return "".join(w + s for w, s in pairs).rstrip()
 
 
+# ---- 二进制守卫（2026-12-15）------------------------------------------------
+# 起因：7861 定时任务「配三张图」验收时编排者对 3 张 PNG 调 read_file，当量词
+# 预算按空白切词——乱码行无空白，几千字符的乱码行算 1 个词，5 万词预算在 PNG
+# 上等于 80 万字符/张，三张进上下文直接把 GLM 顶到 400 [1261] prompt is too
+# long。read_file 只服务文本，二进制一律拒读并指路：
+#   - 图片 → inspect_image（看图通道，ADR-0073）
+#   - 文档（pdf/docx/pptx/xlsx…）→ read_document
+#   - 其他二进制 → bash 按需处理（file/hexdump/strings）
+_BINARY_SNIFF_BYTES = 8192
+_BINARY_EXT_HINT = {
+    ".png": "inspect_image",
+    ".jpg": "inspect_image",
+    ".jpeg": "inspect_image",
+    ".webp": "inspect_image",
+    ".gif": "inspect_image",
+    ".bmp": "inspect_image",
+    ".tiff": "inspect_image",
+    ".avif": "inspect_image",
+}
+_DOC_EXT_HINT = {
+    ".pdf", ".docx", ".pptx", ".xlsx", ".epub", ".mhtml", ".pst", ".doc", ".ppt", ".xls",
+}
+
+
+def _binary_guard(file_path: Path, path: str) -> str | None:
+    """二进制文件拒读并返回指路文案；文本文件返回 None。
+
+    判据：按扩展名已知二进制（图片 / 文档 / 媒体 / 压缩包）**或**文件头
+    8KB 内含 NUL 字节（通用嗅探——UTF-8/UTF-16 文本不会出现 NUL）。
+    返回的文案以「（…）」开头，与 run_read 其他非错误短路返回同形。
+    """
+    ext = file_path.suffix.lower()
+    head = b""
+    try:
+        with file_path.open("rb") as f:
+            head = f.read(_BINARY_SNIFF_BYTES)
+    except OSError:
+        return None  # 读不了就让后面的 read_text 报错
+    is_binary = ext in _BINARY_EXT_HINT or ext in _DOC_EXT_HINT or (b"\x00" in head)
+    if not is_binary:
+        return None
+    size_kb = max(file_path.stat().st_size, 0) / 1024
+    if ext in _BINARY_EXT_HINT:
+        target = f"`inspect_image`（看图通道）"
+    elif ext in _DOC_EXT_HINT:
+        target = "`read_document`（文档解析）"
+    else:
+        target = "`bash`（file / hexdump / strings 按需查看）"
+    return (
+        f"（{path} 是二进制文件（{ext or '无扩展名'}，{size_kb:.0f} KB），read_file 只读取纯文本。"
+        f"要看内容请用 {target}；不要用 read_file 读二进制——乱码会撑爆上下文。）"
+    )
+
+
 # read_file 输出预算（当量词：非 CJK 词计 1，CJK 字计 0.5——1 英文词 ≈
 # 2 汉字，中英文同预算信息量对齐；与 doclens 侧预算口径同构，因模块
 # 边界禁止反向依赖，此处为独立副本）。旧字符口径 50000 字符对中文文件
 # 意味着 5 万字、对英文文件仅约 8000 词——中文信息量被隐性放大 6 倍。
 READ_FILE_MAX_WORDS = 50000
+
+# read_file 字符数硬上限（含行号前缀）：词预算对无空白超长行失效时的兜底，
+# 见 run_read 内注释。取 20 万字符 ≈ 5 万词 × 4 字符的保守上界，正常中英文文本
+# 总是先触词预算（中文 1 词 = 2 字符，英文 1 词 ≈ 5-6 字符含空格），此线只在
+# 乱码 / base64 / minified 这类畸形行上生效。
+READ_FILE_MAX_CHARS = 200_000
 
 # 当量词权重（口径副本，勿跨包引用 doclens.word_window——分层红线）
 _CJK_WORD_WEIGHT = 0.5
@@ -881,6 +941,9 @@ def run_read(
         file_path, err = _resolve_tool_path(path, workdir, resolve, write=False)
         if err:
             return err
+        guard = _binary_guard(file_path, path)
+        if guard:
+            return guard
         content = file_path.read_text(encoding="utf-8", errors="replace")
         if content == "":
             return "（文件为空。）"
@@ -914,12 +977,19 @@ def run_read(
         # 当量词预算：逐行累计（含行号+Tab 前缀开销），超预算按行截断。
         # 仅在「未显式给 limit 而被预算截断」时附续读提示——显式 limit 是
         # 调用方自己开的窗，不打扰（对齐 Claude Code）。
+        # 字符数硬上限（2026-12-15）：当量词按空白切词，无空白的超长行（压缩/
+        # base64/minified 产物）一行算 1 词，词预算对其失效——PNG 乱码曾以 5 万
+        # 词预算放出 80 万字符。二进制已被 _binary_guard 拦在前面，这里是文本
+        # 侧的兜底：累计字符（含前缀）达上限即截断，与词预算走同一续读提示。
         shown: list[str] = []
         acc = 0.0
+        acc_chars = 0
         budget_truncated = False
         for i, line in enumerate(lines[start - 1 : end]):
+            prefixed_len = len(line) + len(str(start + i)) + 1
             acc += _line_equivalence_words(f"{start + i}\t{line}")
-            if acc > READ_FILE_MAX_WORDS:
+            acc_chars += prefixed_len
+            if acc > READ_FILE_MAX_WORDS or acc_chars > READ_FILE_MAX_CHARS:
                 budget_truncated = True
                 break
             shown.append(line)

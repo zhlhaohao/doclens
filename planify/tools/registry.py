@@ -232,6 +232,8 @@ def build_tool_registry(
                 "超长 Markdown 未指定范围时返回标题结构摘要（各节行号范围），"
                 "超长 .py/.ts 返回类/函数/方法签名摘要，"
                 "按行号用 offset/limit 读取所需章节或函数。"
+                "只读纯文本：图片请用 inspect_image，PDF/Office 等文档请用 read_document，"
+                "二进制文件调用会被拒绝。"
             ),
             "input_schema": {
                 "type": "object",
