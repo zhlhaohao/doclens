@@ -320,7 +320,7 @@
   --cortex-chat-bubble-user-text: #1a3f73;
   --cortex-chat-bubble-ai: #ece5d3;         /* 比画布暗 ~9%：纸色画布与气泡同暖色，差 <5% 轮廓发虚（实测），须压到与 Meta 白同等的灰阶跨度 */
   --cortex-chat-bubble-ai-border: transparent;
-  --cortex-chat-bubble-inner: #faf6ec;       /* 气泡内次级面：回到接近画布的最浅纸面，形成 画布浅 → 气泡深 → 代码块浅 的三明治 */
+  --cortex-chat-bubble-inner: #f3eee0;       /* 气泡内次级面：比气泡亮 ~5%、同色温。不要回到画布色——差 9% 会在牛皮纸气泡里「挖洞」，表头像外来白块（2026-12-16 实测） */
   --cortex-chat-section: #0064e0;
   --cortex-chat-input-bg: #fdfaf2;
   --cortex-chat-input-border: #d8cfba;
