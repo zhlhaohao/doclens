@@ -13,10 +13,10 @@ from typing import Any, Literal
 #      OpenAI 兼容端顶层 reasoning_effort 直传（low/medium/high 是全行业最大
 #      公约数；xhigh/max 等端点私有超档值不进全局枚举）；
 #      Anthropic 兼容端双发 thinking={"type": "enabled", "budget_tokens": N}
-#      + output_config={"effort": 同名}——真 Anthropic 吃 budget（精确控制），
-#      DeepSeek/MiniMax 忽略 budget 只认 effort（双发各方各取所需，
-#      2026-10 四家官方文档核实）。budget 叠加进 max_tokens（思考 token 计在
-#      max_tokens 内，直接覆盖会挤占可见输出）。
+#      + output_config={"effort": 同名}——真 Anthropic / 智谱 GLM 吃 budget（精确
+#      控制）；Kimi 对 budget 响应有限；DeepSeek/MiniMax 两者都忽略（接受参数但
+#      思考量不变，2026-12 实测，见 docs/thinking-depth-matrix.md）。budget 叠加进
+#      max_tokens（思考 token 计在 max_tokens 内，直接覆盖会挤占可见输出）。
 THINKING_DEPTHS = ("auto", "off", "low", "medium", "high")
 
 # low/medium/high → Anthropic thinking.budget_tokens

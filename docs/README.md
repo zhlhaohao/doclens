@@ -25,6 +25,7 @@
 
 ### 配置与运行时
 - `docs/doclens-config-parameters.md` — 配置参数全表（`CORTEX_*` / `PLANIFY_*` / `TREESEARCH_*`）
+- `docs/thinking-depth-matrix.md` — 思考深度档位 × 预置模型实测矩阵（auto/off/low/medium/high 对各端点是否生效、auto 落点）
 - `docs/db_schema.md` — `sessions.db` 结构（4 表 4 索引）
 - `docs/memory-how-it-works.md` — 长期记忆实现
 - `docs/claude-code-skill-frontmatter.md` — SKILL.md frontmatter 字段参考
