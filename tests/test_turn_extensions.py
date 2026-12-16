@@ -73,8 +73,11 @@ def test_session_enrichment_returns_extra_fields_without_mutating_model(tmp_path
     store.append_event("s1", "assignment_end", {"outcome": "passed", "score": 95, "iterations": 2})
     extra = svc.enrich_session_list([summary], store)
     # unconditional（ADR-0134）：免检通过的 passed 不代表过阈值，投影须能分辨；普通派活为 False
-    assert extra == {"s1": {"assignment": {"outcome": "passed", "score": 95, "iterations": 2,
-                                          "unconditional": False}}}
+    # orchestration（ADR-0138）：派活会话属「编排类会话」，历史列表类别筛选据此投影
+    assert extra["s1"]["assignment"] == {"outcome": "passed", "score": 95, "iterations": 2,
+                                         "unconditional": False}
+    assert extra["s1"]["orchestration"] is True
+    assert set(extra["s1"]) == {"assignment", "orchestration"}
     assert not hasattr(summary, "assignment")
     # 免检通过的结束条 → 投影带 True，历史徽标据此显示「免检通过」而非「✓」
     now = datetime.now(timezone.utc)
