@@ -163,28 +163,54 @@ export class ChatMessageEl extends LitElement {
       position: relative;   /* 代码块复制钮的定位锚 */
     }
     .md-body .code-block > pre { margin: 0.5em 0; }
-    /* 代码块复制钮（2026-11-25）：hover 代码块浮现；触屏无 hover 常显 */
+    /* 代码块复制钮（2026-11-25；2026-12-16 改纯图标）：hover 代码块浮现；触屏无 hover 常显。
+       无边框圆形 + 半透明底，1em 图标随 font-size；两枚 svg 叠放，按 data-state 切换显隐。 */
     .md-body .code-copy {
       position: absolute;
-      top: 4px;
-      right: 4px;
-      padding: 1px 8px;
-      border: 1px solid var(--cortex-border);
-      border-radius: var(--cortex-radius-sm);
-      background: var(--cortex-surface);
+      top: 6px;
+      right: 6px;
+      display: grid;
+      place-items: center;
+      width: 26px;
+      height: 26px;
+      padding: 0;
+      border: none;
+      border-radius: var(--cortex-radius-circle);
+      background: color-mix(in srgb, var(--cortex-surface) 72%, transparent);
       color: var(--cortex-text-muted);
       cursor: pointer;
-      font-size: var(--cortex-fs-xs);
-      font-family: var(--cortex-font);
+      font-size: 14px;   /* svg 尺寸 = 1em */
       opacity: 0;
-      transition: opacity var(--cortex-duration-fast);
+      transition: opacity var(--cortex-duration-fast), color var(--cortex-duration-fast);
     }
+    .md-body .code-copy > span { grid-area: 1 / 1; display: grid; place-items: center; }
+    .md-body .code-copy svg { width: 1em; height: 1em; display: block; }
+    .md-body .code-copy .ico-check { display: none; }
+    .md-body .code-copy[data-state="ok"] .ico-copy { display: none; }
+    .md-body .code-copy[data-state="ok"] .ico-check { display: grid; }
+    .md-body .code-copy[data-state="ok"] { color: var(--cortex-success-ink); }
+    .md-body .code-copy[data-state="fail"] { color: var(--cortex-danger); }
     .md-body .code-block:hover .code-copy,
+    .md-body .inline-code:hover .code-copy,
     .md-body .code-copy:focus { opacity: 1; }
-    .md-body .code-copy:hover { color: var(--cortex-primary); border-color: var(--cortex-primary); }
-    @media (hover: none) {
-      .md-body .code-copy { opacity: 1; }
+    /* 触屏（粗指针）：点代码块本身才浮现它的钮，且只这一个（.show-copy 由 _onClick 切换） */
+    .md-body .code-block.show-copy .code-copy,
+    .md-body .inline-code.show-copy .code-copy { opacity: 1; }
+    .md-body .code-copy:hover { color: var(--cortex-primary); background: var(--cortex-surface); }
+    /* 行内代码复制钮（2026-12-16）：锚在 .inline-code 上，绝对定位到右侧不撑行高；
+       22px 小一号。 */
+    .md-body .inline-code { position: relative; }
+    .md-body .inline-code > code { padding-right: 0; }
+    .md-body .inline-code .code-copy {
+      top: 50%;
+      right: -4px;
+      transform: translateY(-50%) translateX(100%);
+      width: 22px;
+      height: 22px;
+      font-size: 12px;
     }
+    /* 触屏不再常显（2026-12-16 用户要求「点击才呈现」）：粗指针下点气泡 →
+       :host(.hovered) → 上面那条规则让 .code-copy 浮现；再点钮复制。 */
     .md-body pre {
       background: var(--cortex-surface-muted);
       padding: 8px 10px;
@@ -529,15 +555,23 @@ export class ChatMessageEl extends LitElement {
     this.classList.toggle("hovered");
   };
 
-  /** 点击代码块复制钮：复制该块 code 文本，按钮短暂显示「已复制」；失败冒泡
-   *  copy-failed（toast 与整条复制同协议）。按钮不响应期间置 disabled，防连点。 */
+  /** 点击代码块复制钮：复制该块 code 文本，按钮短暂切 check 图标；失败冒泡
+   *  copy-failed（toast 与整条复制同协议）。按钮不响应期间置 disabled，防连点。
+   *  块级钮取兄弟 <pre><code>；行内钮（data-inline）取同级 <code>。 */
   private _onCodeCopy = async (btn: HTMLButtonElement): Promise<void> => {
-    const code = btn.parentElement?.querySelector("pre > code")?.textContent ?? "";
+    const code = btn.hasAttribute("data-inline")
+      ? btn.previousElementSibling?.textContent ?? ""   // 行内钮：<code> 紧邻在前
+      : btn.parentElement?.querySelector("pre > code")?.textContent ?? "";
     btn.disabled = true;
     const ok = await copyText(code);
-    btn.textContent = ok ? "已复制" : "复制失败";
+    // 纯图标钮（2026-12-16）：不改 textContent（会抹掉 svg），切 data-state 换图标 + title
+    btn.dataset.state = ok ? "ok" : "fail";
+    btn.title = ok ? "已复制" : "复制失败";
     btn.disabled = false;
-    window.setTimeout(() => { btn.textContent = "复制"; }, COPY_FEEDBACK_MS);
+    window.setTimeout(() => {
+      btn.dataset.state = "idle";
+      btn.title = "复制代码";
+    }, COPY_FEEDBACK_MS);
     if (!ok) {
       this.dispatchEvent(
         new CustomEvent("copy-failed", { bubbles: true, composed: true }),
@@ -548,6 +582,8 @@ export class ChatMessageEl extends LitElement {
   /** 事件委托：命中 .ref-link 时派发 reference-click（供 chat-view 打开预览）；
    *  命中 img.kb-img 时全屏预览（复用对话图片的 img-preview-dialog）；
    *  命中 .code-copy 时复制所在代码块；
+   *  粗指针下命中 .code-block / .inline-code（非按钮）→ 切换该块的 .show-copy，
+   *  只亮这一个（用户 2026-12-16：代码块图标点在其上才显示，不随气泡 hovered 全亮）；
    *  未命中时移动端走气泡点击切换（操作行浮现）。 */
   private _onClick = (e: MouseEvent): void => {
     const path_ = e.composedPath();
@@ -567,6 +603,25 @@ export class ChatMessageEl extends LitElement {
       e.stopPropagation();
       void this._onCodeCopy(codeCopy);
       return;
+    }
+    if (isCoarsePointer()) {
+      const block = path_.find(
+        (n): n is HTMLElement =>
+          n instanceof HTMLElement &&
+          (n.classList.contains("code-block") || n.classList.contains("inline-code")),
+      );
+      if (block) {
+        const on = !block.classList.contains("show-copy");
+        this.renderRoot
+          .querySelectorAll(".code-block.show-copy, .inline-code.show-copy")
+          .forEach((el) => el.classList.remove("show-copy"));
+        block.classList.toggle("show-copy", on);
+        return;
+      }
+      // 点在代码块之外：收掉所有代码块钮（气泡操作行的切换交给 _onClickBubble）
+      this.renderRoot
+        .querySelectorAll(".code-block.show-copy, .inline-code.show-copy")
+        .forEach((el) => el.classList.remove("show-copy"));
     }
     const target = path_.find(
       (n): n is HTMLElement =>

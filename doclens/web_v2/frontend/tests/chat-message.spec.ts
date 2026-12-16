@@ -238,9 +238,9 @@ describe("<chat-message> placeholder line: model · elapsed · tokens", () => {
   });
 });
 
-/** 代码块复制钮（2026-11-25）：AI 气泡的围栏代码块右上角注入「复制」钮，
- *  点击复制该块 code 文本（不含按钮自身文字），短暂反馈「已复制」；inline
- *  code 不受影响。 */
+/** 代码块复制钮（2026-11-25；2026-12-16 改纯图标）：AI 气泡的围栏代码块右上角注入
+ *  图标钮（lucide copy，hover 浮现），点击复制该块 code 文本，短暂切 check 图标
+ *  （data-state=ok）后复位；inline code 不受影响。 */
 describe("<chat-message> code block copy button", () => {
   const BODY = "说明\n\n```py\nprint('a')\n<b>\n```\n\n尾段 `inline`";
 
@@ -250,16 +250,50 @@ describe("<chat-message> code block copy button", () => {
     ) as Promise<ChatMessageEl>;
   }
 
-  it("renders one .code-copy inside .code-block per fenced block; inline code has none", async () => {
+  it("renders one .code-copy inside .code-block per fenced block; inline code gets a data-inline one", async () => {
     const el = await mount();
     await el.updateComplete;
     expect(el.shadowRoot!.querySelectorAll(".code-block > .code-copy").length).toBe(1);
     expect(el.shadowRoot!.querySelectorAll(".code-block pre > code.language-py").length).toBe(1);
     expect(el.shadowRoot!.querySelector(".code-block code")!.textContent).toBe("print('a')\n<b>\n");
-    expect(el.shadowRoot!.querySelectorAll(".code-copy").length).toBe(1); // inline code 无钮
+    // 行内代码（2026-12-16）：每个 `x` 包 .inline-code + 一个 data-inline 小钮
+    const inline = el.shadowRoot!.querySelectorAll(".inline-code");
+    expect(inline.length).toBeGreaterThan(0);
+    inline.forEach((s) => {
+      const code = [...s.children].find((c) => c.tagName === "CODE");
+      const btn = [...s.children].find((c) => c.classList.contains("code-copy"));
+      expect(code).toBeTruthy();
+      expect(btn?.hasAttribute("data-inline")).toBe(true);
+    });
+    expect(el.shadowRoot!.querySelectorAll(".code-copy").length).toBe(1 + inline.length);
   });
 
-  it("click copies the block text (no button label), shows 已复制, then resets", async () => {
+  it("inline copy button copies only that span's code text", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const el = await mount();
+    await el.updateComplete;
+    const span = el.shadowRoot!.querySelector(".inline-code")!;
+    const want = ([...span.children].find((c) => c.tagName === "CODE") as HTMLElement).textContent;
+    ([...span.children].find((c) => c.classList.contains("code-copy")) as HTMLButtonElement).click();
+    await Promise.resolve(); await Promise.resolve();
+    expect(writeText).toHaveBeenCalledWith(want);
+  });
+
+  it("copy button is icon-only (lucide svg, no text label) with copy/check stacked", async () => {
+    const el = await mount();
+    await el.updateComplete;
+    const btn = el.shadowRoot!.querySelector(".code-copy") as HTMLButtonElement;
+    expect(btn.textContent?.trim()).toBe("");                         // 纯图标，无文字
+    expect(btn.dataset.state).toBe("idle");
+    const copy = btn.querySelector(".ico-copy svg") as SVGSVGElement | null;
+    const check = btn.querySelector(".ico-check svg") as SVGSVGElement | null;
+    expect(copy).toBeTruthy();
+    expect(check).toBeTruthy();
+    expect(btn.getAttribute("aria-label")).toBe("复制代码");           // 无障碍靠 aria-label
+  });
+
+  it("click copies the block text (no button label), flips data-state to ok, then resets", async () => {
     vi.useFakeTimers();
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -267,13 +301,17 @@ describe("<chat-message> code block copy button", () => {
       const el = await mount();
       await el.updateComplete;
       const btn = el.shadowRoot!.querySelector(".code-copy") as HTMLButtonElement;
+      const svgBefore = btn.querySelector(".ico-copy svg");
       btn.click();
       // 只冲微任务（不推进定时器）：runAllTimers 会连 1500ms 复位一起跑掉
       await vi.advanceTimersByTimeAsync(0);
       expect(writeText).toHaveBeenCalledWith("print('a')\n<b>\n");
-      expect(btn.textContent).toBe("已复制");
+      expect(btn.dataset.state).toBe("ok");
+      expect(btn.title).toBe("已复制");
+      expect(btn.querySelector(".ico-copy svg")).toBe(svgBefore);      // 图标 DOM 不被重建
       await vi.advanceTimersByTimeAsync(1500);
-      expect(btn.textContent).toBe("复制");
+      expect(btn.dataset.state).toBe("idle");
+      expect(btn.title).toBe("复制代码");
     } finally {
       vi.useRealTimers();
     }

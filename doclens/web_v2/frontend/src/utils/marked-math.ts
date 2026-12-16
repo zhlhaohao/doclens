@@ -14,6 +14,8 @@
 import { Marked } from "marked";
 import markedKatex from "marked-katex-extension";
 import katex from "katex";
+import copyIcon from "lucide-static/icons/copy.svg?raw";
+import checkIcon from "lucide-static/icons/check.svg?raw";
 import { isMermaidLang, mermaidPlaceholder } from "./mermaid-diagram";
 
 /** 单行 `$$...$$` 块级公式扩展工厂（AP-6：与 md-viewer 此前各一份复制，
@@ -158,6 +160,37 @@ function escapeHtml(s: string): string {
  *
  *  marked v18 的 renderer 链：后 `use` 者包前者，返回 false 回落上一层——
  *  所以组件层不要再 `use({renderer:{code}})` 覆盖，统一在这里配置。 */
+/** 代码块复制钮的内联图标（2026-12-16 改纯图标）：lucide copy / check 的 raw SVG
+ *  直接注入 innerHTML（<doclens-icon> 是 Lit 组件，在 innerHTML 里不会升级）。
+ *  stroke=currentColor，颜色随按钮 color；尺寸由组件层 CSS 按 1em 控制。
+ *  复制成功后组件层只切 data-state，图标靠 [data-state] 选择器换，不动 DOM。 */
+const COPY_SVG = copyIcon.trim();
+const CHECK_SVG = checkIcon.trim();
+
+/** 复制钮 HTML：两枚图标叠加，默认显示 copy，data-state="ok" 时显示 check。 */
+export const CODE_COPY_BTN_HTML =
+  `<button class="code-copy" type="button" title="复制代码" aria-label="复制代码" data-state="idle">` +
+  `<span class="ico-copy">${COPY_SVG}</span><span class="ico-check">${CHECK_SVG}</span></button>`;
+
+/** 行内代码复制钮（2026-12-16）：比块级小一号（22px），带 data-inline 标记——
+ *  组件层按此区分点击时取哪个文本（同级 <code> vs 兄弟 <pre><code>）。 */
+const INLINE_COPY_BTN_HTML =
+  `<button class="code-copy" data-inline type="button" title="复制代码" aria-label="复制代码" data-state="idle">` +
+  `<span class="ico-copy">${COPY_SVG}</span><span class="ico-check">${CHECK_SVG}</span></button>`;
+
+/** 行内 codespan renderer：`x` → <span class="inline-code"><code>x</code>+复制钮</span>。
+ *  外层 span 是 hover 钮的定位锚（inline code 本身要参与行内排版，不能 position:relative
+ *  上挂绝对定位钮——会撑高行）。数学公式（$…$）不经过 codespan，不受影响。 */
+export function makeCodespanRenderer(withCopyBtn: boolean): (token: any) => string {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  return (token: any) => {
+    const text = String(token.text ?? "");
+    const escaped = escapeHtml(text);
+    if (!withCopyBtn) return `<code>${escaped}</code>`;
+    return `<span class="inline-code"><code>${escaped}</code>${INLINE_COPY_BTN_HTML}</span>`;
+  };
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function makeCodeRenderer(withCopyBtn: boolean): (token: any) => string {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -168,7 +201,7 @@ export function makeCodeRenderer(withCopyBtn: boolean): (token: any) => string {
     const langAttr = lang ? ` class="language-${escapeHtml(lang)}"` : "";
     const code = escapeHtml(text.replace(/\n$/, "")) + "\n";
     if (!withCopyBtn) return `<pre><code${langAttr}>${code}</code></pre>\n`;
-    return `<div class="code-block"><button class="code-copy" type="button" title="复制代码" aria-label="复制代码">复制</button><pre><code${langAttr}>${code}</code></pre></div>\n`;
+    return `<div class="code-block">${CODE_COPY_BTN_HTML}<pre><code${langAttr}>${code}</code></pre></div>\n`;
   };
 }
 
@@ -188,7 +221,10 @@ export function createMathMarked(opts: { codeCopyBtn?: boolean } = {}): Marked {
   // mermaid 围栏（2026-12-07）：```mermaid 不走代码块，输出占位 div；
   // 异步回填 svg 由组件 updated() 调 renderMermaidBlocks（见 mermaid-diagram.ts）。
   // 未闭合围栏（流式中途）marked 不出 code token，自然不命中——显示源码。
-  md.use({ renderer: { code: makeCodeRenderer(opts.codeCopyBtn === true) } });
+  md.use({ renderer: {
+    code: makeCodeRenderer(opts.codeCopyBtn === true),
+    codespan: makeCodespanRenderer(opts.codeCopyBtn === true),
+  } });
 
   // 知识库图像内联（AI 气泡）：md image 的 href 是 workdir 内图像路径时
   // 重写为 /api/preview/raw URL——jimeng 生成图等直接在气泡里看到。
