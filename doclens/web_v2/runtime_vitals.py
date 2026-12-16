@@ -6,6 +6,9 @@
   对所有 logger 生效（含被降级的第三方），零 I/O、随进程生灭。
   （否决当日日志文件 grep：每次打开扫最多 20MB，且多进程写同一文件
   混入 TUI/MCP 的错误——见 ADR-0037。）
+  **客户端断连不计入**（AP-52）：浏览器刷新/关标签页触发的
+  ConnectionResetError / starlette「No response returned」是正常网络
+  行为——见 ``client_disconnect.py``；日志仍记 ERROR（可查证），仅计数豁免。
 - 内存/线程优先 psutil（缺库时 RSS 报 None、线程退标准库）；
   对象数 `sys.getallocatedblocks`、GC `gc.get_stats` 恒可用。
 - 只反映本进程；不聚合 MCP stdio 子进程（弹窗语义 = 本应用进程）。
@@ -49,6 +52,12 @@ def install_error_counter() -> None:
         record = factory(*args, **kwargs)
         if record.levelno >= logging.ERROR:
             global _error_count
+            # 客户端断连豁免（AP-52）：对端行为非服务端 bug，见模块 docstring。
+            # 延迟 import：避免模块导入期拉起（本文件可能被非 Web 场景引用）。
+            from doclens.web_v2.client_disconnect import record_is_client_disconnect
+
+            if record_is_client_disconnect(record):
+                return record
             _error_count += 1
         return record
 

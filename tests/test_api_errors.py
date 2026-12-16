@@ -6,6 +6,7 @@
 """
 import logging
 
+import anyio
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -75,3 +76,42 @@ def test_each_failure_gets_distinct_id():
     c = _client()
     ids = {c.get("/boom").json()["traceback_id"] for _ in range(5)}
     assert len(ids) == 5
+
+
+def test_client_disconnect_degraded_not_500(caplog):
+    """AP-52：客户端断连（BaseHTTPMiddleware No response returned）不是服务端
+    bug——返回 499 CLIENT_DISCONNECTED，日志降为 warning，不刷 ERROR。"""
+    from doclens.web_v2.client_disconnect import exc_is_disconnect  # noqa: F401
+    import anyio
+
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.get("/drop")
+    async def drop():
+        # 仿真 starlette 断连连锁：BaseHTTPMiddleware 包装 EndOfStream
+        eos = anyio.EndOfStream()
+        err = RuntimeError("No response returned.")
+        err.__cause__ = eos
+        raise err
+
+    with caplog.at_level(logging.WARNING, logger="doclens.web_v2.api.errors"):
+        r = TestClient(app, raise_server_exceptions=False).get("/drop")
+    assert r.status_code == 499
+    assert r.json() == {"code": "CLIENT_DISCONNECTED", "detail": "客户端已断开"}
+    assert not any(r.levelno >= logging.ERROR for r in caplog.records), "断连不得记 ERROR"
+    assert any("client disconnected" in r.getMessage() for r in caplog.records)
+
+
+def test_real_error_not_mistaken_for_disconnect():
+    """普通异常含相似字样不得误判：No response returned 只认独立消息。"""
+    app = FastAPI()
+    register_error_handlers(app)
+
+    @app.get("/real")
+    async def real():
+        raise ValueError("got: No response returned. plus secret")
+
+    r = TestClient(app, raise_server_exceptions=False).get("/real")
+    assert r.status_code == 500
+    assert r.json()["code"] == "INTERNAL_ERROR"

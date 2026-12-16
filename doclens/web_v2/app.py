@@ -3,6 +3,7 @@
 `create_app()` 构造 FastAPI 实例；`launch_app()` 用 uvicorn 启动并同时
 服务前端 SPA 静态文件（详见 Task 29）。
 """
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -13,12 +14,30 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from doclens import __version__ as CORTEX_VERSION
 from doclens.web_v2.api.errors import register_error_handlers
 from doclens.web_v2 import runtime_vitals
+from doclens.web_v2.client_disconnect import exc_is_disconnect as _exc_is_disconnect
 
 logger = logging.getLogger(__name__)
 
 # 错误计数器随 app 模块导入安装（ADR-0037）：全局记录工厂计数
 # ERROR/CRITICAL，早于 setup_logging 也能生效（basicConfig 不覆盖工厂）
 runtime_vitals.install_error_counter()
+
+
+# asyncio 连接重置降噪（AP-52）：浏览器刷新 RST 在途连接 → proactor 在
+# _call_connection_lost 回调里对已死 socket shutdown() 抛 ConnectionResetError，
+# asyncio 默认 handler 用 logger.error 记录——对端行为非服务端 bug，降为
+# debug；其余异常维持默认 handler 行为。模块级定义：便于测试直接验证。
+def _quiet_connection_reset(loop_: asyncio.AbstractEventLoop, context: dict) -> None:
+    exc = context.get("exception")
+    msg = str(context.get("message", ""))
+    if exc is not None and _exc_is_disconnect(exc) and "connection_lost" in msg:
+        # asyncio 默认 handler 也写 "asyncio" logger，这里保持同源降为 debug
+        logging.getLogger("asyncio").debug(
+            "client connection reset (normal): %s", msg, exc_info=exc,
+        )
+    else:
+        loop_.default_exception_handler(context)
+
 
 # 后端进程启动时刻（模块导入时）：/api/health 返回给关于弹窗——
 # 测试者据此确认后端重启过（version 相同时仍有新旧进程之别）。
@@ -100,8 +119,13 @@ async def lifespan(app: FastAPI):
     import threading
     from doclens.web_v2 import deps
     from doclens.web_v2.watch_broker import get_watch_broker
+
+    # asyncio 连接重置降噪（AP-52，handler 见模块级 _quiet_connection_reset）
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(_quiet_connection_reset)
+
     # 先绑定事件循环，保证 start_watcher 的回调触发时 broadcast 可用
-    get_watch_broker().bind(asyncio.get_running_loop())
+    get_watch_broker().bind(loop)
     # 自动化编排 worker（ADR-0138）：调度线程经主事件循环启停自动运行
     from doclens.web_v2 import automation_runner as _automation_runner
     _automation_runner.bind_loop(asyncio.get_running_loop())

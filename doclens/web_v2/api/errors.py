@@ -64,6 +64,21 @@ def register_error_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _handle_unexpected(request: Request, exc: Exception):
+        # 客户端断连（AP-52）：浏览器刷新/关标签页 RST 在途请求 → starlette
+        # BaseHTTPMiddleware 报 No response returned ← EndOfStream。对端行为
+        # 非服务端 bug——降级为 warning，不进错误计数；响应多半也发不出去，
+        # 返回 499 兜底。判定走结构化识别（EndOfStream 因果链），不 grep
+        # 异常文本——文本命中会误伤「消息里恰好含该句」的真错误。
+        from doclens.web_v2.client_disconnect import is_starlette_disconnect
+
+        if is_starlette_disconnect(exc):
+            logger.warning(
+                "client disconnected during request %s %s（正常网络行为，不计错误）",
+                request.method,
+                request.url.path,
+                exc_info=exc,
+            )
+            return JSONResponse(status_code=499, content={"code": "CLIENT_DISCONNECTED", "detail": "客户端已断开"})
         # 运行中会话库损坏（ADR-0047）：DatabaseError 触发自动恢复（换库文件
         # + 丢单例），本请求 503——前端提示稍后重试；恢复完成经 SSE 广播。
         import sqlite3
