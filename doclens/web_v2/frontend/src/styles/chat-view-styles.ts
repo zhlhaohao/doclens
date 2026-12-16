@@ -13,7 +13,8 @@ export const chatViewStyles = [dialogCardStyles, css`
     flex-direction: column;
     flex: 1;
     min-height: 0;
-    background: var(--cortex-view-bg);
+    /* 对话画布走专用 token（比 view-bg 退一档，白气泡靠色块差分层，Muse 式） */
+    background: var(--cortex-chat-canvas);
     /* shadow 内不受全局 border-box reset 影响，须显式声明：
        content-box 下 .input-bar 的 max-width:token 不含 padding(48px)，
        输入框比 initial 态 .input-row 里的宽 48px，两态切换时跳动 */
@@ -50,7 +51,7 @@ export const chatViewStyles = [dialogCardStyles, css`
     padding: var(--cortex-space-3) var(--cortex-space-6) var(--cortex-space-4);
     border-top: 1px solid var(--cortex-border-muted);
     flex-shrink: 0;
-    background: var(--cortex-view-bg);
+    background: var(--cortex-chat-canvas);
   }
   /* 屏幕阅读器专用状态播报（视觉隐藏，不占布局） */
   .sr-only {

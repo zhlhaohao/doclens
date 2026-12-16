@@ -165,11 +165,19 @@
 
   /* ── Chat 专用（Meta 化）── */
   --cortex-chat-bg: #ffffff;
-  --cortex-chat-bubble-user: #0064e0;        /* 钴蓝用户气泡，与发送按钮品牌统一 */
-  --cortex-chat-bubble-user-border: #0457cb;
-  --cortex-chat-bubble-user-text: #ffffff;
-  --cortex-chat-bubble-ai: #ffffff;
-  --cortex-chat-bubble-ai-border: #ced0d4;
+  /* 对话画布（2026-12-16，参照 Muse）：回纯白。分层靠「AI 气泡浅灰底」向下压，
+     不是「画布压灰、气泡留白」——后者在全宽气泡上白→灰对比太弱，实测融进背景。
+     只给 chat-view 用（搜索页仍走 --cortex-view-bg） */
+  --cortex-chat-canvas: #ffffff;
+  /* 用户气泡降饱和（iMessage 风）：淡蓝底 + 深蓝字。满饱和钴蓝只留给「动作」
+     （发送/hero 按钮），不留给「内容」——长消息大面积高饱和蓝视觉重量压过 AI 回复 */
+  --cortex-chat-bubble-user: #dbe9fb;
+  --cortex-chat-bubble-user-border: transparent;
+  --cortex-chat-bubble-user-text: #0b3d91;
+  /* AI 气泡：浅灰底、无边框（Muse 式）。全宽文档流靠灰/白色块差辨轮廓 */
+  --cortex-chat-bubble-ai: #f2f3f5;
+  --cortex-chat-bubble-ai-border: transparent;
+  --cortex-chat-bubble-inner: #ffffff;       /* 气泡内的次级面（代码块/表头/trace）：反相成白 */
   --cortex-chat-section: #0064e0;
   --cortex-chat-input-bg: #ffffff;
   --cortex-chat-input-border: #ced0d4;
@@ -236,11 +244,13 @@
   --cortex-input-accent-2: #2ea043;
 
   --cortex-chat-bg: #0d1117;
+  --cortex-chat-canvas: #0d1117;             /* 暗色：画布与 bg 同值，气泡靠 surface 分层 */
   --cortex-chat-bubble-user: #12233a;
-  --cortex-chat-bubble-user-border: #1f3a5f;
+  --cortex-chat-bubble-user-border: transparent;   /* 去描边，与浅色主题同一规则 */
   --cortex-chat-bubble-user-text: #e6edf3;
   --cortex-chat-bubble-ai: #161b22;
-  --cortex-chat-bubble-ai-border: #30363d;
+  --cortex-chat-bubble-ai-border: transparent;   /* 暗色：surface 比 bg 亮一档，色块差够辨 */
+  --cortex-chat-bubble-inner: #21262d;          /* 暗色保持原 surface-muted：气泡内次级面比气泡亮一档 */
   --cortex-chat-section: #3c94f7;
   --cortex-chat-input-bg: #161b22;
   --cortex-chat-input-border: #30363d;
@@ -304,11 +314,13 @@
   --cortex-input-accent-2: #52a465;
 
   --cortex-chat-bg: #f8f4ea;
-  --cortex-chat-bubble-user: #0064e0;
-  --cortex-chat-bubble-user-border: #0457cb;
-  --cortex-chat-bubble-user-text: #ffffff;
-  --cortex-chat-bubble-ai: #fdfaf2;
-  --cortex-chat-bubble-ai-border: #d8cfba;
+  --cortex-chat-canvas: #f8f4ea;             /* 纸色：画布用纸底原值 */
+  --cortex-chat-bubble-user: #d9e6f5;       /* 纸底上的淡蓝（与浅色主题同系，略压灰） */
+  --cortex-chat-bubble-user-border: transparent;
+  --cortex-chat-bubble-user-text: #1a3f73;
+  --cortex-chat-bubble-ai: #ece5d3;         /* 比画布暗 ~9%：纸色画布与气泡同暖色，差 <5% 轮廓发虚（实测），须压到与 Meta 白同等的灰阶跨度 */
+  --cortex-chat-bubble-ai-border: transparent;
+  --cortex-chat-bubble-inner: #faf6ec;       /* 气泡内次级面：回到接近画布的最浅纸面，形成 画布浅 → 气泡深 → 代码块浅 的三明治 */
   --cortex-chat-section: #0064e0;
   --cortex-chat-input-bg: #fdfaf2;
   --cortex-chat-input-border: #d8cfba;

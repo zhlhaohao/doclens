@@ -77,7 +77,8 @@ export class ChatMessageEl extends LitElement {
       word-break: break-word;
       box-shadow: var(--cortex-shadow-sm);
     }
-    /* 用户气泡：电蓝色底（--cortex-chat-bubble-user token） */
+    /* 用户气泡：淡蓝底 + 深蓝字（iMessage 风，--cortex-chat-bubble-* token）。
+       满饱和钴蓝只给「动作」（发送按钮），气泡是「内容」不该比 AI 回复更响 */
     :host([role="user"]) .bubble {
       display: flex;
       align-items: center;   /* 显式垂直居中：单行文字/匿名文本节点居中显示 */
@@ -111,9 +112,12 @@ export class ChatMessageEl extends LitElement {
       opacity: 0;
       transition: opacity var(--cortex-duration-fast);
     }
-    /* AI 气泡：白底 + 极浅边框（更轻盈）。多子元素（trace / md）
-       仍用普通文档流堆叠。 */
+    /* AI 气泡：浅灰底、无边框（Muse 式，2026-12-16）。画布纯白，全宽气泡靠灰/白色块差辨轮廓。
+       气泡内把 surface-muted 反相成白：代码块 / inline code / 表头 / trace 块原用
+       surface-muted（≈气泡底色，会消失），覆写后成为「灰底里的白块」，层次反转。
+       只在 .bubble 作用域内，不影响气泡外的任何元素。多子元素（trace / md）仍用普通文档流堆叠。 */
     :host([role="assistant"]) .bubble {
+      --cortex-surface-muted: var(--cortex-chat-bubble-inner);
       background: var(--cortex-chat-bubble-ai);
       color: var(--cortex-text);
       border: 1px solid var(--cortex-chat-bubble-ai-border);
