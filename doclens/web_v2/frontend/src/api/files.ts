@@ -1,5 +1,18 @@
 import { request, ApiError } from "./client";
 
+/** 路径在知识库内是否真实存在（GET /files/attrs 200/404）。
+ *  供 chat-message 行内代码「跳转预览」钮做存在性校验——启发式只判「像路径」，
+ *  不查文件系统；这里确认后再放行显示，避免出现打不开的跳转钮（2026-12-16）。 */
+export async function fileExists(path: string): Promise<boolean> {
+  try {
+    await request<FileAttrs>(`/api/files/attrs?path=${encodeURIComponent(path)}`);
+    return true;
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return false;
+    throw e;
+  }
+}
+
 export interface FileEntry {
   name: string;
   path: string;

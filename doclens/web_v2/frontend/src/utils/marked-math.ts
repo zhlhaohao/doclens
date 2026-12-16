@@ -16,6 +16,7 @@ import markedKatex from "marked-katex-extension";
 import katex from "katex";
 import copyIcon from "lucide-static/icons/copy.svg?raw";
 import checkIcon from "lucide-static/icons/check.svg?raw";
+import arrowUpRightIcon from "lucide-static/icons/arrow-up-right.svg?raw";
 import { isMermaidLang, mermaidPlaceholder } from "./mermaid-diagram";
 
 /** 单行 `$$...$$` 块级公式扩展工厂（AP-6：与 md-viewer 此前各一份复制，
@@ -178,6 +179,45 @@ const INLINE_COPY_BTN_HTML =
   `<button class="code-copy" data-inline type="button" title="复制代码" aria-label="复制代码" data-state="idle">` +
   `<span class="ico-copy">${COPY_SVG}</span><span class="ico-check">${CHECK_SVG}</span></button>`;
 
+/** 行内代码「跳转」钮（2026-12-16）：
+ *  - 知识库路径（looksLikeKbPath）→ data-path，默认 hidden，组件层 fileExists 确认后才显示；
+ *  - http(s) URL（looksLikeUrl）→ data-url，直接显示（无需校验），点击新窗口打开。
+ *  只放行路径/URL 字符，防把代码片段误塞进属性。 */
+const JUMP_SVG = arrowUpRightIcon.trim();
+function makeJumpBtnHtml(opts: { path: string } | { url: string }): string {
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  const common = `class="code-jump" type="button" title="打开" aria-label="打开"`;
+  if ("url" in opts) {
+    return `<button ${common} data-url="${esc(opts.url)}" title="在新窗口打开链接" aria-label="在新窗口打开链接">${JUMP_SVG}</button>`;
+  }
+  return `<button ${common} hidden data-path="${esc(opts.path)}" title="在预览中打开" aria-label="在预览中打开">${JUMP_SVG}</button>`;
+}
+
+/** 行内代码文本是否像 http(s) URL：以协议开头、无空白/反引号/括号等会被 marked 吞掉的分隔符。
+ *  只认 http/https——mailto/file/javascript 等一律不认（后者还有 XSS 面）。 */
+export function looksLikeUrl(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.length > 2048) return false;
+  if (!/^https?:\/\/[^\s/]+\//i.test(t)) return false;
+  return !/[\s`"'<>\\]/.test(t);
+}
+
+/** 行内代码文本是否像知识库文件路径（启发式，宁可漏不可滥）：
+ *  - 无空白 / 换行 / 通配符 / 括号等代码字符；不含 http(s)://；不含冒号
+ *    （排除 mailto: / file: / Windows 盘符 C:\ 等非库内路径）
+ *  - 不以 / ~ \ 开头（绝对路径与家目录不是库内路径）
+ *  - **必须带已知文档/代码/图片扩展名**——目录名、路由、`a/b` 这类不猜
+ *  判错代价低——点了预览打不开会 toast 报错，不会造成破坏。 */
+const _PATH_EXT_RE = /\.(md|markdown|txt|rst|py|ts|tsx|js|mjs|cjs|json|ya?ml|toml|ini|cfg|csv|html?|xml|sh|ps1|bat|c|cpp|h|hpp|java|go|rs|sql|tex|bib|docx?|pptx?|xlsx?|pdf|epub|png|jpe?g|gif|webp|svg)$/i;
+const _PATH_BAD_RE = /[\s`*?{}()=;<>|"'$:]|https?:\/\//;
+export function looksLikeKbPath(text: string): boolean {
+  const t = text.trim();
+  if (!t || t.length > 260) return false;
+  if (t.startsWith("/") || t.startsWith("~") || t.startsWith("\\")) return false;
+  if (_PATH_BAD_RE.test(t)) return false;
+  return _PATH_EXT_RE.test(t);
+}
+
 /** 行内 codespan renderer：`x` → <span class="inline-code"><code>x</code>+复制钮</span>。
  *  外层 span 是 hover 钮的定位锚（inline code 本身要参与行内排版，不能 position:relative
  *  上挂绝对定位钮——会撑高行）。数学公式（$…$）不经过 codespan，不受影响。 */
@@ -187,7 +227,13 @@ export function makeCodespanRenderer(withCopyBtn: boolean): (token: any) => stri
     const text = String(token.text ?? "");
     const escaped = escapeHtml(text);
     if (!withCopyBtn) return `<code>${escaped}</code>`;
-    return `<span class="inline-code"><code>${escaped}</code>${INLINE_COPY_BTN_HTML}</span>`;
+    // URL 优先（looksLikeKbPath 已排除 http(s)://，两者互斥）
+    const isUrl = looksLikeUrl(text);
+    const jump = isUrl
+      ? makeJumpBtnHtml({ url: text.trim() })
+      : looksLikeKbPath(text) ? makeJumpBtnHtml({ path: text }) : "";
+    // .has-jump：URL 钮立即可见，由 renderer 直接加；路径钮由组件层 fileExists 确认后加
+    return `<span class="inline-code${isUrl ? " has-jump" : ""}"><code>${escaped}</code>${INLINE_COPY_BTN_HTML}${jump}</span>`;
   };
 }
 

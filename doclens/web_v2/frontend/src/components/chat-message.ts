@@ -9,6 +9,7 @@ import katexStyles from "katex/dist/katex.min.css?inline";
 import type { ChatMessage, ToolStep } from "../state/types";
 import { isCoarsePointer } from "../utils/device";
 import { copyText, createCopiedFlash, COPY_FEEDBACK_MS } from "../utils/clipboard";
+import { fileExists } from "../api/files";
 import { mermaidBlockStyles } from "../styles/mermaid-styles";
 import { traceStepsOf } from "./chat-tool-trace";
 import { formatElapsed, formatTokens } from "../utils/format";
@@ -39,6 +40,11 @@ export function formatMsgTime(iso: string | undefined, now = new Date()): string
  *  其 KaTeX 扩展注册在 md-viewer.ensureMdConfigured()，只在打开过
  *  文档预览后才生效，聊天页不能依赖那个时序。 */
 const chatMarked = createMathMarked({ codeCopyBtn: true });
+/** 行内代码跳转钮存在性缓存（模块级，跨消息共享）：路径 → 是否存在。
+ *  文件在会话期间被删/建的概率低，且缓存只影响「是否显示跳转钮」，错了代价是一次 404 toast。 */
+const _jumpPathCache = new Map<string, boolean>();
+/** 测试钩子：清存在性缓存（模块级状态跨用例残留会让 mock 失效）。 */
+export function _resetJumpPathCacheForTest(): void { _jumpPathCache.clear(); }
 /** 代码块复制钮（2026-11-25）：renderer 本体在 marked-math.makeCodeRenderer
  *  （单源，含 mermaid 围栏分流）；这里只负责事件委托（innerHTML 内容无法用
  *  @click 模板绑定）。 */
@@ -198,17 +204,43 @@ export class ChatMessageEl extends LitElement {
     .md-body .inline-code.show-copy .code-copy { opacity: 1; }
     .md-body .code-copy:hover { color: var(--cortex-primary); background: var(--cortex-surface); }
     /* 行内代码复制钮（2026-12-16）：锚在 .inline-code 上，绝对定位到右侧不撑行高；
-       22px 小一号。 */
+       22px 小一号。有跳转钮时（.code-jump）两钮并排：跳转钮贴着代码，复制钮再右移一格。 */
     .md-body .inline-code { position: relative; }
     .md-body .inline-code > code { padding-right: 0; }
-    .md-body .inline-code .code-copy {
+    .md-body .inline-code .code-copy,
+    .md-body .inline-code .code-jump {
+      position: absolute;
       top: 50%;
-      right: -4px;
-      transform: translateY(-50%) translateX(100%);
       width: 22px;
       height: 22px;
       font-size: 12px;
+      opacity: 0;
+      transition: opacity var(--cortex-duration-fast), color var(--cortex-duration-fast);
     }
+    .md-body .inline-code .code-copy {
+      right: -4px;
+      transform: translateY(-50%) translateX(100%);
+    }
+    .md-body .inline-code .code-jump {
+      right: -4px;
+      transform: translateY(-50%) translateX(100%);
+      display: grid;
+      place-items: center;
+      padding: 0;
+      border: none;
+      border-radius: var(--cortex-radius-circle);
+      background: color-mix(in srgb, var(--cortex-surface) 72%, transparent);
+      color: var(--cortex-text-muted);
+      cursor: pointer;
+    }
+    .md-body .inline-code .code-jump svg { width: 1em; height: 1em; display: block; }
+    /* 跳转钮在前（贴代码）、复制钮在后：有跳转钮（.has-jump，不依赖 :has）时复制钮右移 24px */
+    .md-body .inline-code.has-jump .code-copy { transform: translateY(-50%) translateX(calc(100% + 24px)); }
+    .md-body .inline-code .code-jump:hover { color: var(--cortex-primary); background: var(--cortex-surface); }
+    /* 显隐：桌面 hover / 触屏 .show-copy（与复制钮同步） */
+    .md-body .inline-code:hover .code-jump,
+    .md-body .inline-code.show-copy .code-jump,
+    .md-body .code-jump:focus { opacity: 1; }
     /* 触屏不再常显（2026-12-16 用户要求「点击才呈现」）：粗指针下点气泡 →
        :host(.hovered) → 上面那条规则让 .code-copy 浮现；再点钮复制。 */
     .md-body pre {
@@ -492,6 +524,34 @@ export class ChatMessageEl extends LitElement {
     this.addEventListener("mouseleave", this._onHoverChange);
   }
 
+  /** 行内代码跳转钮存在性校验（2026-12-16）：renderer 对「像路径」的行内代码
+   *  预埋 hidden 的 .code-jump；这里逐个调 fileExists——存在 → 去 hidden 并给
+   *  span 加 .has-jump（复制钮右移）；不存在 → 移除按钮（span 不变，复制钮不偏移）。
+   *  同路径模块级缓存，流式重渲不重复请求。 */
+  private async _verifyJumpTargets(): Promise<void> {
+    const btns = [...this.renderRoot.querySelectorAll<HTMLButtonElement>(".code-jump[hidden][data-path]")];
+    if (!btns.length) return;
+    const results = await Promise.all(btns.map(async (b) => {
+      const p = b.dataset.path ?? "";
+      let ok = _jumpPathCache.get(p);
+      if (ok === undefined) {
+        try { ok = await fileExists(p); } catch { ok = false; }
+        _jumpPathCache.set(p, ok);
+      }
+      return [b, ok] as const;
+    }));
+    // 流式期间 innerHTML 可能已被重建：按钮若已脱离文档则跳过（下一轮 updated 会再验）
+    for (const [btn, ok] of results) {
+      if (!btn.isConnected) continue;
+      if (ok) {
+        btn.removeAttribute("hidden");
+        btn.closest(".inline-code")?.classList.add("has-jump");
+      } else {
+        btn.remove();
+      }
+    }
+  }
+
   updated(changed: PropertyValues) {
     // 纯生成期秒表（P2 反馈）：占位期间计时，正文首 token / 生成结束即停
     this._syncElapsedTimer(this.generating);
@@ -500,6 +560,7 @@ export class ChatMessageEl extends LitElement {
     // 已有 svg」跳过，无围栏时零开销（一次 querySelector）。
     if (changed.has("message") || changed.has("role")) {
       void this._renderMermaid();
+      void this._verifyJumpTargets();
     }
     // 图片预览 dialog：showModal 进 top-layer（center + backdrop + ESC 关闭）。
     // open 状态由 _imgPreview 驱动：非 null 且尚未 open 时唤起；close 事件回落。
@@ -602,6 +663,29 @@ export class ChatMessageEl extends LitElement {
     if (codeCopy) {
       e.stopPropagation();
       void this._onCodeCopy(codeCopy);
+      return;
+    }
+    // 行内代码「跳转」钮：URL（data-url）→ 新窗口打开；知识库路径（data-path）→
+    // 与「## 参考资料」同一通道，chat-view 打开预览
+    const codeJump = path_.find(
+      (n): n is HTMLButtonElement =>
+        n instanceof HTMLButtonElement && n.classList.contains("code-jump"),
+    );
+    if (codeJump) {
+      e.stopPropagation();
+      const url = codeJump.getAttribute("data-url");
+      if (url) {
+        // noopener+noreferrer：防新页面经 window.opener 反向操作、防泄露 referrer
+        window.open(url, "_blank", "noopener,noreferrer");
+        return;
+      }
+      this.dispatchEvent(
+        new CustomEvent("reference-click", {
+          detail: { path: codeJump.getAttribute("data-path") ?? "" },
+          bubbles: true,
+          composed: true,
+        }),
+      );
       return;
     }
     if (isCoarsePointer()) {

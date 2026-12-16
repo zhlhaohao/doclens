@@ -2,7 +2,14 @@ import { describe, it, expect, vi } from "vitest";
 import { fixture } from "@open-wc/testing";
 import { html } from "lit";
 import "../src/components/chat-message";
-import { ChatMessageEl } from "../src/components/chat-message";
+import { ChatMessageEl, _resetJumpPathCacheForTest } from "../src/components/chat-message";
+
+/** 行内代码跳转钮的存在性校验走 fileExists（GET /files/attrs）；测试里按路径可控：
+ *  默认全部「存在」，个别用例覆盖为「不存在」。 */
+const fileExists = vi.fn(async (_p: string) => true);
+vi.mock("../src/api/files", () => ({
+  fileExists: (...a: unknown[]) => fileExists(...a),
+}));
 
 /** A 方案（01e38d1）：引用不再是结构化 references 属性，而是后端把工具检索结果
  *  重写进正文「## 参考资料」章节，前端 linkify 该章节的 <li> 为 .ref-link。 */
@@ -278,6 +285,77 @@ describe("<chat-message> code block copy button", () => {
     ([...span.children].find((c) => c.classList.contains("code-copy")) as HTMLButtonElement).click();
     await Promise.resolve(); await Promise.resolve();
     expect(writeText).toHaveBeenCalledWith(want);
+  });
+
+  it("inline code that looks like a kb path gets a .code-jump button (after fileExists confirms) dispatching reference-click", async () => {
+    fileExists.mockImplementation(async (p: string) => p !== "README.md");   // README.md 假装不存在
+    _resetJumpPathCacheForTest();
+    const el = await fixture(html`<chat-message role="assistant" .message=${{
+      role: "assistant",
+      content: "见 `docs/adr/0073-inspect-image.md` 与 `README.md`；不是路径：`foo()` `src/components` `https://x.io/a.md`",
+    } as any}></chat-message>`) as ChatMessageEl;
+    await el.updateComplete;
+    await new Promise((r) => setTimeout(r, 0));   // 等 _verifyJumpTargets 的异步校验
+    await el.updateComplete;
+    const spans = [...el.shadowRoot!.querySelectorAll(".inline-code")];
+    expect(spans.length).toBe(5);
+    // 启发式命中 2 个路径（https://x.io/a.md 是 URL，走 data-url 分支不算路径）；
+    // 其中 README.md 文件不存在 → 按钮被移除
+    expect(fileExists).toHaveBeenCalledWith("docs/adr/0073-inspect-image.md");
+    expect(fileExists).toHaveBeenCalledWith("README.md");
+    const jumps = spans.filter((s) => s.querySelector(".code-jump[data-path]"));
+    expect(jumps.length).toBe(1);
+    // `https://x.io/a.md` 是 URL → data-url 钮，不是路径钮
+    expect(spans[4].querySelector(".code-jump[data-url]")?.getAttribute("data-url")).toBe("https://x.io/a.md");
+    const btn = jumps[0].querySelector(".code-jump[data-path]") as HTMLButtonElement;
+    expect(btn.hasAttribute("hidden")).toBe(false);                     // 确认存在后显示
+    expect(btn.dataset.path).toBe("docs/adr/0073-inspect-image.md");
+    // 跳转钮确认存在的 span 带 .has-jump（复制钮据此右移）；其他 span 不带
+    jumps.forEach((s) => expect(s.classList.contains("has-jump")).toBe(true));
+    spans.filter((s) => !s.querySelector(".code-jump")).forEach((s) => expect(s.classList.contains("has-jump")).toBe(false));
+    // 有跳转钮的 span 仍保留复制钮
+    expect(jumps[0].querySelector(".code-copy[data-inline]")).toBeTruthy();
+    // 点击派发 reference-click（composed）
+    const handler = vi.fn();
+    el.addEventListener("reference-click", handler);
+    btn.click();
+    expect(handler).toHaveBeenCalledTimes(1);
+    expect((handler.mock.calls[0][0] as CustomEvent).detail.path).toBe("docs/adr/0073-inspect-image.md");
+    expect((handler.mock.calls[0][0] as Event).composed).toBe(true);
+  });
+
+  it("inline code that is an http(s) URL gets a visible .code-jump[data-url] that opens a new window", async () => {
+    fileExists.mockImplementation(async () => true);
+    _resetJumpPathCacheForTest();
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      const el = await fixture(html`<chat-message role="assistant" .message=${{
+        role: "assistant",
+        content: "接口文档 `https://example.com/docs/api?q=1` 与 `http://a.b.cn/x`；不是 URL：`example.com/x` `ftp://x.io/a` `mailto:a@b.c`",
+      } as any}></chat-message>`) as ChatMessageEl;
+      await el.updateComplete;
+      const spans = [...el.shadowRoot!.querySelectorAll(".inline-code")];
+      expect(spans.length).toBe(5);
+      const urlBtns = [...el.shadowRoot!.querySelectorAll<HTMLButtonElement>(".code-jump[data-url]")];
+      expect(urlBtns.length).toBe(2);
+      // URL 钮不需要存在性校验：立即可见（无 hidden），span 立即带 .has-jump；
+      // fileExists 不会被以这两个 URL 为参数调用
+      urlBtns.forEach((b) => expect(b.hasAttribute("hidden")).toBe(false));
+      expect(fileExists).not.toHaveBeenCalledWith("https://example.com/docs/api?q=1");
+      expect(fileExists).not.toHaveBeenCalledWith("http://a.b.cn/x");
+      expect(spans[0].classList.contains("has-jump")).toBe(true);
+      expect(spans[3].classList.contains("has-jump")).toBe(false);   // example.com/x 无协议 → 不是 URL
+      expect(spans[3].querySelector(".code-jump")).toBeNull();
+      expect(spans[4].querySelector(".code-jump")).toBeNull();        // ftp:// 不认
+      // 点击 → window.open(_blank, noopener,noreferrer)，不发 reference-click
+      const ref = vi.fn();
+      el.addEventListener("reference-click", ref);
+      urlBtns[0].click();
+      expect(open).toHaveBeenCalledWith("https://example.com/docs/api?q=1", "_blank", "noopener,noreferrer");
+      expect(ref).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+    }
   });
 
   it("copy button is icon-only (lucide svg, no text label) with copy/check stacked", async () => {
