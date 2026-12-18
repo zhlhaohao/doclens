@@ -91,7 +91,7 @@
 
 **Git Bash** —— agent 的 `bash` 工具跑在 Git Bash 上（Unix 语法，不是 WSL），装上后代码编辑、构建、git 操作都顺手：
 
-下载安装包：[Git-2.56.1.2-64-bit.exe](https://doclens.art/doclens_download/files/Git-2.56.1.2-64-bit.exe)（64 位 Windows）。安装时一路默认即可。
+下载安装包：[Git-2.56.1.2-64-bit.exe](https://www.doclens.com.cn/doclens_download/files/Git-2.56.1.2-64-bit.exe)（64 位 Windows）。安装时一路默认即可。
 
 装完从开始菜单打开 **Git Bash**，或在终端里执行 `bash` 进入。
 
@@ -102,7 +102,7 @@
 - **现代引擎**：更好的对象管道、更强的错误处理，`&&` / `||` 链式命令、`?>` 重定向等 Unix 风格语法原生支持
 - **可扩展**：与 VS Code 深度集成，官方文档、终端复用、多标签页开箱即用
 
-下载安装包：[PowerShell-7.6.10-win-x64.msi](https://doclens.art/doclens_download/files/PowerShell-7.6.10-win-x64.msi)（64 位 Windows）。安装时**勾选 "Add 'Open Here' context menus to Explorer"**，其余一路默认即可——这样在任意文件夹右键就能直接打开 PowerShell 7。
+下载安装包：[PowerShell-7.6.10-win-x64.msi](https://www.doclens.com.cn/doclens_download/files/PowerShell-7.6.10-win-x64.msi)（64 位 Windows）。安装时**勾选 "Add 'Open Here' context menus to Explorer"**，其余一路默认即可——这样在任意文件夹右键就能直接打开 PowerShell 7。
 
 ---
 
@@ -112,7 +112,7 @@
 
 **Windows**：
 
-下载安装包：[python-3.13.16-amd64.exe](https://doclens.art/doclens_download/files/python-3.13.16-amd64.exe)（64 位 Windows）——安装时**勾选 "Add python.exe to PATH"**，其余一路默认即可。
+下载安装包：[python-3.13.16-amd64.exe](https://www.doclens.com.cn/doclens_download/files/python-3.13.16-amd64.exe)（64 位 Windows）——安装时**勾选 "Add python.exe to PATH"**，其余一路默认即可。
 
 **Linux（Ubuntu/Debian）**：
 
