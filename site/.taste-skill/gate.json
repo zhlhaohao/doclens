@@ -1,0 +1,630 @@
+{
+ "start": "2026-12-18T01:45:11.431Z",
+ "round": 3,
+ "idle": 0,
+ "errors": 0,
+ "status": "open",
+ "history": [
+  {
+   "at": "2026-12-18T01:47:15.527Z",
+   "mode": "manual",
+   "status": "fail",
+   "fails": 8,
+   "round": 1,
+   "reused": false,
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T01:51:04.060Z",
+   "mode": "manual",
+   "status": "fail",
+   "fails": 9,
+   "round": 2,
+   "reused": false,
+   "stopHookActive": false
+  },
+  {
+   "at": "2026-12-18T01:54:52.405Z",
+   "mode": "manual",
+   "status": "open",
+   "fails": 7,
+   "round": 3,
+   "reused": false,
+   "stopHookActive": false
+  }
+ ],
+ "max": 3,
+ "marker": {
+  "page": "install/index.html",
+  "url": null,
+  "root": null,
+  "kind": "software",
+  "category": "跑在本机的个人助理：知识库、vibe coding 以及听你派遣的科研数字员工",
+  "primary": "pip install doclens",
+  "rounds": 3,
+  "start": "2026-12-18T01:45:11.431Z",
+  "by": "gate.mjs --start"
+ },
+ "manual": true,
+ "roundKey": "9dbd579d8f670cb9:5b602445",
+ "roundFree": false,
+ "idleFree": false,
+ "blockKey": null,
+ "fp": "9dbd579d8f670cb9",
+ "page": "install/index.html",
+ "found": {
+  "fails": [
+   {
+    "check": "no-visual",
+    "where": "section#providers \"装好后：填模型地址就能用\"",
+    "msg": "no picture, effect or mock in this section; a feature section needs a visual",
+    "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "no-visual"
+    ],
+    "wheres": [
+     "section#providers \"装好后：填模型地址就能用\""
+    ]
+   },
+   {
+    "check": "heading-scale",
+    "where": "div.group:nth-of-type(2) > div.grid.grid--top > div.span-5.stack-5 > h3 \"换模型只改地址\"",
+    "msg": "h3 headings in 3 sizes, 18px (\"装 Git Bash\") to 28px (x1.56)",
+    "fix": "size headings by level: the h1 largest, one size per level, each level below the one above",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "heading-scale"
+    ],
+    "wheres": [
+     "div.group:nth-of-type(2) > div.grid.grid--top > div.span-5.stack-5 > h3 \"换模型只改地址\""
+    ]
+   },
+   {
+    "check": "section-gaps",
+    "where": "section#pip / section#start",
+    "msg": "391px between these sections, +64% against the median 238px",
+    "fix": "use one gap between sections (all within 25% of each other)",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "section-gaps"
+    ],
+    "wheres": [
+     "section#pip / section#start"
+    ]
+   },
+   {
+    "check": "section-gaps",
+    "where": "section#providers / section#faq",
+    "msg": "559px between these sections, +75% against the median 320px of gaps at a change of ground",
+    "fix": "use one gap between sections (all within 25% of each other)",
+    "widths": [
+     1440
+    ],
+    "from": "consistency",
+    "ids": [
+     "section-gaps"
+    ],
+    "wheres": [
+     "section#providers / section#faq"
+    ]
+   },
+   {
+    "check": "cut-text",
+    "where": "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__cmd:nth-of-type(1) > span.ui-term__typed \"$PSVersionTable.PSVersion\"",
+    "msg": "cut 13px at the right by the overflow of div.stage.stage--fade-br > div.at-corner.fit > div.ui.ui-panel > div.ui-term__screen",
+    "fix": "give the text room: no overflow clipping a line, no line past its box",
+    "widths": [
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "cut-text"
+    ],
+    "wheres": [
+     "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__cmd:nth-of-type(1) > span.ui-term__typed \"$PSVersionTable.PSVersion\""
+    ]
+   },
+   {
+    "check": "cut-text",
+    "where": "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__log > span.ui-term__path \"INFO: Uvicorn running on http://127.0.0.\"",
+    "msg": "cut 69px at the right by the overflow of div.stage > div.at-rise.fit > div.ui.ui-panel > div.ui-term__screen",
+    "fix": "give the text room: no overflow clipping a line, no line past its box",
+    "widths": [
+     390
+    ],
+    "from": "consistency",
+    "ids": [
+     "cut-text"
+    ],
+    "wheres": [
+     "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__log > span.ui-term__path \"INFO: Uvicorn running on http://127.0.0.\""
+    ]
+   },
+   {
+    "check": "off-viewport",
+    "where": "header.nav > div.wrap.nav__bar > button.nav__toggle",
+    "msg": "at 320px wide it runs 7px past the screen's right edge (cut there: the page clips what runs past it)",
+    "fix": "keep it inside the screen at this width: let it shrink, wrap or stack",
+    "widths": [
+     320
+    ],
+    "from": "consistency",
+    "ids": [
+     "off-viewport"
+    ],
+    "wheres": [
+     "header.nav > div.wrap.nav__bar > button.nav__toggle"
+    ]
+   },
+   {
+    "check": "hero-lines",
+    "where": "section.hero h1",
+    "msg": "the check fills the h1 to 44 characters (this hero's maxChars in heroes.json), not the page's own: it takes 5 lines at 1440, 3 at most",
+    "fix": "the check fills the h1 to this hero's maxChars, not your own: take the next type pairing the deal printed (start.mjs); when the h1 is final and fits, waive it (target: section.hero h1)",
+    "widths": [
+     1440
+    ],
+    "from": "layout",
+    "ids": [
+     "hero-lines"
+    ],
+    "wheres": [
+     "section.hero h1"
+    ]
+   }
+  ],
+  "warns": [
+   {
+    "check": "cut-text",
+    "where": "div.ly-piece.ly-piece--main > div.ui.ui-panel > div.ui-term__head > span.ui-chip.ui-chip--plain \"Python 3.13\"",
+    "msg": "cut 7px at the right by the overflow of section.hero.hero--split > div.wrap > div.hero-text.grid > div.hero__art.span-6: a fragment run out through its panel's edge",
+    "fix": "give the text room: no overflow clipping a line, no line past its box",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "cut-text",
+    "where": "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__log > span.ui-term__t \"(1)-release\"",
+    "msg": "shortened with an ellipsis (and 2 more like it: \"Major Minor Build Revisi\", \"INFO: Uvicorn running on\")",
+    "fix": "give the text room: no overflow clipping a line, no line past its box",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "cut-text",
+    "where": "ul.ui-notify__list > li.ui-note:nth-of-type(2) > span.ui-note__text > span.ui-note__title \"索引在后台构建 3s\"",
+    "msg": "cut 8px at the bottom by the overflow of section#start > div.wrap.grid > div.frame.frame--split: a fragment run out through its panel's edge (and 1 more like it: \"3s\")",
+    "fix": "give the text room: no overflow clipping a line, no line past its box",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "scroll-reveal",
+    "where": "main#top > section.section.statement > div.wrap > p.mo-wh__text \"这一条命令装的是整个应用：索引引擎、agent 框架、文档解析器、PDF 引擎、\"",
+    "msg": "starts \"color\" (0.2 s) the moment it is scrolled into view (an IntersectionObserver) on span.mo-w:nth-of-type(1) (inside a dealt moment's section, [data-moment]: an enter moment is expected on every kind; its still is judged under reduced motion)",
+    "fix": "show it at rest: no fade, rise or unmask when it is scrolled into view",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "no-visual",
+    "where": "section#python \"第 2 步：装 Python 3.13\"",
+    "msg": "pictures, effects and mocks cover 18% of this section; a feature section needs a visual (about 25% or more)",
+    "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "no-visual",
+    "where": "section#start \"第 4 步：新开终端，敲 doclens\"",
+    "msg": "pictures, effects and mocks cover 18% of this section; a feature section needs a visual (about 25% or more)",
+    "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "copy-headings",
+    "where": "div.span-6.start-7 > div.faq > div.faq__item:nth-of-type(2) > h3 \"敲 doclens 说找不到命令？\"",
+    "msg": "\"敲 doclens 说找不到命令？\" names no product, part, place or section (the one brand line a page may have)",
+    "fix": "name the thing in every heading: the product, a part, the place or a section noun",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "copy-buttons",
+    "where": "header.nav > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary \"pip install doclens\"",
+    "msg": "\"pip install doclens\" does not start with a verb (book, buy, try, start, get, see...) (and 1 more like it: \"下载 python-3.13.16-amd64.\")",
+    "fix": "label buttons with a verb and what the visitor gets (\"Book a room\", \"Start free trial\")",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "copy-buttons",
+    "where": "div.wrap.grid > div.span-5.stack-5 > div.dl > a.btn.btn--primary \"下载 python-3.13.16-amd64.exe\"",
+    "msg": "\"下载 python-3.13.16-amd64.exe\" is 6 words (1 to 5)",
+    "fix": "label buttons with a verb and what the visitor gets (\"Book a room\", \"Start free trial\")",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "text-contrast",
+    "where": "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__meter > span.ui-term__count \"4 of 4 packages\"",
+    "msg": "45 lines of text in drawn mocks read under 4.5:1 (5 colour pairs), the worst \"4 of 4 packages\" in #2c2825 on #322f30 at 1.1:1",
+    "fix": "lift the mocks' muted text (labels, meta, initials) to 4.5:1 on their own panel, or set it larger",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-gaps",
+    "where": "main#top > section.hero.hero--split / section#windows",
+    "msg": "178px between these sections, -25% against the median 238px",
+    "fix": "use one gap between sections (all within 25% of each other)",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "hole",
+    "where": "section#start > div.wrap.grid > div.frame.frame--split \"PowerShell 7 pwsh doclens D:\\ > cd D:\\yo\"",
+    "msg": "an empty band 198px tall across the card (39% of its height), with content above and below it",
+    "fix": "close the empty space: move the content together, or give the space the visual it lacks",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "label-centre",
+    "where": "header.nav > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary \"pip install doclens\"",
+    "msg": "its label sits 18px off-centre (25px of room at the left, 43px at the right) (and 1 more like it: \"下载 python-3.13.16-amd64.\")",
+    "fix": "centre the label in its button, or fill the empty side with an icon",
+    "widths": [
+     1440,
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "nav-current",
+    "where": "header.nav",
+    "msg": "the nav stays on screen with 5 links to the page's sections, but never marks the one you are in (no link changes as the page scrolls)",
+    "fix": "mark the link of the section on screen (a colour, a weight or a line under it) as the visitor scrolls",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "loop-cycle",
+    "where": "div.wrap.grid > div.frame.frame--split > div.stage > div.at-rise.fit",
+    "msg": "a fragment loop of 1.0 s: under the 2.5-4 s cycle, it reads as blinking",
+    "fix": "set the loop's cycle to 2.5-4 s (--m-cycle) with every keyframe on it, repeating",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "empty-area",
+    "where": "section#providers \"装好后：填模型地址就能用\"",
+    "msg": "47% of the section is empty: 224px of empty rows between its content, 336px under its last (li:nth-of-type(2)), 12% beside content that covers under half the container, in its 1620px of rows (WARN over 35%, FAIL over 50%)",
+    "fix": "fill the section: a picture or a second column beside the words, or more of its own content; the section stays one or two screens tall (T-height)",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "skip-link",
+    "where": "header.nav > div.wrap.nav__bar > a.skip-link:nth-of-type(1) \"跳到正文\"",
+    "msg": "the first Tab stop is \"跳到正文\", not a skip link: a keyboard user tabs through the whole nav on every visit",
+    "fix": "add the starter's skip link as the header's first child: <a class=\"skip-link\" href=\"#top\">Skip to content</a>",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "action-repeat",
+    "where": "header.nav > div.wrap.nav__bar > div.nav__actions > a.btn.btn--primary \"pip install doclens\"",
+    "msg": "\"pip install doclens\" shows 2 times on the first screen at 1440px (nav, hero): the nav's button and the hero's; nothing else on the screen may repeat it",
+    "fix": "show the action once a screen besides the nav's button: the hero's, the close's or the phone bar's, never all at once",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-air",
+    "where": "section#providers / section#faq",
+    "msg": "559px of air between the content of these two sections: 128-480px (64-600px WARN) (every gap out of the band at 1440px, top to bottom: 537px after \"第 3 步：pip install do\", 559px after \"装好后：填模型地址就能用 在设置 → 模\") (SR-3)",
+    "fix": "keep 128-480px of air between the content of neighbouring sections (112-420px on a phone): the sections' padding (--padt, --padb)",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-air",
+    "where": "section#pip / section#start",
+    "msg": "537px of air between the content of these two sections: 128-480px (64-600px WARN) (SR-3)",
+    "fix": "keep 128-480px of air between the content of neighbouring sections (112-420px on a phone): the sections' padding (--padt, --padb)",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-air",
+    "where": "section#providers \"装好后：填模型地址就能用 在设置 → 模型管理里建预设，填 base URL 与\"",
+    "msg": "screen group 2 of this two-screen section fills 37.4% of a screen: 40% or more (25% WARN) (SR-3)",
+    "fix": "fill the section to 55%: more content, a picture or a background layer, or merge it into the section above as its last block",
+    "widths": [
+     1440
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "nav",
+    "where": "header.nav > div.wrap.nav__bar > button.nav__toggle",
+    "msg": "the nav is lopsided: its last item ends 13px inside the content's edge (366px), while its first starts on the other edge",
+    "fix": "start the nav's first item and end its last on the content's two edges",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "cut-text",
+    "where": "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__cmd:nth-of-type(4) > span.ui-term__cwd \"~/github/kb\"",
+    "msg": "cut 13px at the bottom by the overflow of div.wrap > div.grid > article.card.card--row:nth-of-type(1) > div.panel: a fragment run out through its panel's edge (and 4 more like it: \"github/\", \"$\", \"装好了\", \"与 5.1 并存互不影响\")",
+    "fix": "give the text room: no overflow clipping a line, no line past its box",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "cut-text",
+    "where": "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__log:nth-of-type(2) > span.ui-term__path \"Major Minor Build Revision\"",
+    "msg": "shortened with an ellipsis (and 1 more like it: \"PowerShell 7\")",
+    "fix": "give the text room: no overflow clipping a line, no line past its box",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "cut-text",
+    "where": "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__cmd:nth-of-type(10) > span.ui-term__cwd \"~/github/kb\"",
+    "msg": "cut 11px at the bottom by the overflow of section#pip > div.wrap.grid > div.frame.frame--split: a fragment run out through its panel's edge (and 2 more like it: \"github/\", \">\")",
+    "fix": "give the text room: no overflow clipping a line, no line past its box",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-gaps",
+    "where": "section#pip / section#start",
+    "msg": "208px between these sections, +38% against the median 151px",
+    "fix": "use one gap between sections (all within 25% of each other)",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-gaps",
+    "where": "section#providers / section#faq",
+    "msg": "216px between these sections, +43% against the median 151px of gaps at a change of ground",
+    "fix": "use one gap between sections (all within 25% of each other)",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "section-gaps",
+    "where": "section#start / section#providers",
+    "msg": "uneven space at the edge of a band: 48px outside its edge, 93px inside it (the space on either side of a change of ground reads as one gap only when the two match)",
+    "fix": "use one gap between sections (all within 25% of each other)",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   },
+   {
+    "check": "proximity",
+    "where": "section#python > div.wrap.grid > div.frame.frame--hero \"第 2 步：装 Python 3.13 要求 Python ≥ 3.11 且 <\"",
+    "msg": "stacked at this width, the visual starts 12px under the text and buttons above it (\"第 2 步：装 Python 3.13 要求 Python \"): it reads glued to them",
+    "fix": "give the stacked split the section's own gap between text and visual (40px or more on a phone)",
+    "widths": [
+     390
+    ],
+    "from": "consistency"
+   }
+  ],
+  "crashed": [],
+  "seconds": {
+   "consistency": 118,
+   "layout": 4
+  }
+ },
+ "open": [
+  {
+   "check": "no-visual",
+   "where": "section#providers \"装好后：填模型地址就能用\"",
+   "msg": "no picture, effect or mock in this section; a feature section needs a visual",
+   "fix": "give the section a visual: a UI fragment on a ground, real icons, or a photograph that fits",
+   "widths": [
+    1440,
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "no-visual"
+   ],
+   "wheres": [
+    "section#providers \"装好后：填模型地址就能用\""
+   ]
+  },
+  {
+   "check": "heading-scale",
+   "where": "div.group:nth-of-type(2) > div.grid.grid--top > div.span-5.stack-5 > h3 \"换模型只改地址\"",
+   "msg": "h3 headings in 3 sizes, 18px (\"装 Git Bash\") to 28px (x1.56)",
+   "fix": "size headings by level: the h1 largest, one size per level, each level below the one above",
+   "widths": [
+    1440,
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "heading-scale"
+   ],
+   "wheres": [
+    "div.group:nth-of-type(2) > div.grid.grid--top > div.span-5.stack-5 > h3 \"换模型只改地址\""
+   ]
+  },
+  {
+   "check": "section-gaps",
+   "where": "section#pip / section#start",
+   "msg": "391px between these sections, +64% against the median 238px",
+   "fix": "use one gap between sections (all within 25% of each other)",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "section-gaps"
+   ],
+   "wheres": [
+    "section#pip / section#start"
+   ]
+  },
+  {
+   "check": "section-gaps",
+   "where": "section#providers / section#faq",
+   "msg": "559px between these sections, +75% against the median 320px of gaps at a change of ground",
+   "fix": "use one gap between sections (all within 25% of each other)",
+   "widths": [
+    1440
+   ],
+   "from": "consistency",
+   "ids": [
+    "section-gaps"
+   ],
+   "wheres": [
+    "section#providers / section#faq"
+   ]
+  },
+  {
+   "check": "cut-text",
+   "where": "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__cmd:nth-of-type(1) > span.ui-term__typed \"$PSVersionTable.PSVersion\"",
+   "msg": "cut 13px at the right by the overflow of div.stage.stage--fade-br > div.at-corner.fit > div.ui.ui-panel > div.ui-term__screen",
+   "fix": "give the text room: no overflow clipping a line, no line past its box",
+   "widths": [
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "cut-text"
+   ],
+   "wheres": [
+    "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__cmd:nth-of-type(1) > span.ui-term__typed \"$PSVersionTable.PSVersion\""
+   ]
+  },
+  {
+   "check": "cut-text",
+   "where": "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__log > span.ui-term__path \"INFO: Uvicorn running on http://127.0.0.\"",
+   "msg": "cut 69px at the right by the overflow of div.stage > div.at-rise.fit > div.ui.ui-panel > div.ui-term__screen",
+   "fix": "give the text room: no overflow clipping a line, no line past its box",
+   "widths": [
+    390
+   ],
+   "from": "consistency",
+   "ids": [
+    "cut-text"
+   ],
+   "wheres": [
+    "div.ui-term__screen > div.ui-term__track > div.ui-term__ln.ui-term__log > span.ui-term__path \"INFO: Uvicorn running on http://127.0.0.\""
+   ]
+  },
+  {
+   "check": "off-viewport",
+   "where": "header.nav > div.wrap.nav__bar > button.nav__toggle",
+   "msg": "at 320px wide it runs 7px past the screen's right edge (cut there: the page clips what runs past it)",
+   "fix": "keep it inside the screen at this width: let it shrink, wrap or stack",
+   "widths": [
+    320
+   ],
+   "from": "consistency",
+   "ids": [
+    "off-viewport"
+   ],
+   "wheres": [
+    "header.nav > div.wrap.nav__bar > button.nav__toggle"
+   ]
+  }
+ ],
+ "waived": [
+  {
+   "check": "hero-lines",
+   "where": "section.hero h1",
+   "msg": "the check fills the h1 to 44 characters (this hero's maxChars in heroes.json), not the page's own: it takes 5 lines at 1440, 3 at most",
+   "fix": "the check fills the h1 to this hero's maxChars, not your own: take the next type pairing the deal printed (start.mjs); when the h1 is final and fits, waive it (target: section.hero h1)",
+   "widths": [
+    1440
+   ],
+   "from": "layout",
+   "ids": [
+    "hero-lines"
+   ],
+   "wheres": [
+    "section.hero h1"
+   ],
+   "reason": "the h1 is final and fits: 20 CJK and Latin characters, 3 lines at 1440, 1024 and 390; the stress fills it to 44 characters with unbroken CJK runs (heroes.json maxChars counts Latin letters, one CJK glyph is about two wide), which cannot be the page's headline"
+  }
+ ],
+ "warnCount": 29,
+ "at": "2026-12-18T01:54:52.406Z",
+ "openTold": true
+}

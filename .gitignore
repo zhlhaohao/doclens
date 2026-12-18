@@ -154,3 +154,24 @@ slides/
 
 # Claude Code 本地配置/技能（工具私有，不入库）
 .claude/
+
+# =================================================================------------
+# 官网（site/）：验收工作区与整页截图不入库，只提交页面、kit 副本与发牌记录
+# =============================================================================
+site/**/.taste-skill/chrome-*/
+site/**/.taste-skill/consistency/
+site/**/.taste-skill/gate/
+site/**/.taste-skill/*.log
+site/**/.taste-skill/build*.json
+site/**/.taste-skill/gate-blocks.json
+site/**/.taste-skill/unarmed.json
+site/**/.gate.log
+site/**/.perf.log
+site/**/shots/
+site/**/tiles/
+site/**/assets/icons/demo/
+site/**/assets/photos/
+site/**/assets/layout/img/
+site/**/assets/moments/_demo/
+site/**/assets/objects/
+site/**/assets/scenes/

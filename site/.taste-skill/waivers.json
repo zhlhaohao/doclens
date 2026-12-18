@@ -1,0 +1,12 @@
+[
+ {
+  "check": "hero-lines",
+  "target": "section.hero h1",
+  "reason": "the h1 is final and fits: 20 CJK and Latin characters, 3 lines at 1440, 1024 and 390; the stress fills it to 44 characters with unbroken CJK runs (heroes.json maxChars counts Latin letters, one CJK glyph is about two wide), which cannot be the page's headline"
+ },
+ {
+  "check": "hero-maxchars",
+  "target": "section.hero.hero--split",
+  "reason": "same stress as hero-lines: the page's own 20-character h1 ends inside the first screen at 1440, 1024, 820, 768 and 390"
+ }
+]
