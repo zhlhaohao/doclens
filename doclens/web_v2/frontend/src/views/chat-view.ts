@@ -2132,6 +2132,7 @@ export class ChatView extends LitElement {
         <div class="focus-main ${hasPreview ? "has-preview" : ""}"
              style="--preview-pane-width: ${this._previewPaneWidth}px">
           ${s.currentSession?.mode === "employee" ? this._renderEmployeeBar(s.currentSession) : null}
+          <div class="split-row">
           <chat-stream
             .nodes=${mergeTimeline(this._rewindDividers, s.messages, this._reviews, this._result)}
             .modelName=${store.getState().status?.model_name ?? null}
@@ -2172,6 +2173,7 @@ export class ChatView extends LitElement {
                 ? this._renderNotIndexedHint()
                 : previewPane(false)}
             </div>` : null}
+          </div>
         </div>
         <div class="input-bar">
           <span class="sr-only" role="status" aria-live="polite">${composerStatus}</span>

@@ -65,13 +65,19 @@ export const chatViewStyles = [dialogCardStyles, css`
     white-space: nowrap;
     border: 0;
   }
+  /* 派活会话员工条（数字员工，ADR-0070）：顶部细条，跨越 stream/preview 两栏。
+     .focus-main 始终是 column（员工条独占一行），stream/preview 的 row 排布
+     由内层 .split-row 承担——**不得**在 .focus-main 上用 flex-wrap:wrap 实现
+     「员工条独占一行」（2026-12-18 桌面预览滚动失效事故）：wrap 容器里
+     flex line 的交叉轴尺寸不再取容器高度而是行内容的 max-content
+     （chat-stream 内 3 万 px 的消息流），三栏全被撑到内容高，chat-stream
+     clientHeight == scrollHeight 无法滚动，且溢出穿过底部输入栏。 */
   .focus-main {
     display: flex;
     flex: 1;
     min-height: 0;
     flex-direction: column;
   }
-  /* 派活会话员工条（数字员工，ADR-0070）：顶部细条，跨越 stream/preview 两栏 */
   .employee-bar {
     display: flex; align-items: center; gap: var(--cortex-space-2);
     padding: 6px var(--cortex-space-5);
@@ -83,8 +89,15 @@ export const chatViewStyles = [dialogCardStyles, css`
     flex: 0 0 auto;
     width: 100%;
   }
-  /* 桌面有预览：focus-main 是 row 布局，员工条独占一行需换行 */
-  .focus-main.has-preview { flex-wrap: wrap; }
+  /* stream / splitter / preview 的共用容器：无预览时是 column（与原
+     .focus-main 行为一致），桌面有预览时切 row */
+  .split-row {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    min-width: 0;
+    flex-direction: column;
+  }
   .employee-bar doclens-icon { font-size: 14px; color: var(--cortex-primary); }
   /* 来源面包屑（ADR-0068）：可点跳回主会话；来源已删除禁用灰化 */
   .employee-bar .origin-link {
@@ -111,13 +124,13 @@ export const chatViewStyles = [dialogCardStyles, css`
   /* 悬置卡（ask-card）可收缩内滚后，多问堆叠时会把消息区压到 0——
      留最小保底，答题期间仍可见最后一两条消息上下文。row 布局
      （桌面有预览）下列高本就 stretch，此规则无实际影响。 */
-  .focus-main chat-stream {
+  .split-row chat-stream {
     min-height: 96px;
   }
   /* 桌面 preview 关闭：chat-stream 与 ask-card 同步居中限宽（卡片不超消息区） */
   @media (min-width: 1024px) {
-    .focus-main:not(.has-preview) chat-stream,
-    .focus-main:not(.has-preview) ask-card {
+    .focus-main:not(.has-preview) .split-row chat-stream,
+    .focus-main:not(.has-preview) .split-row ask-card {
       max-width: var(--content-max-width, 1080px);
       margin: 0 auto;
       width: 100%;
@@ -125,28 +138,28 @@ export const chatViewStyles = [dialogCardStyles, css`
   }
   /* 桌面 preview 打开：水平排布，chat-stream 让位 */
   @media (min-width: 1024px) {
-    .focus-main.has-preview {
+    .focus-main.has-preview .split-row {
       flex-direction: row;
       padding: var(--cortex-space-3);
     }
-    .focus-main.has-preview chat-stream,
-    .focus-main.has-preview ask-card {
+    .focus-main.has-preview .split-row chat-stream,
+    .focus-main.has-preview .split-row ask-card {
       flex: 1 1 0;
       min-width: 0;
       max-width: none;
     }
   }
-  .focus-main .splitter {
+  .split-row .splitter {
     flex: 0 0 4px;
     cursor: col-resize;
     background: var(--cortex-border-muted);
     transition: background 0.15s;
   }
-  .focus-main .splitter:hover,
-  .focus-main .splitter:active {
+  .split-row .splitter:hover,
+  .split-row .splitter:active {
     background: var(--cortex-primary);
   }
-  .focus-main .preview-pane-wrap {
+  .split-row .preview-pane-wrap {
     flex: 0 1 var(--preview-pane-width, 420px);
     min-width: 180px;
     max-width: 900px;
