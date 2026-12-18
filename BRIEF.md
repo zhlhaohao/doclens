@@ -107,4 +107,5 @@ pages: [/, features/, compare/, install/, about/]
 - 5 页写完一起跑 `copy-lint.mjs <各页文件>`，看首页标题与各页标题是否共享句式。
 - 双语：每页 zh-CN / en 各一份，主操作两份都写 `View on GitHub`（同词）。
 - 对每页单独说「用 taste-skill 建 <页>」即可起下一页。
+- **部署**：线上地址 `https://www.doclens.com.cn/doclens/`（腾讯云，nginx `location /doclens/` alias 到 `/home/lianghao/doclens_release/site`）。改完页面跑 `./scripts/deploy-site.sh` 一条命令上传并校验（原子替换、留 3 份备份、不需要 sudo）；用户说「部署官网」即执行它。根路径 `/` 与 `/doclens_download/` 是别的站点，部署脚本不碰。
 - **教训**：批量改 HTML 用脚本时，每处替换必须 `assert`，否则静默漏改会白跑一轮 10 分钟的验收。

@@ -230,6 +230,13 @@ shell 守卫 `is_dangerous_command`（`planify/tools/basic.py`）拦三类：整
 - 最小必要集 = 同名约定 + 表内命令 + `test_architecture.py`；全量与发版流程见 release 技能（必须 background_run 后台跑，bash 前台 120s 被掐）。
 - E2E fixtures 语料是断言的一部分——改语料须同步改 spec 断言。
 
+## 官网（site/）
+
+- 官网源码在仓库根 `site/`（首页 `site/index.html`，子页 `site/<页>/index.html`），产物说明与发牌记录见 `BRIEF.md`。
+- 线上：`https://www.doclens.com.cn/doclens/`，腾讯云 nginx alias 到 `/home/lianghao/doclens_release/site`，ssh 密钥直连 `www.doclens.com.cn`。
+- **用户说「部署官网 / 上传官网」→ 跑 `./scripts/deploy-site.sh`**（打包 → 原子替换 → 留 3 份备份 → curl 校验三个 URL），不碰 nginx、不需要 sudo。`--dry-run` 只打包。
+- 页面用 taste-skill（或其继任 taste-site）建，改页面前先读 BRIEF 的下游说明。
+
 ## 启动脚本 start-app.ps1
 
 **用户说「启动应用」或「重启应用」→ 先 `load_skill("restart-cortex-app")`，按它的固定四步执行**（查在跑的派活 → 用脚本重启 → 探活 → 核对 `started_at`）。

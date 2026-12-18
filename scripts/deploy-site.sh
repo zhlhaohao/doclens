@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# 部署 doclens 官网到 https://www.doclens.com.cn/doclens/
+#
+#   ./scripts/deploy-site.sh            # 上传 site/ 并校验
+#   ./scripts/deploy-site.sh --dry-run  # 只打包看大小，不上传
+#
+# 前提：本机 ssh 密钥已加到服务器 ~/.ssh/authorized_keys（~/.ssh/config 里可加 Host 别名）。
+# nginx 的 location /doclens/ 已指向服务器的 SITE_DIR，脚本不动 nginx、不需要 sudo。
+set -euo pipefail
+
+HOST="${DEPLOY_HOST:-www.doclens.com.cn}"
+SITE_DIR="${DEPLOY_SITE_DIR:-/home/lianghao/doclens_release/site}"
+URL="${DEPLOY_URL:-https://www.doclens.com.cn/doclens/}"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+cd "$ROOT/site"
+EXCLUDE=(--exclude='.taste-skill' --exclude='shots' --exclude='tiles' --exclude='*.log' --exclude='.verify.log')
+
+echo "打包 site/ ..."
+TAR="$(pwd)/.deploy-$$.tgz"
+tar czf "$TAR" "${EXCLUDE[@]}" .
+SIZE=$(du -h "$TAR" | cut -f1)
+echo "  包大小 $SIZE（不含 .taste-skill / shots / tiles / 日志）"
+
+if [[ "${1:-}" == "--dry-run" ]]; then rm -f "$TAR"; exit 0; fi
+
+echo "上传到 $HOST:$SITE_DIR ..."
+ssh -o BatchMode=yes "$HOST" "mkdir -p '$SITE_DIR'"
+# 先传到临时目录再原子替换，避免传一半时线上半新半旧
+ssh -o BatchMode=yes "$HOST" "rm -rf '$SITE_DIR.new' && mkdir -p '$SITE_DIR.new'"
+tar czf - "${EXCLUDE[@]}" . | ssh -o BatchMode=yes "$HOST" "tar xzf - -C '$SITE_DIR.new'"
+ssh -o BatchMode=yes "$HOST" "
+  set -e
+  if [ -d '$SITE_DIR' ]; then mv '$SITE_DIR' '$SITE_DIR.bak.\$(date +%Y%m%d%H%M%S)'; fi
+  mv '$SITE_DIR.new' '$SITE_DIR'
+  # 只留最近 3 份备份
+  ls -dt '$SITE_DIR'.bak.* 2>/dev/null | tail -n +4 | xargs -r rm -rf
+  du -sh '$SITE_DIR'
+"
+rm -f "$TAR"
+
+echo "校验 $URL ..."
+for p in "" "install/" "assets/system.css"; do
+  code=$(curl -s -o /dev/null -w '%{http_code}' "${URL}${p}")
+  printf '  %-20s %s\n' "/${p}" "$code"
+  [[ "$code" == "200" ]] || { echo "校验失败"; exit 1; }
+done
+echo "完成：$URL"
