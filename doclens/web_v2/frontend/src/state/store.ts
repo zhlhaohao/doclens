@@ -391,6 +391,13 @@ export const actions = {
     store.setState({ files: { ...cur, treeCache: nextCache } });
   },
 
+  /** 文件树整树刷新：清空全部目录缓存，保留展开态与当前目录——
+   *  展开中的节点随后由宿主重新拉取（见 file-tree._onRefresh）。 */
+  invalidateTree() {
+    const cur = store.getState().files;
+    store.setState({ files: { ...cur, treeCache: {} } });
+  },
+
   invalidateSubtree(prefix: string) {
     const cur = store.getState().files;
     const nextCache: Record<string, FileEntry[]> = {};

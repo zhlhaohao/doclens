@@ -1,9 +1,10 @@
 import { LitElement, html, css } from "lit";
-import { customElement } from "lit/decorators.js";
+import { customElement, state } from "lit/decorators.js";
 import { store, actions } from "../state/store";
 import { filesApi } from "../api/files";
 import type { FileEntry } from "../api/files";
 import "./tree-node";
+import "./icon";
 
 @customElement("file-tree")
 export class FileTree extends LitElement {
@@ -25,8 +26,22 @@ export class FileTree extends LitElement {
       background: var(--cortex-surface);
       border-bottom: 1px solid var(--cortex-border-muted);
       z-index: var(--cortex-z-base);
+      display: flex; align-items: center; justify-content: space-between;
     }
+    .refresh-btn {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 24px; height: 24px; padding: 0;
+      border: none; background: transparent; cursor: pointer;
+      color: var(--cortex-text-subtle); border-radius: var(--cortex-radius-sm);
+    }
+    .refresh-btn:hover { background: var(--cortex-surface-muted); color: var(--cortex-text); }
+    .refresh-btn .icon { font-size: 14px; }
+    .refresh-btn.busy .icon { animation: file-tree-spin 0.8s linear infinite; }
+    @keyframes file-tree-spin { to { transform: rotate(360deg); } }
   `;
+
+  /** 刷新进行中（按钮转圈，防重复点击） */
+  @state() private _refreshing = false;
 
   private _unsubscribe?: () => void;
 
@@ -73,6 +88,22 @@ export class FileTree extends LitElement {
     actions.expandDir(e.detail.path);
   };
 
+  /** 整树刷新：清空全部目录缓存 → 按当前展开态重新拉取根与各级展开目录，
+   *  以及当前目录（列表区也靠 treeCache[currentDir] 渲染）。展开态、选中、
+   *  当前目录均不动。 */
+  private _onRefresh = async () => {
+    if (this._refreshing) return;
+    this._refreshing = true;
+    try {
+      const { expandedPaths, currentDir } = store.getState().files;
+      actions.invalidateTree();
+      const targets = new Set<string>(["", currentDir, ...expandedPaths]);
+      await Promise.all([...targets].map(p => this._ensureLoaded(p)));
+    } finally {
+      this._refreshing = false;
+    }
+  };
+
   render() {
     const { treeCache, expandedPaths, currentDir } = store.getState().files;
     const rootEntries = treeCache[""] || [];
@@ -92,7 +123,12 @@ export class FileTree extends LitElement {
     };
 
     return html`
-      <div class="header">文件</div>
+      <div class="header">
+        <span>文件</span>
+        <button class="refresh-btn ${this._refreshing ? "busy" : ""}" title="刷新文件树" aria-label="刷新文件树" ?disabled=${this._refreshing} @click=${this._onRefresh}>
+          <doclens-icon class="icon" name="refresh-cw"></doclens-icon>
+        </button>
+      </div>
       <tree-node
         .entry=${rootEntry}
         .depth=${0}
