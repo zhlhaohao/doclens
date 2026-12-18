@@ -234,17 +234,157 @@ def run_shell_with_tree_kill(argv, workdir: Path, timeout: int) -> tuple[str, bo
         _unregister_session_proc(proc)
 
 
-# 危险命令：含空格的按子串匹配，单词按整词匹配（避免 "dd" 误伤 "yyyy-MM-dd"）
-_DANGEROUS_SUBSTRINGS = ["rm -rf /", "> /dev/"]
+# 危险命令：单词按整词匹配（避免 "dd" 误伤 "yyyy-MM-dd"）
 _DANGEROUS_WORDS = {"sudo", "shutdown", "reboot", "mkfs", "dd"}
+#: 直接写设备节点（``> /dev/sda``）；``2>/dev/null`` 不算——旧规则按子串
+#: ``"> /dev/"`` 匹配会把它一并拦掉（2026-12-18 会话库审计：11 条
+#: ``rm -rf … 2>/dev/null`` 被误拦，agent 随即去掉重定向重发了事）。
+_DEVICE_SINK = re.compile(r"(?<![0-9<>])>{1,2}\s*/dev/(?!null\b|zero\b|stdout\b|stderr\b)\S+")
+#: 命令位置的 rm（行首 / ; & | ( ` 之后，或 then/do/time/exec 之后）；
+#: ``git rm``、``npm rm``、``docker rm`` 不算——它们的语义由各自工具约束。
+#: 捕获组 = rm 之后到下一个控制符为止的参数串。
+_RM_CMD = re.compile(r"(?:^|[;&|(`]|\b(?:then|do|time|exec)\b)\s*rm\s+([^\n;&|)`]*)")
+#: 家目录前缀：``~`` / ``$HOME`` / ``${HOME}`` / ``$USERPROFILE`` / ``%USERPROFILE%``
+_HOME_PREFIX = r"(?:~|\$\{?HOME\}?|\$\{?USERPROFILE\}?|%USERPROFILE%)"
+#: 禁删目标（整串匹配）。``[\\/]`` 同时接受两种分隔符。
+#: 宿主数据目录**不在框架硬编码**（模块边界规则 5：引擎/框架代码中性化）——
+#: 宿主通过 ``register_protected_rm_paths()`` 注入，见下。
+_FORBIDDEN_RM_TARGET = re.compile(
+    r"(?:"
+    r"/+"                                              # / //
+    r"|[A-Za-z]:(?:[\\/]+)?"                           # C: C:/ C:\
+    r"|" + _HOME_PREFIX + r"(?:[\\/]+)?"               # ~ ~/ $HOME
+    r"|[\\/](?:c|Users|mnt|home)(?:[\\/]+)?"           # /c /Users /mnt /home
+    r"|[\\/]c[\\/]Users(?:[\\/]+)?"
+    r"|[\\/]c[\\/]Users[\\/][^\\/]+(?:[\\/]+)?"        # /c/Users/<user>
+    r"|[\\/](?:bin|etc|usr|var|tmp|boot|dev|proc|root)(?:[\\/]+)?"
+    r"|\.git(?:[\\/]+)?"                               # .git（相对）
+    r")\s*\Z"
+)
+#: 家目录下任意一级隐藏目录（``~/.config``、``~/.ssh`` …）整体删除——
+#: 等于清掉用户配置；子路径（``~/.config/x``）不在内。
+_FORBIDDEN_RM_HOME_HIDDEN = re.compile(_HOME_PREFIX + r"[\\/]+\.\w+[\\/]*\Z")
+#: 宿主注入的受保护路径（相对 workdir 的目录名或家目录下的目录名）。
+#: 框架自身只认 ``.git``；宿主的数据目录（名字随运行形态变化）由宿主注册。
+_protected_rm_paths: tuple = (".git",)
 
 
-def _is_dangerous(command: str) -> bool:
-    """检查命令是否命中危险命令过滤"""
-    if any(s in command for s in _DANGEROUS_SUBSTRINGS):
+def register_protected_rm_paths(*names: str) -> None:
+    """宿主注册「rm 不得整体删除」的路径名（相对 workdir 或家目录下的一级）。
+
+    幂等；重复注册不叠加。框架不硬编码宿主数据目录名（模块边界规则 5），
+    由宿主在启动时调用本接口把自己的数据目录（开发态 / 发行态不同）注入。
+    """
+    global _protected_rm_paths
+    merged = {_protected_rm_paths[i] for i in range(len(_protected_rm_paths))}
+    merged.update(n.strip("/") for n in names if n and n.strip("/"))
+    _protected_rm_paths = tuple(sorted(merged))
+
+
+def _protected_path_match(t: str) -> bool:
+    """``t`` 是否恰为某个受保护目录（允许前导 ``./`` 或家目录前缀）。"""
+    body = re.sub(r"^(?:\.[\\/])+|^(?:" + _HOME_PREFIX + r")[\\/]+", "", t)
+    return body in _protected_rm_paths
+
+
+def _rm_target_forbidden(target: str) -> bool:
+    """rm 的单个目标是否落在禁区。
+
+    禁区 = 根 / 盘符根 / 家目录 / 用户目录 / 系统顶层目录 / ``.git`` /
+    宿主注册的受保护目录 / 家目录下一级隐藏目录。
+    只做引号剥除 + 尾部分隔符去除，**不做变量展开**——``$X`` 这类看不出
+    指向的变量按「不拦」处理（拦下来会误伤正常的 ``rm -rf "$T/x"``），
+    由写门禁（guard）在外层按解析后的真实路径把关。
+    """
+    t = target.strip().strip("\"'")
+    t = re.sub(r"^\((.*)\)$", r"\1", t).strip()
+    t = re.sub(r"^(?:\.[\\/])+", "", t)  # 去前导 ./
+    if not t:
+        return False  # 只可能来自被抹掉引号的占位 ""，不是真目标
+    t = t.rstrip("\\/")
+    if not t:
+        return True  # 原目标全是分隔符 = 根
+    if _FORBIDDEN_RM_TARGET.fullmatch(t) or _FORBIDDEN_RM_HOME_HIDDEN.fullmatch(t):
+        return True
+    if _protected_path_match(t):
+        return True
+    # ``rm -rf ../..``：相对路径一路向上到根
+    if re.fullmatch(r"(?:\.\.[\\/])+\.\.", t):
+        return True
+    return False
+
+
+def _strip_heredocs(command: str) -> str:
+    """抹掉 heredoc 正文，只保留 ``<<TAG`` 那一行。
+
+    支持 ``<<TAG`` / ``<<-TAG`` / ``<<'TAG'`` / ``<<"TAG"``；结束行是单独
+    一行 ``TAG``（``<<-`` 允许前导 tab）。未闭合的 heredoc 抹到末尾。
+    """
+    lines = command.split("\n")
+    out: list[str] = []
+    i = 0
+    opener = re.compile(r"<<-?\s*(['\"]?)(\w+)\1")
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        m = opener.search(line)
+        if m:
+            tag = m.group(2)
+            i += 1
+            while i < len(lines) and lines[i].lstrip("\t") != tag:
+                i += 1
+            i += 1  # 跳过结束行
+            continue
+        i += 1
+    return "\n".join(out)
+
+
+def _has_forbidden_rm_target(command: str) -> bool:
+    """命令里是否存在目标落在禁区的 rm。
+
+    先处理单/双引号：引号内**含空白或控制符**的整段抹成空串（那是字符串
+    字面量，``echo "rm -rf /"``、heredoc 里的 Python 都不是在执行 rm）；
+    引号内无空白的只去引号保留内容（``rm -rf "$HOME/.doclens"`` 的目标
+    带引号，必须能看到）。再把 heredoc 正文（``<<TAG`` 到结束行 ``TAG``）
+    整段抹掉——那是数据不是命令（``git commit -F -`` 的提交说明、
+    ``python - <<'EOF'`` 的脚本正文都可能含 rm 字样）。
+    """
+    command = _strip_heredocs(command)
+
+    def _unquote(m: "re.Match[str]") -> str:
+        inner = m.group(1) or m.group(2) or ""
+        return inner if not re.search(r"\s|[;&|()`]", inner) else '""'
+
+    stripped = re.sub(r"\"((?:[^\"\\]|\\.)*)\"|'((?:[^'\\]|\\.)*)'", _unquote, command)
+    for m in _RM_CMD.finditer(stripped):
+        args = re.sub(r"\d?>>?\s*\S+", "", m.group(1))  # 去重定向
+        for tok in args.split():
+            if tok.startswith("-"):
+                continue
+            if _rm_target_forbidden(tok):
+                return True
+    return False
+
+
+def is_dangerous_command(command: str) -> bool:
+    """检查命令是否命中危险命令过滤（公共入口，宿主/测试可直接调用）
+
+    三类规则：
+    1. 整词匹配的破坏性命令（sudo / shutdown / reboot / mkfs / dd）；
+    2. 输出直接写设备节点（``> /dev/sda``），``2>/dev/null`` 不算；
+    3. ``rm`` 的目标落在禁区：根 / 盘符根 / 家目录 / 用户目录 / ``.git`` /
+       宿主数据目录 / 家目录下一级隐藏目录。``git rm`` 等由各自工具约束。
+    """
+    if _DEVICE_SINK.search(command):
+        return True
+    if _has_forbidden_rm_target(command):
         return True
     tokens = set(command.replace(";", " ").replace("&", " ").replace("|", " ").split())
     return bool(tokens & _DANGEROUS_WORDS)
+
+
+# 兼容别名（AP-22 公共化；别名定义行不属于跨模块私有 import）
+_is_dangerous = is_dangerous_command
 
 
 def find_bash_path() -> str:

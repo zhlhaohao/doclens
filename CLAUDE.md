@@ -151,6 +151,15 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 
 改 `doclens/skills/` 下任意技能后立即同步全局：`cp -r doclens/skills/<技能名> ~/.cortex/skills/`（SkillLoader 从全局读，改源文件不自动生效）。同步后下一轮对话自动生效（惰性热重载，无需重启）。
 
+## 删除纪律（2026-12-18 会话库审计后立）
+
+shell 守卫 `is_dangerous_command`（`planify/tools/basic.py`）拦三类：整词破坏命令（sudo/shutdown/reboot/mkfs/dd）、写设备节点（`> /dev/sda`，`2>/dev/null` 不算）、**rm 目标落禁区**（根 / 盘符根 / 家目录 / 用户目录 / 系统顶层 / `.git` / 宿主数据目录 / 家目录下一级隐藏目录）。宿主数据目录名由 `doclens/config.py` 经 `register_protected_rm_paths()` 注入，框架不硬编码。**被拦后不要换写法绕过**——守卫拦的就是禁区，换写法只是把事故推迟到执行那一刻。
+
+- **同步技能禁止「先 rm 再 cp」**：`rm -rf <全局> && cp -r …` 在 cp 失败时全局技能就丢了。`cp -r` 直接覆盖即可，要删旧子目录用 `diff -r --exclude=__pycache__` 校验后单独处理。
+- **删未跟踪目录（`??`）前先打包**：`tar czf .doclens/tmp/<会话>/<名>.tgz <目录>`，一行成本换可恢复。`git rm` 走版本库，不需要。
+- 删任何东西前先 `ls` 看一眼内容，输出里带「删前计数 / 删后核对」。
+- 2026-12-18 审计：67 会话 5464 次 shell 调用，201 条删除命令，无误删事故；发现守卫形同虚设 + 2 次拦截后绕过 + 1 次未备份删未跟踪目录，均已修正。
+
 ## 前端 · 构建为交付标准
 
 `doclens/web_v2/frontend/src/**` 的改动以 `npm run build` 成功（= `tsc -p tsconfig.build.json --noEmit && vite build && node scripts/bump-sw-version.mjs`，**三步**）为交付标准——第三步注入 SW `CACHE_VERSION`，省掉会让移动端 PWA 卡在旧 bundle（ADR-0126）；Vite 产物在 `doclens/web_v2/static/`，不构建则后端服务旧静态文件。
@@ -179,6 +188,7 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 | treesearch 解析器（`parsers/**`） | 对应格式测试：`pytest tests/test_docx_parser.py tests/test_anydoc_parser.py tests/test_pdf_native_preview_api.py tests/test_pst_parser.py -q` |
 | planify LLM/流式/压缩（`streaming/`、`context/`、`core/llm/`） | `pytest tests/test_stream_usage.py tests/test_thinking_stream.py tests/test_compact.py tests/test_anthropic_provider.py -q` |
 | planify 工具层（`tools/**`） | `pytest tests/test_grep_tool.py tests/test_glob_tool.py tests/test_basic_read_edit.py tests/test_guard.py tests/test_guard_pipeline.py tests/test_process_guard.py tests/test_tool_blacklist.py tests/test_tool_whitelist.py tests/test_tool_translator.py tests/test_tool_round_budget.py tests/test_tool_duplicate_names.py tests/test_file_tasks_update_guard.py -q` |
+| shell 危险命令守卫（`planify/tools/basic.py` 的 `is_dangerous_command` / `register_protected_rm_paths`、`doclens/config.py` 注册） | `pytest tests/test_dangerous_command_guard.py tests/test_shell_timeout.py -q` |
 | planify 流式互斥/子代理/后台（`streaming/interjection`、`subagent/`、`managers/`、`tools/baidu_weather`） | `pytest tests/test_interjection.py tests/test_subagent_tools.py tests/test_subagent_round_budget.py tests/test_teammate_manager.py tests/test_background_tree_kill.py tests/test_shell_tree_kill.py tests/test_shell_timeout.py tests/test_ask_user_question.py -q` |
 | planify LLM 健壮性（`core/llm/` 重试/超时/trace、`core/logging_*`） | `pytest tests/test_llm_retry.py tests/test_llm_timeouts.py tests/test_llm_trace.py tests/test_anthropic_stream_close.py tests/test_logging_capture.py tests/test_cleanup_messages.py tests/test_readback_loop.py -q` |
 | 数字员工（`employee_*`、`employees_store.py`、`api/employees.py`） | `pytest tests/test_employee_runner.py tests/test_employee_orchestration.py tests/test_employee_requirements.py tests/test_employees_api.py -q` |

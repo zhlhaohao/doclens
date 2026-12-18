@@ -186,6 +186,14 @@ def _register_with_planify() -> None:
         return
     _reg_dd(_dirname)
     _reg_loader(_load_host_env_files)
+    # rm 禁区：宿主数据目录随运行形态改名（.cortex / .doclens），框架不硬编码，
+    # 由这里注入——`rm -rf <数据目录>` 整体删除 = 清空会话库/索引/配置。
+    try:
+        from planify.tools.basic import register_protected_rm_paths as _reg_prm
+    except ImportError:
+        pass
+    else:
+        _reg_prm(_dirname)
 
 
 _register_with_planify()
