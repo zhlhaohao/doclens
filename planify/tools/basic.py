@@ -243,7 +243,7 @@ _DEVICE_SINK = re.compile(r"(?<![0-9<>])>{1,2}\s*/dev/(?!null\b|zero\b|stdout\b|
 #: 命令位置的 rm（行首 / ; & | ( ` 之后，或 then/do/time/exec 之后）；
 #: ``git rm``、``npm rm``、``docker rm`` 不算——它们的语义由各自工具约束。
 #: 捕获组 = rm 之后到下一个控制符为止的参数串。
-_RM_CMD = re.compile(r"(?:^|[;&|(`]|\b(?:then|do|time|exec)\b)\s*rm\s+([^\n;&|)`]*)")
+_RM_CMD = re.compile(r"(?:^|[\n;&|(`]|\b(?:then|do|time|exec)\b)\s*rm\s+([^\n;&|)`]*)")
 #: 家目录前缀：``~`` / ``$HOME`` / ``${HOME}`` / ``$USERPROFILE`` / ``%USERPROFILE%``
 _HOME_PREFIX = r"(?:~|\$\{?HOME\}?|\$\{?USERPROFILE\}?|%USERPROFILE%)"
 #: 禁删目标（整串匹配）。``[\\/]`` 同时接受两种分隔符。

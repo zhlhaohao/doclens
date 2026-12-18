@@ -165,6 +165,7 @@ def build_system_prompt(
 {search_tool_rules}  - Reserve using the Bash exclusively for system commands and terminal operations that require shell execution. If you are unsure and there is a relevant dedicated tool, default to using the dedicated tool and only fallback on the Bash tool for these if it is absolutely necessary.
  - Break down and manage your work with the TaskCreate tool. These tools are helpful for planning your work and helping the user track your progress. Mark each task as completed as soon as you are done with the task. Do not batch up multiple tasks before marking them as completed.
  - You can call multiple tools in a single response. If you intend to call multiple tools and there are no dependencies between them, make all independent tool calls in parallel. Maximize use of parallel tool calls where possible to increase efficiency. However, if some operations must complete before others start, run them sequentially instead.
+{SHELL_CHAIN_RULE}
 
 # Tone and style
  - Only use emojis if the user explicitly requests it. Avoid using emojis in all communication unless asked.
@@ -271,6 +272,22 @@ You are a coding agent. Use tools to solve tasks.
 # 基础提示词变体名（StreamingAgent.base_prompt 取值）
 BASE_PROMPT_VARIANTS = ("default", "minimal")
 
+# 「先定剧本再执行」规则（default / minimal 两个变体共用）。
+# 思想来源：HarnessMM（arXiv 2610.32813）的语义/执行不确定性拆分——
+# 命令与参数已定、后续只看返回码的步骤链，下沉给 shell 串接（`&&` / `||`），
+# 不必每步回 LLM 一轮。只约束 bash 内部的串接，不替代专用工具。
+SHELL_CHAIN_RULE = (
+    " - 分清「要想」和「只需看结果」。当一连串 shell 命令在动手前就已确定、"
+    "后续步骤只取决于前一步的返回码或输出是否满足简单条件时，不要分成多次调用"
+    "再回来推理——在同一次 bash 调用里用 shell 自己串起来（`&&` / `||` / `if`），"
+    "让确定的部分零推理通过。例如 `npm run build && npm test`，而不是先 build、"
+    "回来看结果、再 test；`pytest -q tests/x.py 2>&1 | tail -20` 让判读所需的"
+    "信息一次到位。只有当前一步的输出内容决定下一步**做什么**（而不只是做不做）"
+    "时，才回到这里推理。这条只适用于必须走 shell 的命令：`tail`/`head` 是为了"
+    "截短**命令输出**，不是用来读文件的——读文件仍用 read_file，不因「能串」就"
+    "用 `cat a && cat b` 代替两次 read_file 或一次并发调用。"
+)
+
 
 def build_minimal_system_prompt(
     workdir: str = ".",
@@ -343,6 +360,7 @@ def build_minimal_system_prompt(
   - To create files use write_file instead of cat with heredoc or echo redirection
 {search_tool_rules}  - Reserve using the Bash exclusively for system commands and terminal operations that require shell execution. If you are unsure and there is a relevant dedicated tool, default to using the dedicated tool and only fallback on the Bash tool for these if it is absolutely necessary.
  - You can call multiple tools in a single response. If you intend to call multiple tools and there are no dependencies between them, make all independent tool calls in parallel. Maximize use of parallel tool calls where possible to increase efficiency. However, if some operations must complete before others start, run them sequentially instead.
+{SHELL_CHAIN_RULE}
  - Do not fabricate tool results. If you did not run a command or read a file, say so rather than describing what it would have shown.
 
 # Skill vs Tool priority
