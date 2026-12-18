@@ -134,6 +134,16 @@ async def lifespan(app: FastAPI):
         from pathlib import Path
         from doclens.web_v2.tmp_workspace import cleanup_all_tmp
         from doclens.web_v2.workdir_store import record_workdir
+        runtime_port = getattr(app.state, "runtime_port", None)
+        # 测试态旁路（2026-12-18 全量回归 7 failed 根因）：测试用
+        # create_app() + TestClient 时无 runtime_port（只有 launch_app 会设）。
+        # 此前 lifespan 仍起本线程 → get_index_manager() 对**真实工作目录**
+        # 分钟级建库并持有 _idx_lock，线程不随 TestClient 退出——后续
+        # test_deps_locks 全部卡在 with _idx_lock，且合跑耗时从 8s 暴涨到 4min。
+        # 无端口 = 非启动入口，整段组件初始化跳过（登录闸门等路由层不受影响）。
+        if runtime_port is None:
+            logger.info("lifespan: no runtime_port (test/in-process) — skip component startup")
+            return
         # 启动时清空 AI 会话临时工作区（.cortex/tmp/）——上轮运行残留的脚本/中间产物
         search_path = Path(deps.get_index_manager().search_path)
         cleanup_all_tmp(search_path)
@@ -144,7 +154,6 @@ async def lifespan(app: FastAPI):
         record_workdir(search_path)
         # 实例注册（ADR-0069）：stdio 桥据此定位本 GUI。端口由 launch_app
         # 写进 app.state（发行版端口冲突会递增，故以实际值为准，不取 config 默认）。
-        runtime_port = getattr(app.state, "runtime_port", None)
         if runtime_port:
             try:
                 from doclens import runtime_info
