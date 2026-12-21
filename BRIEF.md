@@ -170,13 +170,16 @@ flowchart TD
 
 ### install/
 
-- README 章：「安装」（四个 `###` 小节留在本页内，不拆页）
-- 目的：卖上手——**严格按 README「安装」节的四步**：① Windows 附加（Git Bash 一路默认；PowerShell 7 勾选 "Add 'Open Here' context menus to Explorer"）→ ② Python 3.13（≥3.11 且 <3.15；Windows 勾选 "Add python.exe to PATH"；Linux deadsnakes 五行；`python --version` 确认）→ ③ `pip install doclens`（装的是整个应用，无 Docker/数据库）→ ④ **新开终端**（PATH 提示）→ `cd D:\your-project` → `doclens` → `Uvicorn running on 7860`
-- h1：四步装好 doclens，开始 vibe coding（已建）
-- 主操作：`pip install doclens`（本页独有：访客已在安装路上，按钮直接给命令；其余页仍为 View on GitHub）
-- 独有素材：**三个安装包下载按钮必须都在页面上**（Git-2.56.1.2-64-bit.exe / PowerShell-7.6.10-win-x64.msi / python-3.13.16-amd64.exe，域名见全站元数据）；各厂商接入参数表（智谱 GLM / Kimi / MiniMax / DeepSeek 走 Anthropic 协议，阿里百炼走 OpenAI 兼容——README「配置」节，**留在本页**，配置不另建页）；升级说明（`pip install -U doclens`、重启、`~/.doclens/` 不丢）
-- 页面长度：完整页（10 屏）
-- 已建结构：hero（split + 终端）→ 第 1 步两张下载卡 → 第 2 步 Python → statement「一条命令装整个应用」→ 第 3 步 pip → 第 4 步启动 → 厂商表（两屏）→ FAQ → close-word + 页脚
+- README 章：「安装」——四个 `###` 小节原样搬到页面，不拆页、不重排
+- **形态（2026-12-21 改）：朴实的信笺风格**——一栏正文，README 安装章的文字、标题层级、代码块、要点列表照抄，像一封安装说明信；**不做卡片、不做终端动画、不做 statement 时刻、不做厂商表、不做 FAQ**。唯一的页面加工：三个安装包链接做成超链接（README 里本就是链接），代码块用等宽字体加浅边框
+- h1：安装 doclens（= README 章名）
+- 主操作：`pip install doclens`（代码块里的那一行，不做按钮；导航仍保留 View on GitHub）
+- 独有素材：README 安装章原文；三个下载链接（Git-2.56.1.2-64-bit.exe / PowerShell-7.6.10-win-x64.msi / python-3.13.16-amd64.exe，域名 `www.doclens.com.cn/doclens_download/files/`）
+- 页面长度：内容高，一栏，约 2–3 屏
+- 结构：导航 → h1「安装」→ §1 Windows 附加安装（Git Bash、PowerShell 7 两段 + 两个下载链接）→ §2 安装 Python 3.13（Windows 链接、Linux 代码块、确认命令）→ §3 安装 Doclens（pip 代码块 + 两段说明）→ §4 快速开始（cd + doclens 两段代码块）→ 页尾「配置、更新见 README」+ 页脚
+- 配置 / 厂商接入表：**不在本页**，README「配置」节管；页尾一句话链过去
+- 升级说明：不在本页，README「更新」节管
+- 现状：已建的是 10 屏交互版（下载卡 / 终端动画 / 厂商表 / FAQ），**待按本节重建**（改页档）
 
 ## 修改记录
 
@@ -192,6 +195,7 @@ flowchart TD
 | 2026-12-21 | 全站 | 「把这个质量验收的工作都移到一个单独的环节中，用命令触发」 | 表现（流程） | 已加「验收环节」：建站不跑 gate/截图/检查脚本，只在用户说「验收 <页>」时执行 |
 | 2026-12-21 | 全站 | 「只需要在1440和390两个宽度渲染以及验收即可」 | 表现（流程） | consistency --widths 1440,390；check --sizes 1440x900,390x844；shoot 只 1440/390 |
 | 2026-12-21 | 全站 | 「用户对站点的所有修改的意见，要记录在 brief」 | 流程 | 已加本节与「修改意见先记录，再动作」纪律 |
+| 2026-12-21 | install/ | 「install 页面，采用朴实的信笺风格，将 README 中的内容展示在页面上，对软件的下载地址加上超链接即可，无需复杂的交互」 | 事实（页节形态） | install 节重写：信笺风格一栏正文、README 安装章照抄、只给下载链接加超链接；去掉卡片/动画/厂商表/FAQ。**待重建**（改页档，等用户说「重建 install」） |
 
 ## 下游说明
 
