@@ -88,7 +88,8 @@ page_tree_source: README.md 顶层章节，取面向用户的三章 + 安装（2
 | `/` | `site/index.html` | 已重做（2026-12-21）：hero + 四屏八特性（h2 领两个 h3 卡，即梦示意图）+ statement + 页尾联系方式，7 屏；GATE PASS（豁免 3）；perf 0 FAIL |
 | `install/` | `site/install/index.html` | 已建；GATE OPEN 7（开放项见该页报告） |
 | `features/` | `site/features/index.html` | 已建但不在 README 层次里，**拆入 vibe-coding/ kb-qa/ files/ 后删除** |
-| `vibe-coding/` `kb-qa/` `files/` | 待建 | 见「页面」节 |
+| `vibe-coding/` | `site/vibe-coding/index.html` | 已建（2026-12-21）：hero + 四段八卡；perf 0 FAIL；gate OPEN（首页同一规则） |
+| `kb-qa/` `files/` | 待建 | 见「页面」节 |
 
 ## 站点地图
 
@@ -138,10 +139,11 @@ flowchart TD
 ### vibe-coding/
 
 - 目的：README「Vibe coding」章——harness agent：对话即编程、工具箱、子代理、记忆、任务板、CLAUDE.md、MCP、技能、压缩、缓存、回退、门禁、全端、接力、数据不出本机、模型随插随换
-- h1：待定（下游按首页句式派生，含「vibe coding」）
-- 独有素材：P6 AI 编码实拍、P7/P8 手机端会话与模型配置截图；`diff-review` / `chat` / `window` / `toggles` / `checklist` / `code` 片段；iris-opens 时刻可从 features/ 搬
-- 页面长度：完整页（README 这一章 17 行能力，按 2×2 卡 + app-frame 分组）
-- 来源：features/ 的 agent 段 + agent-cards 段
+- h1：Vibe coding：说需求就动手（已建）
+- 独有素材：P6 AI 编码实拍（hero 右侧，不加框）；P7 会话聚焦（「全端与接力」卡，16:9 框内 contain 居中）；`feat-agent` 循环示意（复用首页）；`vc-compact` 压缩与缓存示意（新）；`code` ×2 / `integrations` / `toggles` / `window` 片段
+- 页面长度：hero 0.6 屏 + 四段（每段两卡，0.82–0.91 屏）+ 页尾；已建（2026-12-21），perf 0 FAIL，gate 按首页同一规则 OPEN
+- 已建结构：hero（左文右图，liquid-type 只作用在 h1）→ 对话即编程（循环示意 / 工具箱 code）→ 记忆、技能与 MCP（MEMORY.md code / integrations）→ 改前快照与门禁（toggles 回退 / window 门禁）→ 长会话、全端与模型（压缩缓存示意 / 手机会话截图）→ 页尾「看知识库问答」
+- 没单独成卡、并入一句的：深度代码库理解（卡 2-1）、询问用户（卡 6）、可审计可带走（卡 5 一句）、模型随插随换（段 4 标题下）
 
 ### kb-qa/
 
