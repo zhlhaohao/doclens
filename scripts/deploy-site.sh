@@ -42,9 +42,9 @@ REMOTE
 rm -f "$TAR"
 
 echo "校验 $URL ..."
-for p in "" "install/" "assets/system.css"; do
+for p in "" "features/" "install/" "assets/system.css"; do
   code=$(curl -s -o /dev/null -w '%{http_code}' "${URL}${p}")
-  printf '  %-20s %s\n' "/${p}" "$code"
+  echo "  /${p}  ${code}"
   [[ "$code" == "200" ]] || { echo "校验失败"; exit 1; }
 done
 echo "完成：$URL"
