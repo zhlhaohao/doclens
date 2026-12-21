@@ -45,7 +45,7 @@ pages: [/, features/, compare/, install/, about/]
 - 技术栈：静态 HTML
 - 主操作：View on GitHub —— 指向 https://github.com/zhlhaohao/doclens
 - 客户自有颜色：待定，由下游发牌
-- 素材清单：logo `doclens/web_v2/static/assets/app_icon.svg`；截图 **0 张独立文件**（演讲稿 `docs/自研AI-Coding-Agent.html` 内嵌七页实拍——桌面主界面 / 文件管理 / AI 编码 / 手机端四组，为 base64 内嵌，需另行导出才可用）；演讲稿主题色 `#1B4F8A` 蓝 + `#E8622D` 橙（仅登记，不是品牌色决定）；安装镜像链接 3 个（Git / PowerShell 7 / Python 3.13）——**README 原文的域名是 `www.doclens.com.cn/doclens_download/files/`，不是 doclens.art（材料写的是 doclens.art，页面以 README 为准）**
+- 素材清单：logo `doclens/web_v2/static/assets/app_icon.svg`；截图 **17 张，`docs/site-assets/screenshots/`，含桌面主界面 / 文件管理 / AI 编码 / 手机端四组**——其中四组真实截图 11 张：桌面主界面 P4、文件管理 P5、AI 编码 P6 各 1 张 1600×1000；手机端 8 张 828×1792 竖版（P7 助手首页 + 会话聚焦 / P8 会话信息 + 模型配置 / P9 技能管理 + MCP 连接 / P10 文件管理 + 深色预览）；其余 **示意图 6 张**（文件名带「示意 / 示例」，1600×1000 或 1600×600，slides-gen 用即梦生成的插画，非真实 UI：P13 全端可用 / P16 模型随插随换 / P23 slides-gen 产物流程 / P24 内置代码工作台 / P26 知识库取材 / P28 AI 配图示例）。示意图**不得冒充产品界面**（taste-skill `photos.md` 禁 AI 图当 UI），只能放「概念示意」位或不放。桌面截图 1600 宽：够 `app-frame` 1x，retina 2x 要 2880 会糊——hero 大图位放 P4 时 gate 的 `photo-upscale` 可能拦，拦了就降到 screenshot strip（卡片小图够用）。演讲稿主题色 `#1B4F8A` 蓝 + `#E8622D` 橙（仅登记，不是品牌色决定）；安装镜像链接 3 个（Git / PowerShell 7 / Python 3.13）——**README 原文的域名是 `www.doclens.com.cn/doclens_download/files/`，不是 doclens.art（材料写的是 doclens.art，页面以 README 为准）**
 - 站点目录：全部产物在仓库根的 `site/` 下（首页 `site/index.html`，子页 `site/<页>/index.html`），kit 副本在 `site/assets/`，子页各自拷一份
 - **首页是总入口**：首页所有「安装」入口（导航词、下拉菜单、首屏次按钮、「十分钟装好」一屏的主按钮、页尾大按钮、页脚）都链到 `install/`，不再锚到首页自身的 `#install`；首页那屏保留四步摘要 + 「看完整安装指南」+「下载 Python 3.13」两个按钮。子页的 logo 与页脚「首页」回指 `../index.html`。
 
@@ -55,6 +55,7 @@ pages: [/, features/, compare/, install/, about/]
 |---|---|---|
 | `/` | `site/index.html` | GATE PASS（3 项豁免：中文 h1 压力测试 ×2、line-carries-colour 时刻内缩层） |
 | `install/` | `site/install/index.html` | GATE OPEN 7（rounds 用尽；perf 0 FAIL；开放项见该页报告） |
+| `features/` | `site/features/index.html` | GATE OPEN 3（rounds 用尽；豁免 3：中文 h1、mock 内按钮样式、中文标题名词）；手机端两处段尾留白待修 |
 
 ## 页面
 
@@ -69,9 +70,10 @@ pages: [/, features/, compare/, install/, about/]
 ### features/
 
 - 目的：卖机制——结构感知检索 / harness agent（对话即编程、技能、MCP、记忆）/ 文件管理 / 数字员工，四组各配一个 UI 片段
-- h1：待定（由下游按首页句式派生，不与首页 h1 重复）
-- 独有素材：AI 编码实拍、文件管理实拍、手机端技能管理 / MCP 配置实拍（已导出 16 张在 `docs/site-assets/screenshots/`）
-- 页面长度：完整页
+- h1：知识库、vibe coding、数字员工，一个网页（已建）
+- 独有素材：11 张真实截图全部用上、每张一次（hero 拼贴 6 张：P4/P6/P7/P8/P9；检索段 P5；文件段 P10 两张；全端段 P8/P9）；示意图 6 张不用
+- 页面长度：完整页（10 屏）
+- 已建结构：hero（triptych 截图拼贴）→ 检索 split → vibe coding app-frame（iris-opens 时刻）→ 技能/MCP/记忆/回退 2×2 → 文件管理 → 数字员工（lanes 图）→ 全端可用 → FAQ → close-word + 页脚
 
 ### compare/
 

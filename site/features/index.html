@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="zh-CN" data-type="software" data-radius="soft" data-ground="sand" data-buttons="arrow" data-motion>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>doclens: 知识库检索、vibe coding、文件管理与数字员工的机制</title>
+<meta name="description" content="doclens 的四件事：结构感知检索把结果锚在标题和函数上，harness agent 对话即编程，浏览器里的文件管理器，听你派遣的数字员工。全部在本机。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="doclens: 四件事，一个网页">
+<meta property="og:description" content="结构感知检索、harness agent、文件管理、数字员工，全部在本机。">
+<meta property="og:image" content="share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../assets/img/app_icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#18191b">
+<meta name="site-kind" content="software">
+<meta name="page-type" content="software">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400..700&family=JetBrains+Mono:wght@400..500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/system.css">
+<link rel="stylesheet" href="assets/ui/cards.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
+<link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
+<link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/icons/icon.css">
+<style>
+:root {
+  --p-bg: #18191b; --p-surface: #222427; --p-ink: #eff0f1; --p-muted: #9c9ea3;
+  --p-accent: #ff4a1f; --p-accent-ink: #18191b; --p-action: #ff4a1f; --p-action-ink: #18191b;
+  --p-inv-bg: #eff0f1; --p-inv-surface: #dedfe0; --p-inv-ink: #18191b; --p-inv-muted: #5b5c5e;
+  --p-inv-accent: #18191b; --p-inv-accent-ink: #eff0f1; --p-inv-action: #18191b; --p-inv-action-ink: #eff0f1;
+  --font-display: "Host Grotesk", system-ui, sans-serif;
+  --font-text: "Host Grotesk", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --display-weight: 500;
+  --display-tracking: -0.035em;
+  --display-tracking-xl: -0.04em;
+}
+</style>
+<link rel="stylesheet" href="assets/ui/base.css">
+<link rel="stylesheet" href="assets/ui/window/fragment.css">
+<link rel="stylesheet" href="assets/ui/chat/fragment.css">
+<link rel="stylesheet" href="assets/ui/toggles/fragment.css">
+<link rel="stylesheet" href="assets/ui/checklist/fragment.css">
+<link rel="stylesheet" href="assets/ui/code/fragment.css">
+<link rel="stylesheet" href="assets/ui/integrations/fragment.css">
+<link rel="stylesheet" href="assets/ui/files/fragment.css">
+<link rel="stylesheet" href="assets/diagrams/diagram.css">
+<script>document.documentElement.classList.add('m-enter');setTimeout(()=>document.documentElement.classList.add('m-enter-done'),700)</script>
+<script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
+<link rel="modulepreload" href="assets/moments/moments.js">
+<link rel="modulepreload" href="assets/moments/lib.js">
+<link rel="modulepreload" href="assets/moments/iris-opens/moment.js">
+<script src="assets/backgrounds/backgrounds.js"></script>
+<style>
+  /* the hero's collage: real screenshots, each cut by its own piece */
+  .ly-collage .pc-shot { background: var(--ground-bg); border-radius: var(--r-md); overflow: hidden; }
+  .ly-collage .pc-shot > img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+  .ly-collage .pc-phone { background: #0f1012; border-radius: 14px; padding: 5px; }
+  .ly-collage .pc-phone > img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; border-radius: 10px; }
+  .ly-collage { --ly-pos: 50% 0%; }
+  /* the agent app-frame on the surface ground */
+  .app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
+  .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
+  .app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
+  .app > .app__pane > .ui-panel { width: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  .app > .app__pane::after { content: ""; position: absolute; inset: auto 0 0 0; height: 64px; background: linear-gradient(transparent, var(--u-bg)); pointer-events: none; }
+  @media (min-width: 1024px) and (max-width: 1279px) { .app.ui { grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); } }
+  @media (max-width: 1023px) {
+    .app.ui { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+    .app > .app__pane--list { max-height: 252px; }
+    .app > .app__pane--list::after { display: none; }
+    .app .ui-win__side { display: none; }
+    .app .ui-win__body { grid-template-columns: minmax(0, 1fr); }
+    .app > .app__pane + .app__pane { border-left: 0; border-top: 1px solid var(--u-line); }
+  }
+  @media (max-width: 639px) {
+    .app.ui { grid-template-rows: minmax(0, 1fr); }
+    .app > .app__pane--list { display: none; }
+    .app > .app__pane + .app__pane { border-top: 0; }
+  }
+  #agent .app.ui { --action: var(--ground-ink); --action-ink: var(--ground-surface); --ink: var(--ground-ink); --muted: var(--ground-muted); --fx-bg: var(--ground-surface); --fx-surface: var(--ground-bg); --fx-ink: var(--ground-ink); --fx-muted: var(--ground-muted); --fx-accent: var(--ground-accent); --fx-accent-ink: #ffffff; background: var(--ground-surface); border-color: color-mix(in oklab, var(--ground-ink) 12%, transparent); }
+  .hero--triptych .hero__cta .btn { height: 44px; padding-inline: var(--s-5); font-size: var(--t-body); }
+  /* the agent cards */
+  #agent-cards .panel { --p-h: 336px; }
+  @media (min-width: 1024px) and (max-width: 1279px) { #agent-cards .panel { --p-h: 316px; } }
+  @media (min-width: 640px) and (max-width: 1023px) { #agent-cards { --h: 2; } #agent-cards .panel { --p-h: clamp(240px, 28vh, 420px); } #agent-cards.g2 > .wrap > :last-child { margin-block: 0; } #agent-cards.g2 > .wrap { justify-content: space-between; } #agent-cards.g2 > .wrap > .group > .grid { flex: 1 1 auto; align-self: stretch; } }
+  @media (max-width: 639px) { #agent-cards .panel { --p-h: 200px; } #agent-cards.g2 > .wrap { row-gap: var(--s-6); } #agent-cards.g2 > .wrap > :last-child { margin-block: 0; } #agent-cards.g2 > .wrap > .group { align-self: flex-start; } #agent-cards.g2 > .wrap > .group > .grid { align-self: flex-start; } } #agent-cards .ui-code__chip, #agent-cards .ui-code__ln:nth-of-type(n+4) { display: none; } #agent-cards .ui-code__ln { white-space: normal; } }
+  /* the screenshot splits: the client's own frames, square corners, with the lit ground's tokens */
+  .shot-frame { padding: 0; background: #0f1012; border-color: transparent; overflow: hidden; }
+  .shot-frame > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top center; }
+  .shot-frame--desk { --ratio: 62.5%; }
+  .shot-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-5); }
+  .shot-row.shot-row--two { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-6); }
+  #files .shot-row--two > figure { aspect-ratio: 480 / 1039; max-height: 640px; margin-inline: auto; width: min(100%, 296px); }
+  #mobile .shot-row--two { grid-template-columns: repeat(2, minmax(0, 1fr)); height: 540px; }
+  #mobile .shot-row--two > figure { aspect-ratio: auto; height: 100%; }
+  #mobile .shot-row--two > figure > img { height: 100%; }
+  #mobile .shot-row--two > figure > img { object-fit: contain; object-position: center top; }
+  @media (max-width: 1023px) { #mobile .shot-row--two { height: auto; } #mobile .shot-row--two > figure { aspect-ratio: 480 / 1039; height: auto; } }
+  @media (max-width: 639px) { #mobile .shot-row--two { grid-template-columns: minmax(0, 1fr); max-width: 320px; margin-inline: auto; } #mobile .shot-row--two > figure:nth-of-type(2) { display: none; } }
+  @media (max-width: 639px) { #files .shot-row--two > figure { width: 100%; max-height: none; } }
+  .shot-row > figure { margin: 0; position: relative; aspect-ratio: 480 / 1039; border-radius: var(--r-lg); overflow: hidden; background: #0f1012; }
+  .shot-row > figure > img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+  @media (max-width: 1023px) { .shot-row { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); } }
+  @media (max-width: 639px) { .shot-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); } }
+  #employees .frame--lit { padding: 0; align-self: stretch; --ratio: 110%; min-height: 690px; }
+  #employees .frame--lit > .dg { position: absolute; inset: 0; }
+  #employees .dg-node.is-ink > .dg-cap--in { color: var(--ground-surface); }
+  @media (max-width: 1023px) { #employees .frame--lit { min-height: 0; } #employees .dg-cap { display: none; } #employees .dg * { transition: none !important; } }
+  @media (max-width: 639px) { #employees .frame--lit { --ratio: 80%; } }
+  @media (min-width: 640px) and (max-width: 1023px) {
+    #search .wrap, #files .wrap, #employees .wrap { display: flex; flex-direction: column; gap: var(--s-6); }
+    #search .shot-frame, #files .shot-row, #employees .frame--lit { flex: 1 1 0; min-height: 240px; align-self: stretch; }
+  }
+  #faq .panel { background: var(--ground-bg); }
+  @media (max-width: 639px) { #faq .panel { --p-h: 150px; } }
+  .close__word { line-height: 1; }
+</style>
+</head>
+<body>
+<!-- type: software
+     deal (reused from the home page): palette graphite-safety-orange, type host, nav nav-mega, footer footer-columns, close close-word, rhythm surface-pairs, buttons arrow, mark the client's icon; hero triptych (real screenshots in the collage); lit ground sand
+     moments: iris-opens (the agent section, from base to surface: the harness opens the page's one dark band) -->
+
+<header class="nav">
+  <div class="wrap nav__bar">
+    <a class="skip-link" href="#top">跳到正文</a>
+    <a class="nav__logo" href="../index.html"><img src="../assets/img/app_icon.svg" alt="" width="24" height="24">doclens</a>
+    <nav class="nav__links" aria-label="主导航">
+      <div class="nav__item">
+        <a class="nav__link" href="#search" aria-current="page">功能 <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
+        <div class="nav__menu">
+          <div class="wrap grid">
+            <div class="menu-col span-3">
+              <p class="t-label">检索</p>
+              <a href="#search">结构感知搜索<span>结果锚在标题与函数上</span></a>
+              <a href="#search">答案自带出处<span>参考资料列在末尾</span></a>
+            </div>
+            <div class="menu-col span-3">
+              <p class="t-label">助理</p>
+              <a href="#agent">对话即编程<span>改文件、跑命令、可回退</span></a>
+              <a href="#agent-cards">技能、MCP、记忆<span>Markdown 即技能</span></a>
+            </div>
+            <div class="menu-col span-3">
+              <p class="t-label">文件与员工</p>
+              <a href="#files">文件管理<span>目录树、预览、编辑</span></a>
+              <a href="#employees">数字员工<span>调研、写作、配图</span></a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="nav__item"><a class="nav__link" href="../compare/">对比</a></div>
+      <div class="nav__item"><a class="nav__link" href="../install/">安装</a></div>
+      <div class="nav__item"><a class="nav__link" href="../about/">关于</a></div>
+    </nav>
+    <div class="nav__actions">
+      <a class="btn btn--primary" href="https://github.com/zhlhaohao/doclens">View on GitHub</a>
+    </div>
+    <button class="nav__toggle" type="button" aria-expanded="false" aria-label="菜单"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 5h14M2 13h14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero hero--triptych" data-enter aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero-text grid hero__grid">
+      <div class="span-3">
+        <h1 id="hero-h">知识库、vibe coding、数字员工，一个网页</h1>
+        <p class="hero__lead">结构感知检索、harness agent、文件管理、数字员工。全部跑在本机，检索零嵌入。</p>
+      </div>
+      <div class="ly-collage span-6 start-4" role="img" aria-label="doclens 的真实界面：桌面主界面和 AI 编码截图，以及手机端的助手首页、会话信息、MCP 连接和会话聚焦">
+        <div class="ly-collage__set is-on">
+          <div class="ly-piece pc-shot" style="left: 4%; top: 6%; width: 60%; height: 70%"><img src="assets/img/shot-main.webp" srcset="assets/img/shot-main-sm.webp 440w, assets/img/shot-main.webp 800w" sizes="(max-width: 639px) 60vw, 34vw" alt="" width="800" height="500" fetchpriority="high" data-source="client" data-subject="桌面主界面"></div>
+          <div class="ly-piece pc-phone" style="left: 68%; top: 10%; width: 28%; height: 80%"><img src="assets/img/shot-m-home-sm.webp" srcset="assets/img/shot-m-home-xs.webp 200w, assets/img/shot-m-home-sm.webp 340w" sizes="(max-width: 639px) 30vw, 14vw" alt="" width="340" height="736" data-source="client" data-subject="手机端助手首页"></div>
+        </div>
+        <div class="ly-collage__set" aria-hidden="true">
+          <div class="ly-piece pc-shot" style="left: 4%; top: 8%; width: 62%; height: 72%"><img src="assets/img/shot-code.webp" srcset="assets/img/shot-code-sm.webp 440w, assets/img/shot-code.webp 800w" sizes="(max-width: 639px) 60vw, 34vw" alt="" width="800" height="500" loading="lazy" data-source="client" data-subject="AI 编码"></div>
+          <div class="ly-piece pc-phone" style="left: 70%; top: 6%; width: 26%; height: 88%"><img src="assets/img/shot-m-mcp-sm.webp" srcset="assets/img/shot-m-mcp-xs.webp 200w, assets/img/shot-m-mcp-sm.webp 340w" sizes="(max-width: 639px) 30vw, 14vw" alt="" width="340" height="736" loading="lazy" data-source="client" data-subject="手机端 MCP 连接"></div>
+        </div>
+        <div class="ly-collage__set" aria-hidden="true">
+          <div class="ly-piece pc-phone" style="left: 36%; top: 4%; width: 30%; height: 92%"><img src="assets/img/shot-m-info-sm.webp" srcset="assets/img/shot-m-info-xs.webp 200w, assets/img/shot-m-info-sm.webp 340w" sizes="(max-width: 639px) 30vw, 14vw" alt="" width="340" height="736" loading="lazy" data-source="client" data-subject="手机端会话信息"></div>
+          <div class="ly-piece pc-phone" style="left: 4%; top: 10%; width: 28%; height: 82%"><img src="assets/img/shot-m-session-sm.webp" srcset="assets/img/shot-m-session-xs.webp 200w, assets/img/shot-m-session-sm.webp 340w" sizes="(max-width: 639px) 30vw, 14vw" alt="" width="340" height="736" loading="lazy" data-source="client" data-subject="手机端会话聚焦"></div>
+        </div>
+      </div>
+      <div class="span-3 start-10 hero__cta"><a class="btn btn--primary" href="https://github.com/zhlhaohao/doclens">View on GitHub</a></div>
+    </div></div>
+  </section>
+
+  <!-- search -->
+  <section class="section" id="search" aria-labelledby="search-h">
+    <div class="wrap grid grid--top">
+      <div class="span-5 stack-5">
+        <div class="section-head">
+          <h2 id="search-h">doclens 的检索结果锚在标题和函数上</h2>
+          <p>每篇文档解析成节点树：标题、类、函数，各带行号与内容哈希。搜索在树上做 FTS5/BM25 匹配，命中落在具体定义上。</p>
+        </div>
+        <ul class="rows">
+          <li><span class="rows__name">五因子加权</span><span class="rows__value">命中词挨得近的排前面</span><p>关键词命中、文件名、FTS 分、标题、邻近度。</p></li>
+          <li><span class="rows__name">答案自带出处</span><span class="rows__value">参考资料</span><p>回答末尾列出依据来自哪些文件，查不到就明说。</p></li>
+          <li><span class="rows__name">索引自动更新</span><span class="rows__value">只重建改动的</span><p>watchdog 监听文件变化，节点级比对内容哈希。</p></li>
+        </ul>
+      </div>
+      <div class="frame shot-frame shot-frame--desk span-6 start-7" role="img" aria-label="doclens 文件管理界面的截图：左侧目录树，中间文件列表，右侧预览">
+        <img src="assets/img/shot-files.webp" alt="" width="800" height="500" loading="lazy" decoding="async" data-source="client" data-subject="文件管理">
+      </div>
+    </div>
+  </section>
+
+  <!-- agent: iris-opens -->
+  <section class="section ground-surface" id="agent" data-moment="iris-opens" data-moment-opts='{"from": "base"}' aria-labelledby="agent-h">
+    <div class="wrap">
+      <div class="grid grid--top">
+        <div class="span-5"><h2 id="agent-h">doclens 的 vibe coding：对话即编程</h2></div>
+        <div class="span-6 start-7"><p class="t-lead">说需求就动手：agent 读文件、改代码、跑测试，再读结果继续迭代。每一步可展开，改前有快照可回退。</p></div>
+      </div>
+      <div class="ui app fill" role="img" aria-label="doclens 的助手界面：左侧是会话列表，右侧是打开的对话，agent 正在读文件、改代码、跑测试" data-ui-pause-host>
+        <div class="app__pane app__pane--list">
+          <div class="ui ui-panel ui-win" data-ui="window">
+            <div class="ui-win__bar">
+              <span class="ui-dots"><i></i><i></i><i></i></span>
+              <span class="ui-win__crumb"><b>doclens</b><i>/</i><b>助手</b></span>
+              <span class="ui-spacer"></span>
+              <span class="ui-win__search"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="ui-win__ph">搜会话</span><span class="ui-kbd">/</span></span>
+            </div>
+            <div class="ui-win__body">
+              <nav class="ui-win__side">
+                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 4h10v7H6l-3 2.5z"/></svg>会话<em>12</em></span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="6" r="2.5"/><path d="M3.5 13.5c.6-2.3 2.4-3.5 4.5-3.5s3.9 1.2 4.5 3.5"/></svg>员工</span>
+                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>日记</span>
+                <span class="ui-win__label">工作目录</span>
+                <span class="ui-win__nav"><span class="ui-win__hash">#</span>1125-1</span>
+              </nav>
+              <div class="ui-win__main">
+                <div class="ui-win__cols"><span>会话</span><span>状态</span><span>时间</span></div>
+                <ul class="ui-win__rows">
+                  <li class="ui-win__row is-sel"><span class="ui-avatar" data-tone="4">DL</span><span class="ui-win__who">重排系数改读预设</span><span class="ui-win__sub">treesearch/search.py</span><span class="ui-win__st is-you" data-st>运行中</span><span class="ui-win__age">现在</span></li>
+                  <li class="ui-win__row"><span class="ui-avatar" data-tone="1">DL</span><span class="ui-win__who">ADR-0095 查询分类</span><span class="ui-win__sub">docs/adr/</span><span class="ui-win__st is-done" data-st>已完成</span><span class="ui-win__age">2h</span></li>
+                  <li class="ui-win__row"><span class="ui-avatar" data-tone="3">DL</span><span class="ui-win__who">PST 解析器并发</span><span class="ui-win__sub">treesearch/parsers/pst.py</span><span class="ui-win__st is-done" data-st>已完成</span><span class="ui-win__age">昨天</span></li>
+                  <li class="ui-win__row"><span class="ui-avatar" data-tone="2">DL</span><span class="ui-win__who">周报从日记生成</span><span class="ui-win__sub">diary/</span><span class="ui-win__st is-done" data-st>已完成</span><span class="ui-win__age">昨天</span></li>
+                  <li class="ui-win__row"><span class="ui-avatar" data-tone="5">DL</span><span class="ui-win__who">首页 hero 换拼贴</span><span class="ui-win__sub">site/index.html</span><span class="ui-win__st is-done" data-st>已回退</span><span class="ui-win__age">周一</span></li>
+                  <li class="ui-win__row"><span class="ui-avatar" data-tone="1">DL</span><span class="ui-win__who">FTS 降级 ripgrep</span><span class="ui-win__sub">treesearch/search.py</span><span class="ui-win__st is-done" data-st>已完成</span><span class="ui-win__age">周一</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="app__pane app__pane--open" data-ui-loop>
+          <div class="ui ui-panel ui-chat" data-ui="chat">
+            <div class="ui-head"><span class="ui-agent" aria-hidden="true"></span><div class="ui-title">重排系数改读预设</div><span class="ui-chat__online">工作目录 1125-1</span><span class="ui-spacer"></span></div>
+            <div class="ui-chat__body">
+              <div class="ui-chat__day">今天 14:02</div>
+              <div class="ui-msg ui-msg--me" data-chat-q><span class="ui-msg__text">树模式的 0.8 是写死的，改成读搜索预设。</span></div>
+              <div class="ui-msg ui-msg--bot" data-chat-a>
+                <span class="ui-agent ui-msg__av" aria-hidden="true"></span>
+                <span class="ui-msg__col">
+                  <span class="ui-chat__typing" aria-hidden="true"><i></i><i></i><i></i></span>
+                  <span class="ui-chat__answer">改好了：<b>search.py 第 97 行</b>改读 <code>preset.treeBoost</code>；test_search_preset_params 7 个全过。</span>
+                  <span class="ui-chat__srcs">
+                    <span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>search.py</span>
+                    <span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg>pytest · 7 passed</span>
+                  </span>
+                </span>
+              </div>
+              <div class="ui-msg ui-msg--me"><span class="ui-msg__text">好，提交。</span></div>
+            </div>
+            <div class="ui-chat__input"><span class="ui-chat__ph">写一条消息，或 /技能名 直接调用</span><span class="ui-chat__send" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- agent-cards: skills, mcp, memory, rewind -->
+  <section class="section g2" id="agent-cards" aria-labelledby="agent-cards-h">
+    <div class="wrap">
+      <div class="group">
+        <div class="section-head">
+          <h2 id="agent-cards-h">doclens 的 agent 还带着四样东西。<span class="muted">技能、MCP、记忆、回退。</span></h2>
+        </div>
+        <div class="grid">
+          <article class="card card--row card--open span-6">
+            <h3>doclens 的技能是一份 Markdown</h3>
+            <p>一份 SKILL.md 就是一本领域手册。对话里 <code>/技能名 问题</code> 直接调用，改了热重载。</p>
+            <div class="panel">
+              <div class="stage"><div class="at-rise fit" style="--fit-max:340px;--ax:max(24px, 50% - 170px);--ay:40px;--ay-sm:32px" data-ui-loop>
+                <div class="ui ui-panel ui-checks" data-ui="checklist">
+                  <div class="ui-checks__head"><div class="ui-title">内置技能</div><span class="ui-spacer"></span><div class="ui-meta" data-checks-count>3 of 5</div></div>
+                  <div class="ui-checks__bar"><i data-checks-bar style="--k:0.6"></i></div>
+                  <ul class="ui-checks__list">
+                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">knowledge-base · 检索策略</span></li>
+                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">ignore-rules · 忽略规则</span></li>
+                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">gen-readme · 再生成 README</span></li>
+                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">restart-cortex-app</span></li>
+                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">release · 发版流程</span></li>
+                  </ul>
+                </div>
+              </div></div>
+            </div>
+          </article>
+          <article class="card card--row card--open span-6">
+            <h3>doclens 的 MCP 工具即插即用</h3>
+            <p>内置 MCP 服务器，也能接外部的。设置页里填地址就能挂上，工具随对话调用。</p>
+            <div class="panel">
+              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:380px;--ax:max(24px, 50% - 190px);--ay:48px;--ay-sm:40px">
+                <div class="ui ui-panel ui-apps" data-ui="integrations">
+                  <div class="ui-head"><div class="ui-title">MCP 服务器</div><span class="ui-spacer"></span><div class="ui-meta" data-apps-count>4 connected</div></div>
+                  <ul class="ui-apps__list">
+                    <li class="ui-app is-on"><span class="ui-logo ui-logo--sm"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10v7H6l-3 2.5z"/></svg></span><span class="ui-app__text"><span class="ui-app__name">arxiv</span><span class="ui-app__sub">搜论文、下载到知识库</span></span><span class="ui-app__state"><span class="ui-chip ui-app__on">已连接</span></span></li>
+                    <li class="ui-app is-on"><span class="ui-logo ui-logo--sm"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11v8h-11z"/><path d="m2.5 5 5.5 4 5.5-4"/></svg></span><span class="ui-app__text"><span class="ui-app__name">mailer</span><span class="ui-app__sub">经 SMTP 发邮件</span></span><span class="ui-app__state"><span class="ui-chip ui-app__on">已连接</span></span></li>
+                    <li class="ui-app is-on"><span class="ui-logo ui-logo--sm"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" rx="2"/><circle cx="6" cy="6" r="1.2"/></svg></span><span class="ui-app__text"><span class="ui-app__name">jimeng</span><span class="ui-app__sub">文生图</span></span><span class="ui-app__state"><span class="ui-chip ui-app__on">已连接</span></span></li>
+                    <li class="ui-app is-on"><span class="ui-logo ui-logo--sm"><svg class="ui-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 13 4v3.6c0 3-2.1 5.4-5 6.6-2.9-1.2-5-3.6-5-6.6V4z"/></svg></span><span class="ui-app__text"><span class="ui-app__name">外部服务器</span><span class="ui-app__sub">设置页填地址即挂</span></span><span class="ui-app__state"><span class="ui-chip ui-app__on">已连接</span></span></li>
+                  </ul>
+                </div>
+              </div></div>
+            </div>
+          </article>
+        </div>
+      </div>
+      <div class="grid">
+        <article class="card card--row card--open span-6">
+          <h3>doclens 的记忆跨对话生效</h3>
+          <p>偏好、纠错、决策写进本机记忆库。「记住这个」当场写入，「不用记了」立即退役。</p>
+          <div class="panel">
+            <div class="stage stage--fade-br"><div class="at-corner fit" style="--fit-max:480px;--ax:24px;--ay:40px;--ay-sm:32px">
+              <div class="ui ui-panel ui-code" data-ui="code" data-ui-still>
+                <div class="ui-code__tabs">
+                  <span class="ui-code__tab is-on"><i class="ui-code__lang">MD</i>MEMORY.md</span>
+                  <span class="ui-code__tab"><i class="ui-code__lang">MD</i>feedback</span>
+                  <span class="ui-spacer"></span>
+                  <span class="ui-chip ui-chip--plain ui-code__chip" data-code-chip>本机可审计</span>
+                </div>
+                <pre class="ui-code__pre"><code><span class="ui-code__ln" data-n="1">## feedback</span>
+<span class="ui-code__ln" data-n="2">- 重启应用走 restart-cortex-app 技能</span>
+<span class="ui-code__ln is-mark" data-n="3">- 别自作主张改配置：与 env 不一致就报告 + 问</span>
+<span class="ui-code__ln" data-n="4">- 长时命令第一次就 background_run</span>
+<span class="ui-code__ln" data-n="5">- 删未跟踪目录前先打包</span></code></pre>
+                <div class="ui-code__hint" data-code-hint><span class="ui-dot"></span><span data-code-text>一条事实一个文件，索引 24 行；超 150 行先压缩。</span></div>
+              </div>
+            </div></div>
+          </div>
+        </article>
+        <article class="card card--row card--open span-6">
+          <h3>doclens 里每次 AI 编辑都可撤销</h3>
+          <p>轮首快照加写前备份。选一个时间点，文件恢复成当时的样子。</p>
+          <div class="panel">
+            <div class="stage stage--fade-b"><div class="at-right to-edge" style="--ax:32px;--ay:48px;--ay-sm:40px">
+              <div class="ui ui-panel ui-toggles" data-ui="toggles">
+                <div class="ui-head">
+                  <svg class="ui-icon ui-toggles__ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 13 4v3.6c0 3-2.1 5.4-5 6.6-2.9-1.2-5-3.6-5-6.6V4z"/><path d="m5.8 8 1.6 1.6 3-3.2"/></svg>
+                  <div class="ui-title">回退到这个时间点</div>
+                  <span class="ui-spacer"></span>
+                  <div class="ui-meta" data-tg-count>3 of 4 on</div>
+                </div>
+                <ul class="ui-toggles__list">
+                  <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">search.py</span><span class="ui-tg__sub">第 97 行，2 分钟前</span></span><button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="回退 search.py"><i></i></button></li>
+                  <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">ADR-0090.md</span><span class="ui-tg__sub">第 3 节，2 分钟前</span></span><button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="回退 ADR-0090"><i></i></button></li>
+                  <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">db_schema.md</span><span class="ui-tg__sub">未改动，不回退</span></span><button class="ui-switch" type="button" role="switch" aria-checked="false" aria-label="回退 db_schema"><i></i></button></li>
+                  <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">test_search_preset_params.py</span><span class="ui-tg__sub">新增文件，回退即删除</span></span><button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="回退测试文件"><i></i></button></li>
+                </ul>
+              </div>
+            </div></div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- files -->
+  <section class="section" id="files" aria-labelledby="files-h">
+    <div class="wrap grid grid--top">
+      <div class="span-5 stack-5">
+        <div class="section-head">
+          <h2 id="files-h">doclens 在浏览器里就是一个文件管理器</h2>
+          <p>左侧目录树，右侧文件列表，所有操作就地完成。不用切回终端。</p>
+        </div>
+        <ul class="rows">
+          <li><span class="rows__name">目录树与面包屑</span><span class="rows__value">懒加载</span><p>点目录切列表，面包屑一路回到工作目录根。</p></li>
+          <li><span class="rows__name">预览与编辑</span><span class="rows__value">100+ 扩展名高亮</span><p>PDF 原生渲染、Office 合成 Markdown、图片直看；md 直接改，Ctrl+S 落盘。</p></li>
+          <li><span class="rows__name">上传、改名、移动、删除</span><span class="rows__value">拖拽上传</span><p>多选批量操作，禁止移进自身或子目录。</p></li>
+          <li><span class="rows__name">Git 改动</span><span class="rows__value">逐文件 diff</span><p>仓库根下看工作区相对 HEAD 的净改动。</p></li>
+        </ul>
+      </div>
+      <div class="span-6 start-7 stack-5">
+        <div class="shot-row shot-row--two" role="img" aria-label="两张手机端截图：文件管理、深色模式预览">
+          <figure><img src="assets/img/shot-m-files.webp" alt="" width="480" height="1039" loading="lazy" decoding="async" data-source="client" data-subject="手机端文件管理"></figure>
+          <figure><img src="assets/img/shot-m-dark.webp" alt="" width="480" height="1039" loading="lazy" decoding="async" data-source="client" data-subject="手机端深色预览"></figure>
+        </div>
+      </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- employees -->
+  <section class="section" id="employees" aria-labelledby="employees-h">
+    <div class="wrap grid grid--top">
+      <div class="span-5 stack-5">
+        <div class="section-head">
+          <h2 id="employees-h">用 doclens 派数字员工干活</h2>
+          <p>在对话里说「让研究员做文献综述」，编排者提取字数、章节数、图数，向你确认后再派活，交付物按确认过的清单度量。</p>
+        </div>
+        <ul class="rows">
+          <li><span class="rows__name">研究员</span><span class="rows__value">预置</span><p>读文献、做综述、跑实验。</p></li>
+          <li><span class="rows__name">写手</span><span class="rows__value">预置</span><p>论文初稿、大纲、周报。</p></li>
+          <li><span class="rows__name">PaperBanana</span><span class="rows__value">预置</span><p>示意图生图、统计图。</p></li>
+          <li><span class="rows__name">工蜂</span><span class="rows__value">预置</span><p>通用杂活，可多只并行。</p></li>
+        </ul>
+      </div>
+      <div class="frame frame--lit fill span-6 start-7" role="img" aria-label="一张图：对话里的一句话进入编排技能，再分给研究员、写手和 PaperBanana 三条并行通道">
+        <div class="dg" data-diagram='{"layout":"lanes","alt":"你在对话里说一句话，编排技能确认要求后，把活分给研究员、写手和配图员三条并行通道。","input":{"label":"对话一句话","icon":"ui:message-square","sub":"让研究员做综述"},"core":{"label":"编排技能","icon":"ui:workflow"},"lanes":[{"label":"研究员 · 综述","icon":"ui:book-open","done":true,"sub":"12 篇"},{"label":"写手 · 初稿","icon":"ui:file-text","done":true,"sub":"8,000 字"},{"label":"配图员 · 示意图","icon":"ui:image","done":true,"sub":"3 张"}],"motion":{"cycle":3.2}}'></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- mobile -->
+  <section class="section ground-surface" id="mobile" aria-labelledby="mobile-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="mobile-h">doclens 电脑手机同一应用</h2>
+        <p>Lit PWA，浏览器打开即用。手机端完整重排版；关掉页面任务照跑，回来接管现场。</p>
+      </div>
+      <div class="shot-row shot-row--two" role="img" aria-label="两张手机端截图：模型配置、技能管理">
+                  <figure><img src="assets/img/shot-m-model.webp" alt="" width="480" height="1039" loading="lazy" decoding="async" data-source="client" data-subject="手机端模型配置"></figure>
+        <figure><img src="assets/img/shot-m-skills.webp" alt="" width="480" height="1039" loading="lazy" decoding="async" data-source="client" data-subject="手机端技能管理"></figure>
+      </div>
+    </div>
+  </section>
+
+  <!-- faq -->
+  <section class="section" id="faq" aria-labelledby="faq-h">
+    <div class="wrap grid grid--top">
+      <div class="span-5">
+        <div class="section-head">
+          <h2 id="faq-h">doclens 机制上的几个问题</h2>
+        </div>
+      </div>
+      <div class="span-6 start-7 stack-5">
+        <div class="panel" style="--p-h: 190px">
+          <div class="stage stage--fade-br"><div class="at-corner wide" style="--w: 680px;--ax:24px;--ay:24px">
+            <div class="ui ui-files" data-ui="files" data-ui-still data-reading="已索引 {n} / {total}">
+              <div class="ui-files__status"><span class="ui-dot"></span><span data-files-status>12 种格式都能读</span></div>
+              <ul class="ui-files__grid">
+                <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="md" src="assets/icons/md.svg" alt="" width="20" height="20" loading="lazy"></span><span class="ui-file__name">README.md</span><span class="ui-file__kind">Markdown</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="pdf" src="assets/icons/pdf.svg" alt="" width="20" height="20" loading="lazy"></span><span class="ui-file__name">论文.pdf</span><span class="ui-file__kind">PDF</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="python" src="assets/icons/python.svg" alt="" width="20" height="20" loading="lazy"></span><span class="ui-file__name">search.py</span><span class="ui-file__kind">Python</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="docx" src="assets/icons/docx.svg" alt="" width="20" height="20" loading="lazy"></span><span class="ui-file__name">需求说明.docx</span><span class="ui-file__kind">Word</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="xlsx" src="assets/icons/xlsx.svg" alt="" width="20" height="20" loading="lazy"></span><span class="ui-file__name">实验数据.xlsx</span><span class="ui-file__kind">Excel</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+                <li class="ui-file is-done"><span class="ui-file__icon"><img data-icon="pptx" src="assets/icons/pptx.svg" alt="" width="20" height="20" loading="lazy"></span><span class="ui-file__name">汇报片.pptx</span><span class="ui-file__kind">PowerPoint</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
+              </ul>
+            </div>
+          </div></div>
+        </div>
+        <div class="faq">
+          <div class="faq__item"><h3>它和 RAG 工具差在哪？</h3><p>不嵌入、不切块、没有向量库。索引是文档的节点树，搜索在树上做关键词匹配，结果落在具体的标题或函数上，而不是相似的文本片段。</p></div>
+          <div class="faq__item"><h3>技能和 MCP 有什么区别？</h3><p>技能是一份 Markdown 手册，教 agent 怎么做某类事；MCP 是一个外部服务器，给 agent 加工具。前者写文件就有，后者在设置页填地址。</p></div>
+          <div class="faq__item"><h3>数字员工怎么派活？</h3><p>只在对话里经编排技能派活：说「让 X 员工做 Y」，编排者提取可数要求、向你确认后再派。没有对外派活接口。</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer closing" id="contact" aria-labelledby="close-h">
+  <div class="wrap">
+    <div class="closing__cta close--word">
+      <div class="section-head--split">
+        <div><h2 id="close-h">看它怎么和现在的做法比</h2><p class="t-lead">零嵌入、无向量库、数据不出本机。</p></div>
+        <a class="btn btn--primary" href="../compare/">看对比<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+      </div>
+      <p class="close__word" aria-hidden="true">doclens</p>
+    </div>
+    <div class="closing__links">
+      <div class="grid">
+        <div class="span-4 stack-4">
+          <a class="nav__logo" href="../index.html"><img src="../assets/img/app_icon.svg" alt="" width="24" height="24">doclens</a>
+          <p class="footer__lede">跑在本机的个人助理。</p>
+        </div>
+        <div class="span-2 footer__col"><h3>检索</h3><ul><li><a href="#search">结构感知搜索</a></li><li><a href="#agent">对话即编程</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>助理</h3><ul><li><a href="#agent-cards">技能与 MCP</a></li><li><a href="#employees">数字员工</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>文件</h3><ul><li><a href="#files">文件管理</a></li><li><a href="#mobile">全端可用</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>项目</h3><ul><li><a href="https://github.com/zhlhaohao/doclens">GitHub</a></li><li><a href="https://pypi.org/project/doclens/">PyPI</a></li><li><a href="../install/">安装</a></li></ul></div>
+      </div>
+      <div class="footer__legal">
+        <span>&copy; 2026 Lianghao · Apache 2.0</span>
+        <div class="socials"></div>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script type="module" src="assets/system.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
+<script type="module" src="assets/layout/layout.js"></script>
+<script type="module" src="assets/diagrams/mount.js"></script>
+</body>
+</html>
