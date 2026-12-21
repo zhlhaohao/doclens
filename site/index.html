@@ -101,6 +101,19 @@
   /* a document tile in the window rows: the file's real mark on a light tile */
   .ui-win__row .ui-logo { width: 24px; height: 24px; border-radius: 6px; background: var(--u-fill-2); display: grid; place-items: center; }
   .ui-win__row .ui-logo img { width: 14px; height: 14px; }
+  /* 桌面、手机同一应用: the two real screenshots side by side, unframed; the phone is a narrow column, the desktop takes the rest */
+  main > section.apps { height: auto; min-height: 0 !important; padding-block: var(--s-8); }
+  main > section.apps > .wrap { height: auto !important; }
+  /* the desktop screenshot and the phone screenshot side by side, unframed; both start on the same line */
+  .apps__row { display: flex; align-items: flex-start; gap: var(--s-6); }
+  .apps__row > figure { margin: 0; }
+  .apps__desk { flex: 1 1 auto; min-width: 0; }
+  /* 968 wide desktop is 605 tall, 280 wide phone is 606 tall: the two pictures end on the same line */
+  .apps__phone { flex: 0 0 280px; }
+  .apps__row img { display: block; width: 100%; height: auto; }
+  .apps__phone figcaption { margin-top: var(--s-2); font-size: var(--t-small); color: var(--muted); }
+  @media (max-width: 1023px) { .apps__row { gap: var(--s-4); } .apps__phone { flex-basis: 180px; } }
+  @media (max-width: 639px) { .apps__row { flex-direction: column; gap: var(--s-5); } .apps__phone { flex: 0 0 auto; width: 62%; align-self: center; } .apps__phone figcaption { text-align: center; } }
   /* the feature rows take their content's height, not a screen: the next row's heading shows under the current one while reading (the user's rule, 2026-12-21) */
   main > section.feat-row, main > section#local { height: auto; min-height: 0 !important; padding-block: var(--s-8); }
   .feat-row--one .grid { align-items: start; }
@@ -204,27 +217,20 @@
       </div>
     </div>
   </section>
-  <section class="section feat-row" id="apps" aria-labelledby="apps-h">
+  <section class="section apps" id="apps" aria-labelledby="apps-h">
     <div class="wrap">
       <div class="section-head">
         <h2 id="apps-h">桌面、手机同一应用</h2>
-        <p>Lit PWA（Meta 设计系统 + Lucide 图标）：浏览器打开即用，两端完整重排。</p>
+        <p>Lit PWA（Meta 设计系统 + Lucide 图标）：浏览器打开即用。同一会话在两端完整重排，不是缩窄凑合。</p>
       </div>
-      <div class="grid">
-        <article class="span-6 feat">
-          <h3 id="f4-h">桌面端</h3>
-          <p>左侧导航、中间结果、右侧预览，一屏读完；检索结果锚在标题与函数上。</p>
-          <div class="feat__art" role="img" aria-label="示意图：按真实界面重建的桌面检索页——搜索框「索引 节点 树」，左侧栏三项，列表八行文件名、锚点与分数，底部汇总一行">
-<img src="assets/img/feat-search-ui.webp" srcset="assets/img/feat-search-ui-800.webp 800w, assets/img/feat-search-ui.webp 1600w" sizes="(max-width: 1023px) 92vw, 628px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="桌面端检索页重建">
-          </div>
-        </article>
-        <article class="span-6 feat">
-          <h3 id="f5-h">手机端</h3>
-          <p>同一应用完整重排，不是缩窄凑合；关掉页面任务照跑，回来接管现场。</p>
-          <div class="feat__art" role="img" aria-label="示意图：按真实界面重建的手机端文件管理——文件格子带真实文件名与大小，底部四个标签">
-<img src="assets/img/feat-web-ui.webp" srcset="assets/img/feat-web-ui-800.webp 800w, assets/img/feat-web-ui.webp 1600w" sizes="(max-width: 1023px) 92vw, 628px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="手机端文件管理重建">
-          </div>
-        </article>
+      <div class="apps__row">
+        <figure class="apps__desk">
+          <img src="assets/img/shot-code.webp" srcset="assets/img/shot-code-sm.webp 600w, assets/img/shot-code.webp 1200w" sizes="(max-width: 1023px) 62vw, 968px" alt="doclens 桌面端会话界面：左侧导航「全库搜索 / 个人助手 / 文件管理」，中间对话含思考过程卡片与生成结果，底部输入框「继续提问…」与「发送」" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话">
+        </figure>
+        <figure class="apps__phone">
+          <img src="assets/img/shot-m-session.webp" srcset="assets/img/shot-m-session-sm.webp 277w, assets/img/shot-m-session.webp 560w" sizes="(max-width: 639px) 62vw, 280px" alt="doclens 手机端同一会话：顶部会话标题与消息数，蓝色消息气泡与白色回复，底部输入框与三项导航" width="560" height="1212" loading="lazy" decoding="async" data-source="client" data-subject="手机端会话聚焦">
+          <figcaption>手机端</figcaption>
+        </figure>
       </div>
     </div>
   </section>
