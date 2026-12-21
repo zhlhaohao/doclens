@@ -118,7 +118,6 @@
   /* the statement reads as one more section: the moment's display size (clamp 56-208px) is far larger than the
      page's own headings and its screen-fill is gone, so the heading takes the section heading size */
   #local .section-head p { max-width: 52ch; }
-  .feat-row--one .grid { align-items: start; }
   main > section.feat-row > .wrap, main > section#local > .wrap { height: auto !important; }
   /* the feature rows: one h2 with a line, then two cards (an h3, a line, a 16:9 illustration at its natural height) */
   .feat-row .section-head { margin-bottom: var(--s-7); }
@@ -202,7 +201,7 @@
       </div>
     </div>
   </section>
-  <section class="section feat-row feat-row--one" id="index" aria-labelledby="index-h">
+  <section class="section feat-row" id="index" aria-labelledby="index-h">
     <div class="wrap">
       <div class="section-head">
         <h2 id="index-h">零嵌入</h2>
@@ -214,6 +213,13 @@
           <p>无向量数据库，完全离线；索引是一个本机 SQLite 文件。</p>
           <div class="feat__art" role="img" aria-label="示意图：左右对比——左半是一份文档被切成等块、再指向一个小立方体、再指向一个数据库圆柱，整条链被一个叉划掉；右半是同一份文档画成节点树，一条直线指向一个扁平索引块">
 <img src="assets/img/feat-no-embed.webp" srcset="assets/img/feat-no-embed-800.webp 800w, assets/img/feat-no-embed.webp 1600w" sizes="(max-width: 1023px) 92vw, 628px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="零嵌入示意">
+          </div>
+        </article>
+        <article class="span-6 feat">
+          <h3 id="f3b-h">索引是一个本机 SQLite 文件</h3>
+          <p>不装数据库服务，不连云；文档和索引都在你自己的磁盘上。</p>
+          <div class="feat__art" role="img" aria-label="示意图：左边是一棵文档目录树，一条箭头指向右边一个带锁的文件图标，文件里是一棵橙色的节点树——索引就在本机这个文件里">
+<img src="assets/img/feat-sqlite.webp" srcset="assets/img/feat-sqlite-800.webp 800w, assets/img/feat-sqlite.webp 1600w" sizes="(max-width: 1023px) 92vw, 628px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="本机 SQLite 索引示意">
           </div>
         </article>
       </div>
