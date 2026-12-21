@@ -236,7 +236,8 @@ shell 守卫 `is_dangerous_command`（`planify/tools/basic.py`）拦三类：整
 - 官网源码在仓库根 `site/`（首页 `site/index.html`，子页 `site/<页>/index.html`），产物说明与发牌记录见 `BRIEF.md`。
 - 线上：`https://www.doclens.com.cn/doclens/`，腾讯云 nginx alias 到 `/home/lianghao/doclens_release/site`，ssh 密钥直连 `www.doclens.com.cn`。
 - **用户说「部署官网 / 上传官网」→ 跑 `./scripts/deploy-site.sh`**（打包 → 原子替换 → 留 3 份备份 → curl 校验三个 URL），不碰 nginx、不需要 sudo。`--dry-run` 只打包。
-- 页面用 taste-skill（或其继任 taste-site）建，改页面前先读 BRIEF 的下游说明。
+- 页面用 taste-skill（或其继任 software-site）建。**改任何页面前先读 `BRIEF.md` 的「建站规则」节（A 站点地图 / B 页面形态与布局 / C 示意图 / D 验收）和下游说明**——规则由用户逐条确认，与 kit 的整屏节奏冲突时规则优先。
+- 涉及真实界面的示意图：先 `inspect_image` 读原图，再生成，再核对（规则 13）。
 
 ## 启动脚本 start-app.ps1
 
