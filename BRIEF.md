@@ -61,7 +61,7 @@ page_tree_source: README.md 顶层章节，取面向用户的三章 + 安装（2
 
 | 页 | 文件 | 状态 |
 |---|---|---|
-| `/` | `site/index.html` | GATE PASS，但**仍含 6 展开屏，待改为 README「功能特性」总览式跳转页**（改页档） |
+| `/` | `site/index.html` | 已重做（2026-12-21）：hero + 八特性 section（文生图）+ statement + 页尾联系方式；GATE PASS（豁免 4：中文 h1 ×2、中文标题「Web 界面」、旧时刻内缩层已不适用）；perf 0 FAIL |
 | `install/` | `site/install/index.html` | 已建；GATE OPEN 7（开放项见该页报告） |
 | `features/` | `site/features/index.html` | 已建但不在 README 层次里，**拆入 vibe-coding/ kb-qa/ files/ 后删除** |
 | `vibe-coding/` `kb-qa/` `files/` | 待建 | 见「页面」节 |

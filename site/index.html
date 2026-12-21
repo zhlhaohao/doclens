@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>doclens: 跑在本机的个人助理，知识库、vibe coding 与数字员工</title>
-<meta name="description" content="doclens 把知识库、vibe coding 和数字员工装进一个网页：结构感知检索零嵌入、完全离线，pip install doclens 一条命令装完。">
+<title>doclens: 跑在本机的个人助理，知识库与 vibe coding</title>
+<meta name="description" content="doclens 把知识库与 vibe coding 装进一个网页：结构感知检索零嵌入、完全离线，pip install doclens 一条命令装完。">
 <meta property="og:type" content="website">
 <meta property="og:title" content="doclens：跑在本机的个人助理">
-<meta property="og:description" content="结构感知检索、harness agent 与数字员工，全在本机，一条命令装完。">
+<meta property="og:description" content="结构感知检索与 harness agent，全在本机，一条命令装完。">
 <meta property="og:image" content="share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/img/app_icon.svg" type="image/svg+xml">
@@ -54,10 +54,9 @@
 <link rel="modulepreload" href="assets/moments/moments.js">
 <link rel="modulepreload" href="assets/moments/lib.js">
 <link rel="modulepreload" href="assets/moments/letters-assemble/moment.js">
-<link rel="modulepreload" href="assets/moments/line-carries-colour/moment.js">
 <script src="assets/backgrounds/backgrounds.js"></script>
 <style>
-  /* page CSS: only inside visuals, and one --p-h per card group */
+  /* the app-frame sits on the lit ground so both panes' UI read on one light */
   .app.ui { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); margin-top: var(--s-7); background: var(--u-bg); border: 1px solid var(--u-border); border-radius: var(--u-r); box-shadow: var(--u-shadow); }
   .app > .app__pane { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
   .app > .app__pane + .app__pane { border-left: 1px solid var(--u-line); }
@@ -77,90 +76,33 @@
     .app > .app__pane--list { display: none; }
     .app > .app__pane + .app__pane { border-top: 0; }
   }
-  /* the app-frame sits on the lit ground so both panes' UI reads on one light */
-  #app .app.ui { --fx-bg: var(--ground-surface); --fx-surface: var(--ground-bg); --fx-ink: var(--ground-ink); --fx-muted: var(--ground-muted); --fx-accent: var(--ground-accent); --fx-accent-ink: #ffffff; background: var(--ground-surface); border-color: color-mix(in oklab, var(--ground-ink) 12%, transparent); }
+  .app.ui { --fx-bg: var(--ground-surface); --fx-surface: var(--ground-bg); --fx-ink: var(--ground-ink); --fx-muted: var(--ground-muted); --fx-accent: var(--ground-accent); --fx-accent-ink: #ffffff; background: var(--ground-surface); border-color: color-mix(in oklab, var(--ground-ink) 12%, transparent); }
   /* the hero's small result card over the window's lower-left */
   .hero__art > .ly-piece--note { left: var(--s-6); bottom: var(--s-6); width: 300px; z-index: 2; }
   .hero__art > .ly-piece--note .ui { width: 300px; }
   .hero__proof { font-size: var(--t-small); color: var(--muted); }
   /* the lit frames hold no page button: their focus ring and links take the ground's ink */
-  .hero__art, #app .app.ui { --action: var(--ground-ink); --action-ink: var(--ground-surface); --ink: var(--ground-ink); --muted: var(--ground-muted); }
-  /* the diagram's ink core on a lit frame: its name takes the tile's own light colour (the kit sets it from the page's --dg-ink, which is light on a dark page) */
-  #employees .dg-node.is-ink > .dg-cap--in, #compare .dg-node.is-ink :is(.dg-label, .dg-cap) { color: var(--ground-surface); }
+  .hero__art, .app.ui { --action: var(--ground-ink); --action-ink: var(--ground-surface); --ink: var(--ground-ink); --muted: var(--ground-muted); }
   .close__word { line-height: 1; }
   .hero__art > .ly-piece--main .ui-win__age { display: none; }
   .hero__art > .ly-piece--main .ui-win__row { grid-template-columns: 24px minmax(0, 1fr) 96px; }
   @media (max-width: 1023px) { .hero__art > .ly-piece--note { left: var(--s-4); bottom: var(--s-4); width: 270px; } }
-  /* agent cards */
-  #agent .panel { --p-h: 336px; }
-  @media (min-width: 1024px) and (max-width: 1279px) { #agent .panel { --p-h: 316px; } }
-  @media (min-width: 640px) and (max-width: 1023px) { #agent { --h: 2; } }
   /* the collage h1 at 1024 to 1279: a CJK h1 is wider per character, so the words take six columns there */
   @media (min-width: 1024px) and (max-width: 1279px) { .hero--collage .hero__text { grid-column: 1 / span 6; } .hero--collage .hero__art { grid-column: 8 / -1; } }
-  /* the employees frame: the diagram fills it; stacked on a tablet or a phone it keeps the split's ratio */
-  #employees .frame--lit { padding: 0; align-self: stretch; --ratio: 110%; min-height: 690px; }
-  @media (max-width: 1023px) { #employees .frame--lit { min-height: 0; } }
-  #employees .frame--lit > .dg, #compare .frame--split > .dg { position: absolute; inset: 0; }
-  #compare .frame--split > .dg[hidden] { display: none; }
-  /* the comparison diagrams are still (data-dg-still): a held diagram plays its hit states in place, without a colour transition as it enters the view */
-  #compare .dg :is(.dg-node, .dg-cap, .dg-label, .dg-ic) { transition: none; }
-  #compare .frame--split { padding: 0; --ratio: 100%; align-self: stretch; }
-  #install .frame--split { align-self: stretch; --ratio: 100%; }
-  @media (max-width: 1023px) {
-    #employees .dg-cap { display: none; }
-    #employees .dg * { transition: none !important; }
-  }
-  @media (max-width: 639px) {
-    #employees .frame--lit { --ratio: 80%; }
-    #install .frame--split { --ratio: 70%; }
-    #agent .panel { --p-h: 140px; }
-    #compare .frame--split { --ratio: 70%; }
-    #faq .panel { --p-h: 120px; }
-  }
-  /* the tablet (640 to 1023): the stacked content of these sections runs past one screen, so each takes two */
-  @media (min-width: 640px) and (max-width: 1023px) {
-    /* these three fit one screen with their frame taking what the words leave (layout-v4.md: .fill) */
-    #employees .frame--lit, #compare .frame--split, #install .frame--split { --ratio: 30%; flex: 1 1 0; min-height: 240px; align-self: stretch; }
-    #employees .wrap, #compare .wrap, #install .wrap { display: flex; flex-direction: column; gap: var(--s-6); }
-    #employees .frame--lit > .dg, #compare .frame--split > .dg { position: absolute; inset: 0; }
-    /* the agent's four cards fill the tablet's two screens (a panel that grows with the screen) */
-    #agent .panel { --p-h: clamp(240px, 28vh, 420px); }
-    #agent.g2 > .wrap > :last-child { margin-block: 0; }
-    #agent.g2 > .wrap > .group > .grid { flex: 1 1 auto; align-self: stretch; }
-    #agent.g2 .card { min-height: 0; }
-    #install .at-rise.fit { display: block; --ay: 372px; }
-  }
-  @media (max-width: 639px) { #faq .panel { --p-h: 150px; } }
-  #faq .panel { background: var(--ground-bg); }
-  @media (min-width: 640px) and (max-width: 1023px) { #faq .panel { --p-h: 240px; } }
-  /* the install steps' lines: shorter on a phone */
-  @media (max-width: 639px) { #install .rows__name small { font-size: var(--t-small); } }
-  @media (max-width: 639px) { #agent .panel { --p-h: 180px; } }
   /* a document tile in the window rows: the file's real mark on a light tile */
   .ui-win__row .ui-logo { width: 24px; height: 24px; border-radius: 6px; background: var(--u-fill-2); display: grid; place-items: center; }
   .ui-win__row .ui-logo img { width: 14px; height: 14px; }
-  /* comparison: three columns on the grid */
-  .cmp > [role="row"] { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 0 var(--gutter); align-items: center; min-height: 48px; border-bottom: 1px solid var(--line); }
-  .cmp > [role="row"] > * { padding-block: var(--s-3); }
-  .cmp > [role="row"] > :nth-child(1) { grid-column: 1 / span 4; }
-  .cmp > [role="row"] > :nth-child(2) { grid-column: 5 / span 4; }
-  .cmp > [role="row"] > :nth-child(3) { grid-column: 9 / span 4; }
-  .cmp > [role="row"]:first-child { border-bottom: 0; }
-  .cmp > [role="row"] > [role="columnheader"] { color: var(--muted); font-size: var(--t-label); font-weight: 500; }
-  .cmp > [role="row"] > [role="columnheader"] b { display: block; font: 500 var(--t-lead)/1.3 var(--font-text); color: var(--ink); }
-  .cmp .dash { color: var(--muted); }
-  @media (max-width: 639px) {
-    .cmp > [role="row"] { grid-template-columns: minmax(0, 1fr); gap: 2px; padding-block: var(--s-4); }
-    .cmp > [role="row"] > * { padding: 0; }
-    .cmp > [role="row"] > :nth-child(n) { grid-column: 1 / -1; }
-    .cmp > [role="row"] > :nth-child(n + 2)::before { content: attr(data-col) "："; color: var(--muted); }
-  }
+  /* the feature sections: one 16:9 illustration under a one-line heading, filling the screen */
+  .feat .section-head { margin-bottom: var(--s-6); }
+  .feat__art { position: relative; border-radius: var(--r-lg); overflow: hidden; background: #18191b; border: 1px solid var(--line); min-height: 0; }
+  .feat__art > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  @media (max-width: 639px) { .feat__art { aspect-ratio: 16 / 9; flex: none; } }
 </style>
 </head>
 <body>
 <!-- type: software
      deal: hero collage, nav nav-mega, close close-word, footer footer-columns, rhythm surface-pairs, buttons arrow, mark wordmark (the client's own icon), grounds bg-mist (hero)
-     moments: letters-assemble (statement 数据不出本机), line-carries-colour (install, from base to surface)
+     moments: letters-assemble (statement 数据不出本机)
      effect: gradient-mesh in the hero's art frame (the one effect); card panels on the lit ground plain -->
 
 <header class="nav">
@@ -168,43 +110,10 @@
     <a class="skip-link" href="#top">跳到正文</a>
     <a class="nav__logo" href="#top"><img src="assets/img/app_icon.svg" alt="" width="24" height="24">doclens</a>
     <nav class="nav__links" aria-label="主导航">
-      <div class="nav__item">
-        <a class="nav__link" href="#agent">产品 <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-        <div class="nav__menu">
-          <div class="wrap grid">
-            <div class="menu-col span-3">
-              <p class="t-label">检索</p>
-              <a href="#app">结构感知搜索<span>结果锚在标题与函数上</span></a>
-              <a href="#app">知识库问答<span>答案附参考资料</span></a>
-              <a href="#compare">与向量库对比<span>零嵌入、无向量库</span></a>
-            </div>
-            <div class="menu-col span-3">
-              <p class="t-label">助理</p>
-              <a href="#agent">对话即编程<span>改文件、跑命令、可回退</span></a>
-              <a href="#employees">数字员工<span>调研、写作、配图各司其职</span></a>
-              <a href="install/">安装<span>pip 一条命令</span></a>
-            </div>
-            <a class="menu-card span-3 start-10" href="#app">
-              <div class="panel"><img class="frame__img" src="assets/img/shot-main-700.webp" width="700" height="438" alt="doclens 的主界面：左侧目录树，中间文件列表，右侧预览"></div>
-              <span class="t-card">一个网页里的文件管理器</span>
-              <span class="t-small muted">目录树、预览、编辑、Git 改动都在浏览器里</span>
-            </a>
-          </div>
-        </div>
-      </div>
-      <div class="nav__item">
-        <a class="nav__link" href="features/">功能 <svg class="chev" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></a>
-        <div class="nav__menu">
-          <div class="wrap grid">
-            <div class="menu-col span-3"><p class="t-label">检索</p><a href="features/#search">结构感知搜索<span>结果锚在标题与函数上</span></a><a href="features/#search">答案自带出处<span>参考资料列在末尾</span></a></div>
-            <div class="menu-col span-3"><p class="t-label">助理</p><a href="features/#agent">对话即编程<span>改文件、跑命令、可回退</span></a><a href="features/#agent-cards">技能、MCP、记忆<span>Markdown 即技能</span></a></div>
-            <div class="menu-col span-3"><p class="t-label">文件与员工</p><a href="features/#files">文件管理<span>目录树、预览、编辑</span></a><a href="features/#employees">数字员工<span>调研、写作、配图</span></a></div>
-          </div>
-        </div>
-      </div>
+      <div class="nav__item"><a class="nav__link" href="vibe-coding/">Vibe coding</a></div>
+      <div class="nav__item"><a class="nav__link" href="kb-qa/">知识库问答</a></div>
+      <div class="nav__item"><a class="nav__link" href="files/">文件管理</a></div>
       <div class="nav__item"><a class="nav__link" href="install/">安装</a></div>
-      <div class="nav__item"><a class="nav__link" href="#compare">对比</a></div>
-      <div class="nav__item"><a class="nav__link" href="#faq">问题</a></div>
     </nav>
     <div class="nav__actions">
       <a class="btn btn--primary" href="https://github.com/zhlhaohao/doclens">View on GitHub</a>
@@ -217,8 +126,8 @@
   <section class="hero hero--collage bg-mist" data-enter aria-labelledby="hero-h">
     <div class="wrap"><div class="hero-text grid hero__grid">
       <div class="hero__text span-5">
-        <h1 id="hero-h">本机个人助理：知识库、vibe coding、数字员工</h1>
-        <p class="hero__lead">给开发者与研究员，三件事都在一个网页里。检索零嵌入、完全离线；<code>pip install doclens</code> 一条命令装完，无 Docker、无数据库服务。</p>
+        <h1 id="hero-h">本机个人助理：知识库与 vibe coding</h1>
+        <p class="hero__lead">给开发者与研究员，两件事都在一个网页里。检索零嵌入、完全离线；<code>pip install doclens</code> 一条命令装完，无 Docker、无数据库服务。</p>
         <div class="btn-row"><a class="btn btn--primary" href="https://github.com/zhlhaohao/doclens">View on GitHub</a><a class="btn btn--secondary" href="install/">看安装步骤</a></div>
         <p class="hero__proof">Python ≥ 3.11 · Apache 2.0 开源</p>
       </div>
@@ -236,7 +145,6 @@
                 <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>搜索<em>18</em></span>
                 <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>文件</span>
                 <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 4h10v7H6l-3 2.5z"/></svg>对话</span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="8" cy="6" r="2.5"/><path d="M3.5 13.5c.6-2.3 2.4-3.5 4.5-3.5s3.9 1.2 4.5 3.5"/></svg>员工</span>
                 <span class="ui-win__label">范围</span>
                 <span class="ui-win__nav"><span class="ui-win__hash">#</span>整个工作目录</span>
                 <span class="ui-win__nav"><span class="ui-win__hash">#</span>docs/</span>
@@ -268,69 +176,94 @@
     </div></div>
   </section>
 
-  <section class="section" id="app" aria-labelledby="app-h">
+  <section class="section feat" id="f1" aria-labelledby="f1-h">
     <div class="wrap">
-      <div class="grid grid--top">
-        <div class="span-5"><h2 id="app-h">检索结果锚在标题和函数上</h2></div>
-        <div class="span-6 start-7"><p class="t-lead">doclens 把每篇文档解析成节点树：标题、类、函数，各带行号范围与内容哈希。搜索在树上做 FTS5/BM25 关键词匹配，命中落在具体定义上，不是零散的行片段。</p></div>
+      <div class="section-head">
+        <h2 id="f1-h">结构感知搜索</h2>
+        <p>结果锚定在文档标题、代码类或函数定义上：不是孤立的行片段。</p>
       </div>
-      <div class="ui app fill" role="img" aria-label="doclens 的搜索界面：左侧是命中的文件与其锚点，右侧是打开的文档，命中的短语被标出并注明出处" data-ui-pause-host>
-        <div class="app__pane app__pane--list">
-          <div class="ui ui-panel ui-win" data-ui="window">
-            <div class="ui-win__bar">
-              <span class="ui-dots"><i></i><i></i><i></i></span>
-              <span class="ui-win__crumb"><b>doclens</b><i>/</i><b>搜索</b></span>
-              <span class="ui-spacer"></span>
-              <span class="ui-win__search"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="ui-win__ph">重排</span><span class="ui-kbd">/</span></span>
-            </div>
-            <div class="ui-win__body">
-              <nav class="ui-win__side">
-                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>全部<em>18</em></span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>文档<em>11</em></span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m5 4-3 4 3 4M11 4l3 4-3 4"/></svg>代码<em>7</em></span>
-                <span class="ui-win__label">目录</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>treesearch/</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>docs/adr/</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>论文/</span>
-              </nav>
-              <div class="ui-win__main">
-                <div class="ui-win__cols"><span>文件</span><span>锚点</span><span>分数</span></div>
-                <ul class="ui-win__rows">
-                  <li class="ui-win__row is-sel"><span class="ui-logo"><img width="14" height="14" data-icon="md" src="assets/icons/md.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-win__who">ADR-0090.md</span><span class="ui-win__sub">三模式与树重排系数</span><span class="ui-win__st is-you">12.4</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="python" src="assets/icons/python.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-win__who">tree_searcher.py</span><span class="ui-win__sub">def rerank</span><span class="ui-win__st">11.8</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="md" src="assets/icons/md.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-win__who">ADR-0089.md</span><span class="ui-win__sub">归一化改全局 max</span><span class="ui-win__st">10.9</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="python" src="assets/icons/python.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-win__who">search.py</span><span class="ui-win__sub">class SearchPreset</span><span class="ui-win__st">9.7</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="pdf" src="assets/icons/python.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-win__who">fts5-internals.pdf</span><span class="ui-win__sub">2.4 bm25()</span><span class="ui-win__st">9.1</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="md" src="assets/icons/md.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-win__who">db_schema.md</span><span class="ui-win__sub">nodes 表</span><span class="ui-win__st">8.6</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="python" src="assets/icons/python.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-win__who">tree.py</span><span class="ui-win__sub">def build_tree</span><span class="ui-win__st">8.2</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="md" src="assets/icons/md.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-win__who">README.md</span><span class="ui-win__sub">五因子加权排序</span><span class="ui-win__st">7.9</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="pdf" src="assets/icons/python.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-win__who">论文-2610.32813.pdf</span><span class="ui-win__sub">4.1 实验设置</span><span class="ui-win__st">7.4</span></li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
-        <div class="app__pane app__pane--open" data-ui-loop>
-          <div class="ui ui-doc" data-ui="doc">
-            <article class="ui-doc__page">
-              <div class="ui-doc__label">docs/adr/ADR-0090.md · 已索引</div>
-              <div class="ui-doc__title">三模式与树重排系数</div>
-              <div class="ui-doc__text">搜索有 <mark class="ui-doc__mark is-on">auto、tree、flat 三种模式</mark>。auto 按查询分类选路：结构词走树，短语走平面。</div>
-              <div class="ui-doc__text">树模式下，命中节点按 <mark class="ui-doc__mark" data-kind="出处" data-msg="scoring.py · score_pipeline() 读这个系数。" data-where="treesearch/scoring.py">层级深度</mark> 重排，根节点降权，子节点按词距加分。</div>
-              <div class="ui-doc__text">关键词命中、文件名、FTS 分、标题、邻近度五个因子加权，命中词挨得近的排前面。</div>
-              <div class="ui-doc__text">FTS 无结果时降级到 ripgrep 正则，尚未建索引的文件也搜得到。</div>
-            </article>
-            <aside class="ui-doc__note ui-panel is-on" aria-live="polite">
-              <div class="ui-doc__kind"><span class="ui-doc__dot"></span><span data-doc-kind>锚点</span></div>
-              <div class="ui-doc__msg" data-doc-msg>标题「三模式与树重排系数」，第 3 节，行 41 到 78。</div>
-              <div class="ui-doc__where" data-doc-where>docs/adr/ADR-0090.md</div>
-            </aside>
-          </div>
-        </div>
+      <div class="feat__art fill" role="img" aria-label="示意图：一棵文档树：根节点分出标题节点，标题再分出函数节点；左侧三个关键词各有一条细线指向树深处的某个函数，三个被命中的节点亮橙色">
+        <img src="assets/img/feat-search.webp" srcset="assets/img/feat-search-800.webp 800w, assets/img/feat-search.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="结构感知搜索示意">
       </div>
     </div>
   </section>
-
+  <section class="section feat" id="f2" aria-labelledby="f2-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="f2-h">多格式</h2>
+        <p>Markdown、PDF、DOCX、PPTX、Excel、HTML、JSON、CSV、PST 邮件档案、EPUB、图像、代码，统一建索引。</p>
+      </div>
+      <div class="feat__art fill" role="img" aria-label="示意图：左侧十二种文件图标围成一圈，各有细线汇入中间一个橙色方块处理器；处理器右侧一条粗线引出一小棵整齐的节点树">
+        <img src="assets/img/feat-formats.webp" srcset="assets/img/feat-formats-800.webp 800w, assets/img/feat-formats.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="多格式示意">
+      </div>
+    </div>
+  </section>
+  <section class="section feat" id="f3" aria-labelledby="f3-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="f3-h">零嵌入</h2>
+        <p>文档树上的 FTS5/BM25：无向量数据库，完全离线。</p>
+      </div>
+      <div class="feat__art fill" role="img" aria-label="示意图：左右对比：左半是一份文档被切成等块、再指向一个小立方体、再指向一个数据库圆柱，整条链被一个大的叉划掉；右半是同一份文档画成节点树，一条直线指向一个扁平索引块，右半用橙色描边">
+        <img src="assets/img/feat-no-embed.webp" srcset="assets/img/feat-no-embed-800.webp 800w, assets/img/feat-no-embed.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="零嵌入示意">
+      </div>
+    </div>
+  </section>
+  <section class="section feat" id="f4" aria-labelledby="f4-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="f4-h">Web 界面</h2>
+        <p>Lit PWA（Meta 设计系统 + Lucide 图标）：浏览器打开即用，电脑手机同一应用。</p>
+      </div>
+      <div class="feat__art fill" role="img" aria-label="示意图：一台笔记本和一部手机并排，屏幕上都是同样的三栏抽象布局（左窄、中宽、右窄），手机上三栏改为上下堆叠；两屏之间一条虚线相连，共用的栏边框是橙色">
+        <img src="assets/img/feat-web-ui.webp" srcset="assets/img/feat-web-ui-800.webp 800w, assets/img/feat-web-ui.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="Web UI示意">
+      </div>
+    </div>
+  </section>
+  <section class="section feat" id="f5" aria-labelledby="f5-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="f5-h">内置 AI 个人助手</h2>
+        <p>完整 harness agent（planify）：工具循环、子代理、技能、上下文压缩，同时驱动知识库问答与 vibe coding。</p>
+      </div>
+      <div class="feat__art fill" role="img" aria-label="示意图：环形循环图：环上四个节点（规划、扳手、眼睛、循环箭头）由带箭头的环相连；环心一个橙色实心方块带一个火花符号；三个小图标（文件、终端、浏览器）用细线连到扳手节点">
+        <img src="assets/img/feat-agent.webp" srcset="assets/img/feat-agent-800.webp 800w, assets/img/feat-agent.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="内置 AI 个人助手示意">
+      </div>
+    </div>
+  </section>
+  <section class="section feat" id="f6" aria-labelledby="f6-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="f6-h">后台监控</h2>
+        <p>watchdog 监控文件变化，自动增量重索引，只重建改动过的文档。</p>
+      </div>
+      <div class="feat__art fill" role="img" aria-label="示意图：左：一个文件夹树，其中一个文件填成橙色；中：一只眼睛带同心弧线；右：一个由小节点组成的索引网格，其中一个节点是橙色，其余米白；文件到眼睛到节点有细线相连">
+        <img src="assets/img/feat-watch.webp" srcset="assets/img/feat-watch-800.webp 800w, assets/img/feat-watch.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="后台监控示意">
+      </div>
+    </div>
+  </section>
+  <section class="section feat" id="f7" aria-labelledby="f7-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="f7-h">日记</h2>
+        <p>每日片段 → 次日确定性成稿；图片压缩；天气查询。</p>
+      </div>
+      <div class="feat__art fill" role="img" aria-label="示意图：一条横向时间线：左侧三分之二散落着小便签、一个小图片图标和一个小的太阳云朵图标，沿一条线松散排列；一条细箭头通向右侧一张整齐的纸，纸上有几行横线，纸用橙色描边；箭头上方一个小钟面">
+        <img src="assets/img/feat-diary.webp" srcset="assets/img/feat-diary-800.webp 800w, assets/img/feat-diary.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="日记示意">
+      </div>
+    </div>
+  </section>
+  <section class="section feat" id="f8" aria-labelledby="f8-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="f8-h">Web 文件管理</h2>
+        <p>上传 / 改名 / 移动 / 预览（带 TOC 抽屉），不用切回终端。</p>
+      </div>
+      <div class="feat__art fill" role="img" aria-label="示意图：三个竖栏并排：窄的目录树栏（文件夹和文件节点用线相连）、宽的文件列表栏（长短不一的圆角条）、预览栏（一份文档的轮廓）；一个光标从顶边把一个小文件图标拖进列表栏，带虚线轨迹；树里选中的节点和被拖的文件是橙色">
+        <img src="assets/img/feat-files.webp" srcset="assets/img/feat-files-800.webp 800w, assets/img/feat-files.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="Web 文件管理示意">
+      </div>
+    </div>
+  </section>
   <section class="section" id="local" data-moment="letters-assemble" aria-labelledby="local-h">
     <div class="wrap">
       <h2 id="local-h" class="mo-la__type">数据不出本机</h2>
@@ -340,264 +273,7 @@
         <li><span class="rows__name">会话与记忆</span><span class="rows__value">本地磁盘，可整份导出</span><p>每一步留痕；记忆库在本机，可审计、可退役。</p></li>
         <li><span class="rows__name">遥测</span><span class="rows__value">零</span><p>全仓没有遥测回传代码。发往模型接口的只有你提问时检索到的片段。</p></li>
       </ul>
-    </div>
-  </section>
-
-  <section class="section g2" id="agent" aria-labelledby="agent-h">
-    <div class="wrap">
-      <div class="group">
-        <div class="section-head">
-          <h2 id="agent-h">知识库问答与 vibe coding，一个 agent 跑完。<span class="muted">规划、调工具、读结果、再迭代。</span></h2>
-        <p class="t-lead"><a class="link" href="features/#agent">看技能、MCP、记忆与回退</a></p>
-        </div>
-        <div class="grid">
-          <article class="card card--row card--open span-6">
-            <h3>说需求就动手</h3>
-            <p>描述改动，它读文件、改代码、跑测试；改前有快照，随时可回退。</p>
-            <div class="panel">
-              <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:480px;--ax:max(24px, 50% - 240px);--ay:40px;--ay-sm:36px" data-ui-loop>
-                <div class="ui ui-panel ui-diff" data-ui="diff-review">
-                  <div class="ui-diff__head">
-                    <svg class="ui-icon ui-diff__fold" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>
-                    <span class="ui-diff__tool" aria-hidden="true"><img width="16" height="16" data-icon="python" src="assets/icons/python.svg" alt="" loading="lazy" decoding="async"></span>
-                    <span class="ui-diff__repo">doclens</span><i class="ui-diff__slash" aria-hidden="true">/</i>
-                    <span class="ui-diff__path"><span class="ui-diff__dir">treesearch/</span><b>search.py</b></span>
-                    <span class="ui-spacer"></span>
-                    <span class="ui-diff__stat"><b class="is-add"><span class="ui-diff__was">+2</span><span class="ui-diff__now">+3</span></b><b class="is-del"><span class="ui-diff__was">&minus;1</span><span class="ui-diff__now">&minus;2</span></b><span class="ui-diff__bar" aria-hidden="true"><i class="is-add"></i><i class="is-add"></i><i class="is-del"></i></span></span>
-                  </div>
-                  <div class="ui-diff__hunk"><span>@@ -96,7 +96,8 @@</span> <em class="ui-diff__sig">def search(query, preset):</em></div>
-                  <div class="ui-diff__lines">
-                    <div class="ui-diff__ln"><i>96</i><i>96</i><span class="ui-diff__code" data-i="1"><span class="ui-diff__ind">  </span><span class="k">if</span> preset.mode == <span class="s">"tree"</span>:</span></div>
-                    <div class="ui-diff__ln is-target" data-diff-target><i>97</i><i>97</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span><span class="k">return</span> <span class="f">tree_search</span>(query, <mark class="ui-diff__w"><span class="n">0.8</span></mark>)</span></div>
-                    <div class="ui-diff__sug" data-diff-sug><div class="ui-diff__ln is-add"><i></i><i>97</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span><span class="k">return</span> <span class="f">tree_search</span>(query, <mark class="ui-diff__w">preset.treeBoost</mark>)</span></div></div>
-                    <div class="ui-diff__thread">
-                      <div class="ui-diff__by">
-                        <span class="ui-avatar" data-tone="4">DL</span>
-                        <span class="ui-diff__name">doclens</span>
-                        <span class="ui-diff__time">刚刚</span>
-                        <span class="ui-spacer"></span>
-                        <span class="ui-diff__act" data-diff-act>
-                          <button class="ui-btn ui-btn--sm ui-diff__apply" type="button" tabindex="-1" data-diff-apply><span class="ui-diff__lbl">应用改动</span><i class="ui-diff__spin" aria-hidden="true"></i></button>
-                          <span class="ui-chip ui-diff__done"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 8.4 2.6 2.6L12 5.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>已应用</span>
-                        </span>
-                      </div>
-                      <div class="ui-diff__msg">系数改成读预设，和 <code>flat</code> 分支一致。</div>
-                    </div>
-                    <div class="ui-diff__ln"><i>98</i><i>98</i><span class="ui-diff__code" data-i="2"><span class="ui-diff__ind">    </span><span class="ui-diff__k">return</span> <span class="f">flat_search</span>(query)</span></div>
-                    <div class="ui-diff__ln"><i>99</i><i>99</i><span class="ui-diff__code" data-i="1">  <span class="ui-diff__ind"></span>}</span></div>
-                    <div class="ui-diff__ln"><i>100</i><i>100</i><span class="ui-diff__code" data-i="0"></span></div>
-                    <div class="ui-diff__ln"><i>101</i><i>101</i><span class="ui-diff__code" data-i="0"><span class="k">def</span> <span class="f">rerank</span>(hits):</span></div>
-                  </div>
-                </div>
-              </div></div>
-            </div>
-          </article>
-          <article class="card card--row card--open span-6">
-            <h3>任务板跨轮不丢</h3>
-            <p>多步重构记在持久化任务板上，跨轮存活；子代理并发精读大文件。</p>
-            <div class="panel">
-              <div class="stage"><div class="at-rise fit" style="--fit-max:340px;--ax:max(24px, 50% - 170px);--ay:40px;--ay-sm:32px">
-                <div class="ui ui-panel ui-checks" data-ui="checklist">
-                  <div class="ui-checks__head"><div class="ui-title">重构任务板</div><span class="ui-spacer"></span><div class="ui-meta" data-checks-count>3 of 5</div></div>
-                  <div class="ui-checks__bar"><i data-checks-bar style="--k:0.6"></i></div>
-                  <ul class="ui-checks__list">
-                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">读 ADR-0090 与 search.py</span></li>
-                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">系数改读预设</span></li>
-                    <li class="ui-check is-done"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">跑 test_search_preset_params</span></li>
-                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">更新 db_schema.md</span></li>
-                    <li class="ui-check"><span class="ui-check__box"><svg viewBox="0 0 16 16"><path d="m4.5 8.2 2.3 2.3 4.7-5"/></svg></span><span class="ui-check__label">提交并写回会话</span></li>
-                  </ul>
-                </div>
-              </div></div>
-            </div>
-          </article>
-        </div>
-      </div>
-      <div class="grid">
-        <article class="card card--row card--open span-6">
-          <h3>工作目录外先问你</h3>
-          <p>工作目录之外的读写按你的设置确认、放行或拦截；每次编辑前都有备份。</p>
-          <div class="panel">
-            <div class="stage stage--fade-b"><div class="at-right to-edge" style="--ax:32px;--ay:48px;--ay-sm:40px">
-              <div class="ui ui-panel ui-toggles" data-ui="toggles">
-                <div class="ui-head">
-                  <svg class="ui-icon ui-toggles__ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8 13 4v3.6c0 3-2.1 5.4-5 6.6-2.9-1.2-5-3.6-5-6.6V4z"/><path d="m5.8 8 1.6 1.6 3-3.2"/></svg>
-                  <div class="ui-title">doclens 可以做什么</div>
-                  <span class="ui-spacer"></span>
-                  <div class="ui-meta" data-tg-count>3 of 4 on</div>
-                </div>
-                <ul class="ui-toggles__list">
-                  <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">编辑工作目录内的文件</span><span class="ui-tg__sub">写前备份，可回退</span></span><button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="编辑工作目录内的文件"><i></i></button></li>
-                  <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">跑 bash 与 powershell</span><span class="ui-tg__sub">超时 120 秒自动终止</span></span><button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="跑 bash 与 powershell"><i></i></button></li>
-                  <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">访问工作目录外的路径</span><span class="ui-tg__sub">每次先确认</span></span><button class="ui-switch" type="button" role="switch" aria-checked="false" aria-label="访问工作目录外的路径"><i></i></button></li>
-                  <li class="ui-tg"><span class="ui-tg__text"><span class="ui-tg__label">读知识库根的 CLAUDE.md</span><span class="ui-tg__sub">每轮注入系统提示</span></span><button class="ui-switch is-on" type="button" role="switch" aria-checked="true" aria-label="读知识库根的 CLAUDE.md"><i></i></button></li>
-                </ul>
-              </div>
-            </div></div>
-          </div>
-        </article>
-        <article class="card card--row card--open span-6">
-          <h3>答案自带出处</h3>
-          <p>去工作目录里找，逐个深读原文再综合成有出处的回答；查不到就明说。</p>
-          <div class="panel">
-            <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:400px;--ax:max(24px, 50% - 200px);--ay:40px;--ay-sm:40px">
-              <div class="ui ui-panel ui-chat" data-ui="chat">
-                <div class="ui-head"><span class="ui-agent" aria-hidden="true"></span><div class="ui-title">知识库问答</div><span class="ui-chat__online">已索引 1,284 篇</span><span class="ui-spacer"></span></div>
-                <div class="ui-chat__body">
-                  <div class="ui-chat__day">今天 14:02</div>
-                  <div class="ui-msg ui-msg--me" data-chat-q><span class="ui-msg__text">树模式下的重排系数是从哪里读的？</span></div>
-                  <div class="ui-msg ui-msg--bot" data-chat-a>
-                    <span class="ui-agent ui-msg__av" aria-hidden="true"></span>
-                    <span class="ui-msg__col">
-                      <span class="ui-chat__typing" aria-hidden="true"><i></i><i></i><i></i></span>
-                      <span class="ui-chat__answer">从搜索预设读：<b>treeBoost 默认 0.8</b>，可在设置页的搜索分区改。</span>
-                      <span class="ui-chat__srcs">
-                        <span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>ADR-0090.md</span>
-                        <span class="ui-chat__src"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M4 2.5h5l3 3v8H4z"/><path d="M9 2.5v3h3"/></svg>presets_store.py</span>
-                      </span>
-                    </span>
-                  </div>
-                  <div class="ui-msg ui-msg--me"><span class="ui-msg__text">好，谢谢。</span></div>
-                </div>
-                <div class="ui-chat__input"><span class="ui-chat__ph">写一条消息</span><span class="ui-chat__send" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14"><path d="M8 13V3.5M3.8 7.5 8 3.3l4.2 4.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
-              </div>
-            </div></div>
-          </div>
-        </article>
-      </div>
-    </div>
-  </section>
-
-  <section class="section ground-surface" id="install" data-moment="line-carries-colour" data-moment-opts='{"from": "base"}' aria-labelledby="install-h">
-    <div class="wrap grid">
-      <div class="span-5 stack-5">
-        <div class="section-head">
-          <h2 id="install-h">十分钟装好</h2>
-          <p>装 Python 3.13，pip 一条命令装整个应用，敲 <code>doclens</code>。索引在后台自动建，浏览器自动打开。</p>
-        </div>
-        <ul class="rows">
-          <li><span class="rows__name">装 Python 3.13<small>要求 ≥ 3.11 且 &lt; 3.15；Windows 装 Git Bash，Linux 装 git</small></span><span class="rows__value">第 1 步</span></li>
-          <li><span class="rows__name">pip install doclens<small>索引引擎、agent 框架、解析器、PDF 引擎一并装好</small></span><span class="rows__value">第 2 步</span></li>
-          <li><span class="rows__name">敲 doclens<small>切到工作目录后运行，默认端口 7860</small></span><span class="rows__value">第 3 步</span></li>
-        </ul>
-        <div class="btn-row"><a class="btn btn--primary" href="install/">看完整安装指南<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a><a class="btn btn--secondary" href="https://www.doclens.com.cn/doclens_download/files/python-3.13.16-amd64.exe">下载 Python 3.13</a></div>
-        <p class="t-small">安装页有 Git Bash、PowerShell 7、Python 3.13 三个安装包的下载链接，以及各厂商模型接入参数。</p>
-      </div>
-      <div class="frame frame--split frame--lit fill span-6 start-7">
-        <div class="stage">
-          <div class="at-corner fit" style="--fit-max:560px;--ax:24px;--ay:40px;--ay-sm:32px" data-ui-loop>
-            <div class="ui ui-panel ui-term" data-ui="terminal-run">
-              <div class="ui-term__head">
-                <span class="ui-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                <span class="ui-term__title">doclens</span>
-                <span class="ui-meta">pwsh</span>
-                <span class="ui-spacer"></span>
-                <span class="ui-chip ui-chip--plain ui-term__branch"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.6-6 1.8-6 4"/></svg>v3.13</span>
-              </div>
-              <div class="ui-term__screen" data-term-screen>
-                <div class="ui-term__track" data-term-track>
-                  <div class="ui-term__ln ui-term__cmd"><span class="ui-term__cwd">~/<span class="ui-term__up">github/</span>kb</span><span class="ui-term__sig">&gt;</span><span class="ui-term__typed" data-term-cmd>pip install doclens</span></div>
-                  <div class="ui-term__ln ui-term__meter" data-term-out data-term-meter><span class="ui-term__bar" style="--p:1"><i></i></span><span class="ui-term__count" data-term-count>4 of 4 packages</span></div>
-                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">treesearch-1.x</span><span class="ui-term__n">index engine</span><span class="ui-term__t">412ms</span></div>
-                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">planify-1.x</span><span class="ui-term__n">agent framework</span><span class="ui-term__t">868ms</span></div>
-                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">parsers + pdf</span><span class="ui-term__n">12 formats</span><span class="ui-term__t">1.21s</span></div>
-                  <div class="ui-term__ln ui-term__log" data-term-out data-term-step><svg class="ui-term__tick" viewBox="0 0 16 16" aria-hidden="true"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg><span class="ui-term__path">doclens</span><span class="ui-term__n">web ui</span><span class="ui-term__t">377ms</span></div>
-                  <div class="ui-term__ln ui-term__gap" data-term-out aria-hidden="true"></div>
-                  <div class="ui-term__ln ui-term__sum" data-term-out><span class="ui-term__key">依赖</span><span class="ui-term__val">无 Docker</span><span class="ui-term__dim">无数据库服务</span></div>
-                  <div class="ui-term__ln ui-term__done" data-term-out data-term-done><span class="ui-term__ok"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.3 2.4 2.4 4.6-5"/></svg></span><b>装好了</b><span class="ui-term__dim">敲 doclens 启动</span></div>
-                  <div class="ui-term__ln ui-term__cmd" data-term-next><span class="ui-term__cwd">~/<span class="ui-term__up">github/</span>kb</span><span class="ui-term__sig">&gt;</span><span class="ui-term__typed"></span><i class="ui-term__caret" aria-hidden="true"></i></div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div class="at-rise fit" style="--fit-max:380px;--ax:24px;--ay:372px;--ay-sm:380px">
-            <div class="ui ui-notify" data-ui="notify">
-              <ul class="ui-notify__list">
-                <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="m3.5 8.4 2.8 2.8 6.2-6.4"/></svg></span><span class="ui-note__text"><span class="ui-note__title">Uvicorn running<time>刚刚</time></span><span class="ui-note__body">http://127.0.0.1:7860 · 浏览器已打开</span></span></li>
-                <li class="ui-note"><span class="ui-note__ico"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 4.5h11v8h-11z"/><path d="m2.5 5 5.5 4 5.5-4"/></svg></span><span class="ui-note__text"><span class="ui-note__title">索引已开始构建<time>2s</time></span><span class="ui-note__body">1,284 篇文档，后台进行</span></span></li>
-              </ul>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="employees" aria-labelledby="employees-h">
-    <div class="wrap grid grid--top">
-      <div class="span-5 stack-5">
-        <div class="section-head">
-          <h2 id="employees-h">派数字员工干活</h2>
-          <p>在对话里说「让调研员做文献综述」，编排者提取字数、章节数、图数，向你确认后再派活，交付物按确认过的清单度量。</p>
-        </div>
-        <ul class="rows">
-          <li><span class="rows__name">研究员<small>读文献、做综述、跑实验</small></span><span class="rows__value">预置</span></li>
-          <li><span class="rows__name">写手<small>论文初稿、大纲、周报</small></span><span class="rows__value">预置</span></li>
-          <li><span class="rows__name">PaperBanana<small>示意图生图、统计图</small></span><span class="rows__value">预置</span></li>
-          <li><span class="rows__name">工蜂<small>通用杂活，可多只并行</small></span><span class="rows__value">预置</span></li>
-        </ul>
-      </div>
-      <div class="frame frame--lit fill span-6 start-7" role="img" aria-label="一张图：对话里的一句话进入编排技能，再分给研究员、写手和 PaperBanana 三条并行通道">
-        <div class="dg" data-diagram='{"layout":"lanes","alt":"你在对话里说一句话，编排技能确认要求后，把活分给研究员、写手和配图员三条并行通道。","input":{"label":"对话一句话","icon":"ui:message-square","sub":"让研究员做综述"},"core":{"label":"编排技能","icon":"ui:workflow"},"lanes":[{"label":"研究员 · 综述","icon":"ui:book-open","done":true,"sub":"12 篇"},{"label":"写手 · 初稿","icon":"ui:file-text","done":true,"sub":"8,000 字"},{"label":"配图员 · 示意图","icon":"ui:image","done":true,"sub":"3 张"}],"motion":{"cycle":3.2}}'></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="compare" aria-labelledby="compare-h">
-    <div class="wrap grid grid--top">
-      <div class="span-5 stack-5">
-        <div class="section-head">
-          <h2 id="compare-h">doclens 和向量库 RAG、终端 coding agent 比</h2>
-          <p>同样是对自己的文件提问、让 AI 改代码，三者在数据去向和依赖上差得很远。</p>
-        </div>
-        <div class="tabs" role="tablist" aria-label="对比对象">
-          <button class="tab" role="tab" aria-selected="true" aria-controls="cmp-rag cmp-rag-screen" id="t-rag">向量库 RAG</button>
-          <button class="tab" role="tab" aria-selected="false" aria-controls="cmp-agent cmp-agent-screen" id="t-agent">终端 coding agent</button>
-        </div>
-        <div class="stack-5" role="tabpanel" id="cmp-rag" aria-labelledby="t-rag">
-          <p>向量库 RAG 要跑嵌入模型、装向量数据库，文档改了还得重算；按固定长度切块，结果是相似的文本片段。</p>
-          <p>doclens 不嵌入、无向量库：索引是一个本机 SQLite 文件，按标题、类、函数的节点树建，检索完全离线，结果落在具体定义上，带行号。</p>
-        </div>
-        <div class="stack-5" role="tabpanel" id="cmp-agent" aria-labelledby="t-agent" hidden>
-          <p>终端 coding agent 在终端里跑，模型通常绑定一家，数据去向取决于所用运行时与服务。</p>
-          <p>doclens 是网页，电脑手机同一应用；双协议填个地址即换模型，也能指向内网。索引、会话、记忆、备份、日志全在本机，全仓零 Claude Code 运行时依赖。</p>
-        </div>
-      </div>
-      <div class="frame frame--split frame--lit span-6 start-7" role="img" aria-label="两张图：向量库 RAG 的链路要嵌入模型与向量数据库；doclens 只依赖 Python、SQLite 和一个可替换的模型接口">
-        <div class="dg" id="cmp-rag-screen" data-dg-still data-diagram='{"layout":"hub","alt":"向量库 RAG 在中间，四条辐条：嵌入模型、向量数据库、切块、托管服务。","ground":"none","center":{"label":"向量库 RAG","icon":"ui:database"},"spokes":[{"label":"嵌入模型","icon":"ui:cpu"},{"label":"向量数据库","icon":"ui:database"},{"label":"切块","icon":"ui:scissors"},{"label":"托管服务","icon":"ui:cloud"}]}'></div>
-        <div class="dg" id="cmp-agent-screen" data-dg-still data-diagram='{"layout":"hub","alt":"doclens 在中间，三条辐条：Python、SQLite 和模型接口。","ground":"none","center":{"label":"doclens","icon":"ui:bot"},"spokes":[{"label":"Python 3.13","icon":"python"},{"label":"SQLite","icon":"sqlite"},{"label":"模型接口","icon":"ui:globe"}]}' hidden></div>
-      </div>
-    </div>
-  </section>
-
-  <section class="section" id="faq" aria-labelledby="faq-h">
-    <div class="wrap grid grid--top">
-      <div class="span-5 stack-5">
-        <div class="section-head">
-          <h2 id="faq-h">安装前的几个问题</h2>
-        </div>
-      </div>
-      <div class="span-6 start-7 stack-5">
-        <div class="panel" style="--p-h: 400px">
-          <div class="stage stage--fade-br"><div class="at-corner wide" style="--w: 680px;--ax:24px;--ay:24px">
-            <div class="ui ui-files" data-ui="files" data-reading="已索引 {n} / {total}">
-              <div class="ui-files__status"><span class="ui-dot"></span><span data-files-status>12 种格式已索引</span></div>
-              <ul class="ui-files__grid">
-                <li class="ui-file is-done"><span class="ui-file__icon"><img width="20" height="20" data-icon="md" src="assets/icons/md.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-file__name">README.md</span><span class="ui-file__kind">Markdown</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
-                <li class="ui-file is-done"><span class="ui-file__icon"><img width="20" height="20" data-icon="pdf" src="assets/icons/pdf.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-file__name">ADR-0090.pdf</span><span class="ui-file__kind">PDF</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
-                <li class="ui-file is-done"><span class="ui-file__icon"><img width="20" height="20" data-icon="python" src="assets/icons/python.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-file__name">search.py</span><span class="ui-file__kind">Python</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
-                <li class="ui-file is-done"><span class="ui-file__icon"><img width="20" height="20" data-icon="docx" src="assets/icons/docx.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-file__name">需求说明.docx</span><span class="ui-file__kind">Word</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
-                <li class="ui-file is-done"><span class="ui-file__icon"><img width="20" height="20" data-icon="xlsx" src="assets/icons/xlsx.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-file__name">实验数据.xlsx</span><span class="ui-file__kind">Excel</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
-                <li class="ui-file is-done"><span class="ui-file__icon"><img width="20" height="20" data-icon="pptx" src="assets/icons/pptx.svg" alt="" loading="lazy" decoding="async"></span><span class="ui-file__name">汇报片.pptx</span><span class="ui-file__kind">PowerPoint</span><span class="ui-file__bar"><i></i></span><span class="ui-file__check"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 8.2 2.3 2.3 4.7-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></li>
-              </ul>
-            </div>
-          </div></div>
-        </div>
-        <div class="faq">
-          <div class="faq__item"><h3>模型怎么接？</h3><p>设置页的模型分区建预设，填 base URL 与模型 ID。智谱 GLM、Kimi、MiniMax、DeepSeek 走 Anthropic 协议，阿里百炼走 OpenAI 兼容；也能指向内网或自建端点。</p></div>
-          <div class="faq__item"><h3>我的文件会被上传吗？</h3><p>不会。索引、会话、记忆、备份、日志都在本地磁盘，没有遥测回传代码。</p></div>
-        </div>
-      </div>
+      <p class="t-small muted" style="margin-top: var(--s-6)">配置、更新与开发环境见 <a class="link" href="https://github.com/zhlhaohao/doclens#配置">README</a>。</p>
     </div>
   </section>
 </main>
@@ -607,7 +283,7 @@
     <div class="closing__cta close--word">
       <div class="section-head--split">
         <div><h2 id="close-h">一条命令，装在本机</h2><p class="t-lead">pip install doclens。无 Docker、无数据库服务，索引自动建。</p></div>
-        <a class="btn btn--primary" href="install/">看完整安装指南<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
+        <a class="btn btn--primary" href="install/">看安装步骤<svg class="m-arrow" viewBox="0 0 12 12" aria-hidden="true"><path class="m-arrow__stem" d="M1 6h8"/><path class="m-arrow__head" d="M4.5 2.5 8 6l-3.5 3.5"/></svg></a>
       </div>
       <p class="close__word" aria-hidden="true">doclens</p>
     </div>
@@ -616,12 +292,12 @@
         <div class="span-4 stack-4">
           <a class="nav__logo" href="#top"><img src="assets/img/app_icon.svg" alt="" width="24" height="24">doclens</a>
           <p class="footer__lede">跑在本机的个人助理。</p>
+          <address class="t-small">维护者 Lianghao · <a class="link" href="mailto:zhlhao@163.com">zhlhao@163.com</a></address>
         </div>
-        <div class="span-2 footer__col"><h3>检索</h3><ul><li><a href="#app">结构感知搜索</a></li><li><a href="#local">数据不出本机</a></li><li><a href="#compare">与向量库对比</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>助理</h3><ul><li><a href="#agent">对话即编程</a></li><li><a href="#employees">数字员工</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>功能</h3><ul><li><a href="features/">全部功能</a></li><li><a href="features/#files">文件管理</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>安装</h3><ul><li><a href="install/">安装指南</a></li><li><a href="#faq">常见问题</a></li></ul></div>
-        <div class="span-2 footer__col"><h3>项目</h3><ul><li><a href="https://github.com/zhlhaohao/doclens">GitHub</a></li><li><a href="https://pypi.org/project/doclens/">PyPI</a></li><li><a href="mailto:zhlhao@163.com">给维护者写信</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>功能</h3><ul><li><a href="vibe-coding/">Vibe coding</a></li><li><a href="kb-qa/">知识库问答</a></li><li><a href="files/">文件管理</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>上手</h3><ul><li><a href="install/">安装</a></li><li><a href="https://github.com/zhlhaohao/doclens#配置">配置</a></li><li><a href="https://github.com/zhlhaohao/doclens#更新">更新</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>项目</h3><ul><li><a href="https://github.com/zhlhaohao/doclens">GitHub</a></li><li><a href="https://pypi.org/project/doclens/">PyPI</a></li><li><a href="https://github.com/zhlhaohao/doclens#开发">开发</a></li></ul></div>
+        <div class="span-2 footer__col"><h3>协议</h3><ul><li>Apache 2.0</li></ul></div>
       </div>
       <div class="footer__legal">
         <span>&copy; 2026 Lianghao · Apache 2.0</span>
