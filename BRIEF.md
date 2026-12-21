@@ -86,7 +86,7 @@ page_tree_source: README.md 顶层章节，取面向用户的三章 + 安装（2
 | 页 | 文件 | 状态 |
 |---|---|---|
 | `/` | `site/index.html` | 已重做（2026-12-21）：hero + 四屏八特性（h2 领两个 h3 卡，即梦示意图）+ statement + 页尾联系方式，7 屏；GATE PASS（豁免 3）；perf 0 FAIL |
-| `install/` | `site/install/index.html` | 已建；GATE OPEN 7（开放项见该页报告） |
+| `install/` | `site/install/index.html` | 已重建为信笺风格（2026-12-21）：README 安装章照抄 + 三个下载超链接；未验收 |
 | `features/` | `site/features/index.html` | 已建但不在 README 层次里，**拆入 vibe-coding/ kb-qa/ files/ 后删除** |
 | `vibe-coding/` | `site/vibe-coding/index.html` | 已建（2026-12-21）：hero + 四段八卡；perf 0 FAIL；gate OPEN（首页同一规则） |
 | `kb-qa/` | `site/kb-qa/index.html` | 已建（2026-12-21）：hero + pinned 三步 + 三段两卡；perf 0 FAIL |
@@ -179,7 +179,7 @@ flowchart TD
 - 结构：导航 → h1「安装」→ §1 Windows 附加安装（Git Bash、PowerShell 7 两段 + 两个下载链接）→ §2 安装 Python 3.13（Windows 链接、Linux 代码块、确认命令）→ §3 安装 Doclens（pip 代码块 + 两段说明）→ §4 快速开始（cd + doclens 两段代码块）→ 页尾「配置、更新见 README」+ 页脚
 - 配置 / 厂商接入表：**不在本页**，README「配置」节管；页尾一句话链过去
 - 升级说明：不在本页，README「更新」节管
-- 现状：已建的是 10 屏交互版（下载卡 / 终端动画 / 厂商表 / FAQ），**待按本节重建**（改页档）
+- 现状：已按本节重建（2026-12-21），一栏信笺，约 3.9 屏；10 KB；未跑 gate（按纪律等「验收 install」）
 
 ## 修改记录
 
@@ -195,7 +195,7 @@ flowchart TD
 | 2026-12-21 | 全站 | 「把这个质量验收的工作都移到一个单独的环节中，用命令触发」 | 表现（流程） | 已加「验收环节」：建站不跑 gate/截图/检查脚本，只在用户说「验收 <页>」时执行 |
 | 2026-12-21 | 全站 | 「只需要在1440和390两个宽度渲染以及验收即可」 | 表现（流程） | consistency --widths 1440,390；check --sizes 1440x900,390x844；shoot 只 1440/390 |
 | 2026-12-21 | 全站 | 「用户对站点的所有修改的意见，要记录在 brief」 | 流程 | 已加本节与「修改意见先记录，再动作」纪律 |
-| 2026-12-21 | install/ | 「install 页面，采用朴实的信笺风格，将 README 中的内容展示在页面上，对软件的下载地址加上超链接即可，无需复杂的交互」 | 事实（页节形态） | install 节重写：信笺风格一栏正文、README 安装章照抄、只给下载链接加超链接；去掉卡片/动画/厂商表/FAQ。**待重建**（改页档，等用户说「重建 install」） |
+| 2026-12-21 | install/ | 「install 页面，采用朴实的信笺风格，将 README 中的内容展示在页面上，对软件的下载地址加上超链接即可，无需复杂的交互」 | 事实（页节形态） | install 节重写：信笺风格一栏正文、README 安装章照抄、只给下载链接加超链接；去掉卡片/动画/厂商表/FAQ。已重建（改页档），待「验收 install」 |
 
 ## 下游说明
 
