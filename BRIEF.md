@@ -25,7 +25,7 @@ page_tree_source: README.md 顶层章节（2026-12-21 定）
 
 | # | 字段 | 值 |
 |---|---|---|
-| 1 | 这是什么 | 跑在本机的个人助理：知识库、vibe coding 以及听你派遣的科研数字员工 |
+| 1 | 这是什么 | 跑在本机的个人助理：知识库、vibe coding（**数字员工暂不提**，2026-12-21 用户指示；README 原文含「科研数字员工」，页面以本表为准） |
 | 2 | 给谁 / 不给谁 | 面向全球的个人开发者与研究人员（含测试、文档岗）；不给谁待定 |
 | 3 | 现在用什么替代 | Claude Code 一类终端 coding agent；Workbuddy 一类公有云 AI 助手；靠嵌入 / 向量库的 RAG 工具；独立的文件管理器与终端 |
 | 4 | 真正的差异 + 证据 | 零嵌入、无向量库、完全离线的结构感知检索，加一个从 0 自研的 harness agent——检索、编程、文件管理、技能、MCP 在一个网页里。证据：全仓零 Claude Code 运行时依赖；全仓无遥测回传代码；对标 Claude Code（演讲稿《自研 AI Coding Agent》）；`pip install doclens` 一条命令装完，无 Docker、无数据库服务 |
@@ -53,7 +53,8 @@ page_tree_source: README.md 顶层章节（2026-12-21 定）
   1. **页面层次 = README.md 顶层章节**。README 的每个 `##` 章对应一个页面，页名取章名的英文路径；README 没有的主题不单独成页（对比、数字员工不建页）。
   2. **一个节点 = 一个独立页面地址**。站点地图里不出现锚点；导航不做下拉，导航词直接链到页。
   3. **首页只做跳转**。首页 = README「功能特性」总览表：每行一个子页入口，不展开任何子页内容。
-  4. **一页一义**。一个页面只表达一个主题；README 章内的小节（如「配置」下的「数字员工」）留在该页内，不拆页。
+  4. **一页一义**。一个页面只表达一个主题；README 章内的小节留在该页内，不拆页。
+5. **数字员工暂不出现**：不建页、不进导航、不进首页总览、config/ 页不放「数字员工派活」小节；已建页面里的员工内容在重做时移除。
 
 ## 已建页面（2026-12-18）
 
@@ -75,7 +76,7 @@ flowchart TD
   H --> Q["/kb-qa/<br/>README「知识库问答」"]
   H --> F["/files/<br/>README「文件管理」"]
   H --> I["/install/<br/>README「安装」"]
-  H --> C["/config/<br/>README「配置」<br/>含数字员工派活"]
+  H --> C["/config/<br/>README「配置」"]
   H --> U["/update/<br/>README「更新」"]
   H --> D["/dev/<br/>README「开发」"]
   H --> A["/about/<br/>README「License」「联系方式」"]
@@ -100,11 +101,11 @@ flowchart TD
 ### /
 
 - 目的：= README「功能特性」总览表。三秒钟说清「本机跑的个人助理」，每一行把人送去一个子页；不展开任何子页内容
-- h1：本机个人助理：知识库、vibe coding、数字员工（已建，沿用）
+- h1：本机个人助理：知识库与 vibe coding（首页重做时改；现 h1 含「数字员工」，重做时去掉）
 - 独有素材：app_icon.svg；P4 主界面一张（hero）
 - 页面长度：短页（≤4 屏）
 - 目标结构：hero（h1 + 两个按钮：看安装 / View on GitHub）→ 总览表（README 功能特性 7 行：结构感知搜索 / 多格式 / 零嵌入 / Web UI / 内置 AI 助手 / 后台监控 / 文件管理，每行链到对应页）→ statement「数据不出本机」→ close-word + 页脚
-- **现状与差距**：已建首页有 app-frame、agent 2×2、数字员工、对比、FAQ 五屏展开，违反「首页只做跳转」；待按「改页」档重做，展开内容搬到对应子页
+- **现状与差距**：已建首页有 app-frame、agent 2×2、数字员工、对比、FAQ 五屏展开，违反「首页只做跳转」；待按「改页」档重做，展开内容搬到对应子页，数字员工段直接删除
 
 ### vibe-coding/
 
@@ -146,10 +147,10 @@ flowchart TD
 
 ### config/
 
-- README 章：「配置」（含 `###` 小节「数字员工：只在对话里经编排技能派活」，留在本页）
-- 目的：设置页六个分区、模型预设、各厂商接入参数、数字员工派活方式
+- README 章：「配置」（其中「数字员工」小节**本页不放**）
+- 目的：设置页六个分区、模型预设、各厂商接入参数
 - h1：待定（含「配置」）
-- 独有素材：README 配置表的变量（PLANIFY_* / CORTEX_* / JIMENG_* / BAIDU_WEATHER_AK）；五家厂商接入表（可从 install/ 页搬来，install/ 页只留一句「装好后去配置页填模型」）；数字员工派活流程（lanes 图可从首页搬）
+- 独有素材：README 配置表的变量（PLANIFY_* / CORTEX_* / JIMENG_* / BAIDU_WEATHER_AK）；五家厂商接入表（可从 install/ 页搬来，install/ 页只留一句「装好后去配置页填模型」）
 - 页面长度：完整页
 - 注：install/ 页现有的厂商表搬到本页；install/ 只保留四步
 
@@ -180,7 +181,7 @@ flowchart TD
 - 页面 build 顺序：首页先建、过 gate、截图定 tokens；其余页复用首页的 `:root` 与字体配对，**不重新 deal**（重新 deal 会发不同配色）。首页发牌结果：调色板 `graphite-safety-orange`，字体 `host`（Host Grotesk + JetBrains Mono），`data-ground="sand"`，`data-buttons="arrow"`。
 - **产物位置**：`site/<页>/index.html`，kit 副本 `site/assets/`（子页各拷一份，引用改为 `assets/…`；回指首页用 `../index.html`、`../assets/img/app_icon.svg`）。
 - 每页单独 arm，**在 `site/` 目录下跑**（marker 在 `site/.taste-skill/`；在子页目录下 arm 会找不到 build）：
-  `node <skill>/scripts/gate.mjs --start <页>/index.html --kind software --category "跑在本机的个人助理：知识库、vibe coding 以及听你派遣的科研数字员工" --primary "<主操作>" --new`
+  `node <skill>/scripts/gate.mjs --start <页>/index.html --kind software --category "跑在本机的个人助理：知识库与 vibe coding" --primary "<主操作>" --new`
 - gate 的 PASS 会关闭 build；之后改动要重新 `--start … --new`。3 轮用尽即 `OPEN`，按技能规则停修、把开放项写进报告。
 - 检查器对中文的两处已知误判，走豁免（`.taste-skill/waivers.json`，最多 5 条）：h1 压力测试按拉丁字母数填到 maxChars（中文一字约两字母宽）；时刻（`line-carries-colour` 等）的内缩层会被当成「段落内容」。
 - 5 页写完一起跑 `copy-lint.mjs <各页文件>`，看首页标题与各页标题是否共享句式。
