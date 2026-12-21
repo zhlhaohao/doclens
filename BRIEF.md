@@ -89,7 +89,8 @@ page_tree_source: README.md 顶层章节，取面向用户的三章 + 安装（2
 | `install/` | `site/install/index.html` | 已建；GATE OPEN 7（开放项见该页报告） |
 | `features/` | `site/features/index.html` | 已建但不在 README 层次里，**拆入 vibe-coding/ kb-qa/ files/ 后删除** |
 | `vibe-coding/` | `site/vibe-coding/index.html` | 已建（2026-12-21）：hero + 四段八卡；perf 0 FAIL；gate OPEN（首页同一规则） |
-| `kb-qa/` `files/` | 待建 | 见「页面」节 |
+| `kb-qa/` | `site/kb-qa/index.html` | 已建（2026-12-21）：hero + pinned 三步 + 三段两卡；perf 0 FAIL |
+| `files/` | 待建 | 见「页面」节 |
 
 ## 站点地图
 
@@ -148,10 +149,11 @@ flowchart TD
 ### kb-qa/
 
 - 目的：README「知识库问答」章——提问、全库搜索、正则 grep、五因子排序、索引更新、启动补扫、文档树、答案带出处
-- h1：待定（含「知识库问答」）
-- 独有素材：P5 文件管理实拍；`window`+`doc` app-frame 可从首页搬；`search` 片段
-- 页面长度：完整页（8 行能力）
-- 来源：首页 app-frame 段 + features/ 检索段
+- h1：知识库问答：答案自带出处（已建）
+- 独有素材：`feat-search-ui`（hero，桌面检索页重建）；pinned-chapters 三步图：`feat-search-ui`（全库搜索）/ `kb-read`（逐个深读，新）/ `kb-answer`（综合成答案，新）；`feat-search` / `feat-watch` / `feat-no-embed` / `feat-sqlite`（复用首页）；`code` 片段（ripgrep 结果）
+- 页面长度：hero 0.6 屏 + pinned「怎么答」2 屏（sticky 持续一屏滚动，三步逐开）+ 三段两卡 + 页尾；已建（2026-12-21），perf 0 FAIL（CLS 0.002）
+- 已建结构：hero → 怎么答：三步（**pinned-chapters**，页面唯一 moment）→ 在哪找（文档树索引 / 正则 grep）→ 怎么排、怎么保持新（五因子 / watchdog）→ 零嵌入，索引在本机（两张示意）→ 页尾「看文件管理」
+- 注：`feat-search-ui` 在本页出现 3 次（hero / pinned 第一步 / 五因子卡）——同一对象的不同用途，gate 的 photo-set 若报重复，五因子卡改用 `feat-main-ui`
 
 ### files/
 
