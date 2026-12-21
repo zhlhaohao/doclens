@@ -90,7 +90,7 @@ page_tree_source: README.md 顶层章节，取面向用户的三章 + 安装（2
 | `features/` | `site/features/index.html` | 已建但不在 README 层次里，**拆入 vibe-coding/ kb-qa/ files/ 后删除** |
 | `vibe-coding/` | `site/vibe-coding/index.html` | 已建（2026-12-21）：hero + 四段八卡；perf 0 FAIL；gate OPEN（首页同一规则） |
 | `kb-qa/` | `site/kb-qa/index.html` | 已建（2026-12-21）：hero + pinned 三步 + 三段两卡；perf 0 FAIL |
-| `files/` | 待建 | 见「页面」节 |
+| `files/` | `site/files/index.html` | 已建（2026-12-21）：hero + 三段两卡 + marquee；perf 0 FAIL |
 
 ## 站点地图
 
@@ -158,10 +158,11 @@ flowchart TD
 ### files/
 
 - 目的：README「文件管理」章——目录树、列表、文件操作、语法高亮、多格式预览、TOC、md 编辑、Git 改动、工作目录
-- h1：待定（含「文件管理」）
-- 独有素材：P10 手机端两张（文件管理 / 深色预览）
-- 页面长度：完整页（9 行能力）
-- 来源：features/ 文件段
+- h1：文件管理：不用切回终端（已建）
+- 独有素材：`feat-files`（hero，桌面文件管理重建）；P10 手机端两张（文件管理 / 深色预览，16:9 框内 contain）；P5 桌面文件管理真实截图（「切工作目录」卡）；`code` 片段 ×3（列表 / md 编辑 / diff）
+- 页面长度：hero 0.6 屏 + 三段两卡 + **marquee-row**（27 个扩展名横向滚动，页面唯一 moment）+ 页尾；已建（2026-12-21），perf 0 FAIL
+- 已建结构：hero → 目录树、列表、文件操作（列表 code / 手机文件管理）→ 扩展名 marquee → 预览与编辑（手机深色预览 / md 编辑 code）→ Git 改动与工作目录（diff code / P5 截图）→ 页尾「看安装步骤」
+- 注：marquee 外层必须 `overflow: clip`，否则克隆轨道让页面横向滚动
 
 ### features/（待删除）
 
