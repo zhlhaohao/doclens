@@ -20,6 +20,7 @@
 <link rel="stylesheet" href="assets/system.css">
 <link rel="stylesheet" href="assets/backgrounds/backgrounds.css">
 <link rel="stylesheet" href="assets/layout/layout.css">
+<link rel="stylesheet" href="assets/motion/motion.css">
 <style>
 :root {
   --p-bg: #18191b; --p-surface: #222427; --p-ink: #eff0f1; --p-muted: #9c9ea3;
@@ -38,20 +39,22 @@
 <style>
   /* a plain letter: one column, the README's own headings, code and lists, nothing else */
   main > section.letter { height: auto; min-height: 0 !important; padding-block: var(--padt) var(--s-8); }
-  .letter > .wrap { height: auto !important; max-width: 720px; }
+  main > section.letter > .wrap { height: auto !important; display: block; }
+  .letter__body { max-width: 720px; margin: 0 auto; }
   .letter h1 { font-size: var(--t-h1); margin: 0 0 var(--s-3); }
   .letter .lede { font-size: var(--t-lead); color: var(--muted); margin: 0 0 var(--s-7); }
   .letter h2 { font-size: var(--t-h2); margin: var(--s-8) 0 var(--s-4); padding-top: var(--s-6); border-top: 1px solid var(--line); }
   .letter h2:first-of-type { border-top: 0; padding-top: 0; }
   .letter h3 { font-size: var(--t-lead); font-weight: 500; margin: var(--s-6) 0 var(--s-2); }
   .letter p { margin: 0 0 var(--s-4); line-height: 1.7; }
-  .letter ul { margin: 0 0 var(--s-4) var(--s-5); padding: 0; }
+  .letter ul { margin: 0 0 var(--s-4) 0; padding: 0 0 0 var(--s-5); }
   .letter li { margin: 0 0 var(--s-2); line-height: 1.7; }
   .letter li::marker { color: var(--muted); }
   .letter strong { font-weight: 500; color: var(--ink); }
   .letter code { font: 400 0.92em/1.5 var(--font-mono); background: var(--surface); padding: 1px 6px; border-radius: 4px; }
   .letter pre { margin: 0 0 var(--s-5); padding: var(--s-4) var(--s-5); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); overflow-x: auto; }
   .letter pre code { font: 400 var(--t-body)/1.65 var(--font-mono); background: none; padding: 0; border-radius: 0; display: block; white-space: pre; }
+  @media (max-width: 639px) { .letter pre code { white-space: pre-wrap; word-break: break-all; font-size: var(--t-small); } }
   .letter pre .c { color: var(--muted); }
   .letter a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
   .letter a:hover { text-decoration-thickness: 2px; }
@@ -85,8 +88,8 @@
 
 <main id="top">
   <section class="section letter" aria-labelledby="install-h">
-    <div class="wrap">
-      <h1 id="install-h">安装</h1>
+    <div class="wrap"><div class="letter__body">
+      <h1 id="install-h">安装 doclens</h1>
       <p class="lede">四步：Windows 附加安装、Python 3.13、<code>pip install doclens</code>、快速开始。三个安装包在下面直接下载。</p>
 
       <h2>1. Windows 附加安装（为达到最好效果）</h2>
@@ -135,7 +138,7 @@ cd D:\your-project</code></pre>
       <p>浏览器会自动打开，索引在后台自动构建。</p>
 
       <p class="sig">配置、更新与开发环境见 <a href="https://github.com/zhlhaohao/doclens#配置">README</a>。</p>
-    </div>
+    </div></div>
   </section>
 </main>
 
@@ -170,5 +173,6 @@ cd D:\your-project</code></pre>
 
 <script type="module" src="assets/system.js"></script>
 <script type="module" src="assets/layout/layout.js"></script>
+<script type="module" src="assets/motion/motion.js"></script>
 </body>
 </html>
