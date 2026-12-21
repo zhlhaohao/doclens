@@ -53,7 +53,6 @@
 <script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
 <link rel="modulepreload" href="assets/moments/moments.js">
 <link rel="modulepreload" href="assets/moments/lib.js">
-<link rel="modulepreload" href="assets/moments/letters-assemble/moment.js">
 <script src="assets/backgrounds/backgrounds.js"></script>
 <style>
   /* the app-frame sits on the lit ground so both panes' UI read on one light */
@@ -116,6 +115,9 @@
   @media (max-width: 639px) { .apps__row { flex-direction: column; gap: var(--s-5); } .apps__phone { flex: 0 0 auto; width: 62%; align-self: center; } .apps__phone figcaption { text-align: center; } }
   /* the feature rows take their content's height, not a screen: the next row's heading shows under the current one while reading (the user's rule, 2026-12-21) */
   main > section.feat-row, main > section#local { height: auto; min-height: 0 !important; padding-block: var(--s-8); }
+  /* the statement reads as one more section: the moment's display size (clamp 56-208px) is far larger than the
+     page's own headings and its screen-fill is gone, so the heading takes the section heading size */
+  #local .section-head p { max-width: 52ch; }
   .feat-row--one .grid { align-items: start; }
   main > section.feat-row > .wrap, main > section#local > .wrap { height: auto !important; }
   /* the feature rows: one h2 with a line, then two cards (an h3, a line, a 16:9 illustration at its natural height) */
@@ -131,7 +133,7 @@
 <body>
 <!-- type: software
      deal: hero collage, nav nav-mega, close close-word, footer footer-columns, rhythm surface-pairs, buttons arrow, mark wordmark (the client's own icon), grounds bg-mist (hero)
-     moments: letters-assemble (statement 数据不出本机)
+     moments: none (the page is content-height: a display-type moment would letterbox it; every section reads as one more section)
      effect: none on this page (the hero carries the rebuilt main-UI illustration; the eight feature cards carry illustrations) -->
 
 <header class="nav">
@@ -282,10 +284,12 @@
       </div>
     </div>
   </section>
-  <section class="section" id="local" data-moment="letters-assemble" aria-labelledby="local-h">
+  <section class="section" id="local" aria-labelledby="local-h">
     <div class="wrap">
-      <h2 id="local-h" class="mo-la__type">数据不出本机</h2>
-      <p class="mo-la__sub">索引、会话、记忆、备份、日志全在本地磁盘。检索完全离线，唯一的外联是模型接口，而且它可以指向内网或自建端点。</p>
+      <div class="section-head">
+        <h2 id="local-h">数据不出本机</h2>
+        <p>索引、会话、记忆、备份、日志全在本地磁盘。检索完全离线，唯一的外联是模型接口，而且它可以指向内网或自建端点。</p>
+      </div>
       <ul class="rows" style="margin-top: var(--s-7)">
         <li><span class="rows__name">索引</span><span class="rows__value">一个本机 SQLite 文件</span><p>FTS5/BM25 在文档树上做关键词匹配，无嵌入、无向量库。</p></li>
         <li><span class="rows__name">会话与记忆</span><span class="rows__value">本地磁盘，可整份导出</span><p>每一步留痕；记忆库在本机，可审计、可退役。</p></li>
