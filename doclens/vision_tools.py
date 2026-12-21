@@ -2,10 +2,11 @@
 
 为 AI Agent 提供「看图」能力：把图片交给宿主已配置的视觉模型，换回文字评价。
 
-**为什么不直接让对话模型看图**：planify 的 tool_result 通道只走字符串
+**为什么不让对话模型自己看图**：planify 的 tool_result 通道只走字符串
 （``streaming/runner.py`` 的 ``"content": output_str``），图像内容块进不了
-Agent 上下文。本工具在宿主侧完成「图 → 文字」转换，Agent 读到的是评价文本。
-见 ADR-0073。
+Agent 上下文——用户上传的图片走 image block 能直接看，但模型**主动读磁盘上
+的图片文件**没有通道。本工具在宿主侧完成「图 → 文字」转换，Agent 读到的是
+评价文本。见 ADR-0073（2026-12-21 起全局注册，普通对话与数字员工均可用）。
 
 与 kb_tools / grep_tools 同构：``build_vision_tools`` 返回 ``(tools, handlers)``，
 由 agent_integration 注册。不查索引、不写文件——纯只读工具。

@@ -273,12 +273,14 @@ def test_store_model_and_skill_missing_derived(tmp_path, monkeypatch):
 
 def test_resolve_tools_allow_deny_forbidden():
     tools = [{"name": n} for n in ("read_file", "write_file", "bash", "task", "ask_user_question", "load_skill")]
-    # 空白名单 = 全部已注册 − 禁用，再放行注入型工具（INJECTED_TOOLS）
-    assert er.resolve_tools(tools, [], []) == ["read_file", "write_file", "bash", "load_skill", "inspect_image"]
+    # 空白名单 = 全部已注册 − 禁用。inspect_image 已全局注册（2026-12-21），
+    # 走常规路径；INJECTED_TOOLS 为空，不再额外放行任何名字。
+    assert er.resolve_tools(tools, [], []) == ["read_file", "write_file", "bash", "load_skill"]
     assert er.resolve_tools(tools, ["read_file", "bash", "task"], []) == ["read_file", "bash"]
-    assert er.resolve_tools(tools, [], ["bash", "load_skill"]) == ["read_file", "write_file", "inspect_image"]
-    # 黑名单能单独禁掉注入型工具
-    assert er.resolve_tools(tools, [], ["inspect_image"]) == ["read_file", "write_file", "bash", "load_skill"]
+    assert er.resolve_tools(tools, [], ["bash", "load_skill"]) == ["read_file", "write_file"]
+    # 黑名单照常能禁已注册的 inspect_image
+    tools_v = tools + [{"name": "inspect_image"}]
+    assert er.resolve_tools(tools_v, [], ["inspect_image"]) == ["read_file", "write_file", "bash", "load_skill"]
     assert "load_skill" not in er.FORBIDDEN_TOOLS
 
 
@@ -363,48 +365,53 @@ def test_sum_usage_counts_only_new_input_output():
     assert er.sum_usage([]) == 0 and er.sum_usage([{"junk": 1}, "x"]) == 0
 
 
-def test_inspect_image_is_employee_only():
-    """inspect_image 只给数字员工，普通对话拿不到。
+def test_inspect_image_employee_handler_override():
+    """inspect_image 全局注册后（2026-12-21，ADR-0073 二次修订），员工侧只覆盖 handler。
 
-    它不在全局工具注册（agent_integration 只注册 KB / grep 工具）——主对话
-    的模型本来就能直接看图（用户上传的图片走 image block），绕道视觉模型
-    反而多一次调用、且拿到的是二手转述。故只在员工派活时注入。
+    schema 走 ``runtime.tools`` 常规白名单路径；``build_vision_injection`` 只在
+    ``allowed`` 含它时返回带 artifact_dir 回退的 handler，不再返回 schema。
+    黑名单仍能禁掉。
     """
     runtime_tools = [{"name": n} for n in (
         "read_file", "grep", "glob", "write_file", "bash", "load_skill",
-        "search_kb", "read_document", "file_info", "kb_grep",
+        "search_kb", "read_document", "file_info", "kb_grep", "inspect_image",
     )]
     wd = Path("/k")
     art = Path("/k/wb")
 
-    # 白名单含它 → 注入 schema + handler
+    # 白名单含它 → 覆盖 handler（schema 已在 runtime.tools 里）
     allow = set(er.resolve_tools(runtime_tools, ["read_file", "inspect_image"], []))
-    assert "inspect_image" in allow, "白名单显式要的工具即使全局未注册也要保留"
+    assert "inspect_image" in allow
     tools, handlers = er.build_vision_injection(allow, wd, art)
-    assert [t["name"] for t in tools] == ["inspect_image"]
-    assert list(handlers) == ["inspect_image"]
+    assert tools == [] and list(handlers) == ["inspect_image"]
 
     # 白名单不含 → 拿不到
     other = set(er.resolve_tools(runtime_tools, ["read_file", "write_file"], []))
     assert "inspect_image" not in other
     assert er.build_vision_injection(other, wd, art) == ([], {})
 
-    # 白名单为空（= 全部授权，ADR-0134）→ 注入型工具也在「全部」之内。
-    # 2026-12-15 回归：工蜂 tools_allow=[] 曾拿不到它，评审无法看图，
-    # 编排者用 read_file 读 PNG 撑爆上下文（7861 定时任务 GLM 400）。
+    # 白名单为空（= 全部授权，ADR-0134）→ 已注册工具全在，含 inspect_image
     empty = set(er.resolve_tools(runtime_tools, [], []))
-    assert "inspect_image" in empty, "空白名单 = 能给的都给，必须覆盖注入型工具"
+    assert "inspect_image" in empty, "空白名单 = 能给的都给"
     tools, handlers = er.build_vision_injection(empty, wd, art)
-    assert [t["name"] for t in tools] == ["inspect_image"]
     assert list(handlers) == ["inspect_image"]
 
-    # 黑名单能禁掉注入型工具（白名单非空 / 为空两条路径都要禁得住）
+    # 黑名单能禁掉（白名单非空 / 为空两条路径都要禁得住）
     denied = set(er.resolve_tools(runtime_tools, ["inspect_image"], ["inspect_image"]))
     assert "inspect_image" not in denied
     assert er.build_vision_injection(denied, wd, art) == ([], {})
     denied_empty = set(er.resolve_tools(runtime_tools, [], ["inspect_image"]))
     assert "inspect_image" not in denied_empty
     assert er.build_vision_injection(denied_empty, wd, art) == ([], {})
+
+
+def test_injected_tools_empty_after_global_registration():
+    """INJECTED_TOOLS 已清空：inspect_image 全局注册后不再需要注入放行分支。
+
+    回归守卫：若有人往 INJECTED_TOOLS 回填 inspect_image，员工空白名单会在
+    runtime.tools 之外多出一个名字，``base_tools`` 过滤后 schema 与 handler 错位。
+    """
+    assert "inspect_image" not in er.INJECTED_TOOLS
 
 
 def test_review_result_from_input():

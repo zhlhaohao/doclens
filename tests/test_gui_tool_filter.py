@@ -68,3 +68,78 @@ class TestGuiFilteredTools:
             "处理器侧未同步过滤（半过滤 = 工具不可见但调用面残留）"
         # 未被过滤的工具原样保留
         assert {"bash", "read_file"} <= names
+
+
+class TestInspectImageVisionConfigHotReload:
+    """inspect_image 全局注册（2026-12-21，ADR-0073 二次修订）+ 视觉预设热切换。
+
+    回归起因：handler 闭包捕获装配期的 ``asm.kb_config`` 快照，设置页激活新视觉
+    预设后 ``apply_config`` 只更新对话 provider，inspect_image 仍打启动时的视觉
+    端点（真机：激活 MiniMax 后请求仍发往 GLM 并 429）。
+    """
+
+    def _minimal_agent(self, tmp_path):
+        agent = ai.CortexAgent.__new__(ai.CortexAgent)
+        agent.workdir = tmp_path
+        agent.runtime = None
+        agent._vision_config = None
+        return agent
+
+    @staticmethod
+    def _cfg(model):
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            vision_api_key="k", vision_base_url="u", vision_model=model,
+            vision_protocol="anthropic",
+            planify_protocol="", planify_api_key="k", planify_model_id=model,
+            planify_base_url="u", planify_context_window=None,
+            planify_max_tokens=None, planify_max_tool_rounds=None,
+            planify_thinking_depth=None,
+        )
+
+    def test_apply_config_without_runtime_still_swaps_vision_config(self, tmp_path):
+        """runtime 未装配（早退路径）也要替换——vision 通道不依赖 runtime。"""
+        agent = self._minimal_agent(tmp_path)
+        new = self._cfg("m-new")
+        agent.apply_config(new)
+        assert agent._vision_config is new
+
+    def test_apply_config_with_runtime_swaps_vision_config(self, tmp_path):
+        agent = self._minimal_agent(tmp_path)
+        old, new = self._cfg("m-old"), self._cfg("m-new")
+        agent._vision_config = old
+
+        class _RT:
+            def update_llm_config(self, **kw):
+                self.kw = kw
+
+        agent.runtime = _RT()
+        agent.apply_config(new)
+        assert agent._vision_config is new
+        assert agent.runtime.kw["model_id"] == "m-new", "对话 provider 热更新形态不变"
+
+    def test_inspect_image_handler_reads_live_vision_config(self, tmp_path, monkeypatch):
+        """阶段 5 注册的 handler 必须现读 _vision_config，不是装配期快照。"""
+        from doclens import vision_client as vc
+        from doclens import vision_tools as vt
+
+        agent = self._minimal_agent(tmp_path)
+        agent._vision_config = self._cfg("m-old")
+        seen = {}
+
+        def fake_call_vision(b64, media, prompt, config, *, max_tokens=None):
+            seen["model"] = config.vision_model
+            return "ok"
+
+        monkeypatch.setattr(vc, "call_vision", fake_call_vision)
+        monkeypatch.setattr(vc, "encode_image", lambda p: ("b64", "image/png"))
+        (tmp_path / "a.png").write_bytes(bytes([0x89]) + b"PNG" + bytes([13, 10, 26, 10]))
+
+        def _inspect_image(**kw):
+            return vt.handle_inspect_image(agent.workdir, agent._vision_config, **kw)
+
+        assert "【视觉模型" in _inspect_image(path="a.png", question="q")
+        assert seen["model"] == "m-old"
+        agent.apply_config(self._cfg("m-new"))
+        assert "【视觉模型" in _inspect_image(path="a.png", question="q")
+        assert seen["model"] == "m-new", "热切换后 handler 仍用旧视觉模型"

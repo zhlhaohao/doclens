@@ -115,11 +115,13 @@ SHELL_TOOLS: frozenset[str] = frozenset({"bash", "powershell"})
 #:
 #: 为什么要单列（2026-12-15）：``resolve_tools`` 对空白名单取「全部已注册
 #: 工具」，注入型工具没注册就不在「全部」里——ADR-0134「空白名单 = 能给的
-#: 都给」对它们落空。工蜂（``tools_allow: []``）与评审因此拿不到看图通道，
-#: 评审只能凭 prompt 元数据与像素统计间接判画面内容，编排者转而用
-#: read_file 读 PNG 撑爆上下文（7861 定时任务 GLM 400 [1261]）。
-#: 空白名单时把这张表一并放行；黑名单 / FORBIDDEN_TOOLS 仍照常生效。
-INJECTED_TOOLS: frozenset[str] = frozenset({"inspect_image"})
+#: 都给」对它们落空。空白名单时把这张表一并放行；黑名单 / FORBIDDEN_TOOLS
+#: 仍照常生效。
+#:
+#: 2026-12-21 起为空：唯一的成员 ``inspect_image`` 已改为全局注册（ADR-0073
+#: 二次修订，见 agent_integration 阶段 5）。常量与 resolve_tools 分支保留——
+#: 机制本身仍对将来「只给员工、不给普通对话」的工具有效。
+INJECTED_TOOLS: frozenset[str] = frozenset()
 
 #: doclens 注入的知识库工具（工具目录分组用；定义见 kb_tools.py / grep_tools.py）
 KB_TOOL_NAMES: frozenset[str] = frozenset({"search_kb", "read_document", "file_info", "kb_grep"})
@@ -303,9 +305,8 @@ def resolve_tools(all_tools: list[dict], allow: list[str], deny: list[str]) -> l
     """有效工具名 = (白名单 or 全部) − 黑名单 − 禁用工具（黑名单优先）。
 
     白名单里的名字即使不在 ``all_tools``（= ``runtime.tools``）也保留：
-    有些工具**不在全局注册**、只在员工派活时注入（``inspect_image``，
-    见 :func:`build_vision_injection`）。若按 ``all_tools`` 过滤，白名单
-    写了也拿不到。
+    有些工具**不在全局注册**、只在员工派活时注入（:data:`INJECTED_TOOLS`，
+    2026-12-21 起为空）。若按 ``all_tools`` 过滤，白名单写了也拿不到。
 
     白名单为空（= 全部授权，ADR-0063 / ADR-0134）时，:data:`INJECTED_TOOLS`
     一并放行——「能给的都给」必须覆盖注入型工具，否则它们对通用型员工
@@ -911,24 +912,26 @@ def build_vision_injection(
     workdir: Path,
     artifact_dir: Path,
 ) -> tuple[list[dict], dict[str, Any]]:
-    """数字员工专用的 ``inspect_image`` 注入（工具定义 + handler）。
+    """数字员工的 ``inspect_image`` handler 覆盖（按产物目录解析相对路径）。
 
-    ``inspect_image`` **不进全局工具注册**（``agent_integration`` 只注册 KB /
-    grep 工具）：普通对话的模型本来就能直接看图（用户上传的图片走 image
-    block），绕道视觉模型反而多一次调用、且拿到的是二手转述。故只在员工
-    派活时注入——是否在 ``allowed`` 里由 :func:`resolve_tools` 决定：白名单
-    显式列出、**或白名单为空（= 全部授权，经 :data:`INJECTED_TOOLS` 放行）**
-    时注入；黑名单可禁。
+    ``inspect_image`` 自 2026-12-21 起**全局注册**（``agent_integration`` 阶段 5，
+    ADR-0073 二次修订）：schema 已在 ``runtime.tools`` 里，员工白名单按常规
+    路径就能拿到。本函数只覆盖 **handler**——全局 handler 以 workdir 为唯一
+    根，员工在产物目录里工作时脚本/技能以产物目录为根描述相对路径，需要
+    ``artifact_dir`` 二级回退（与 ``validate_delivery_declaration`` 同口径）。
+
+    是否覆盖由 :func:`resolve_tools` 决定的 ``allowed`` 控制：黑名单可禁。
 
     Returns:
-        ``([schema] | [], {"inspect_image": handler} | {})``——``allowed`` 不含该
-        工具时返回两个空容器，员工与评审都看不到它。
+        ``([], {"inspect_image": handler} | {})``——``allowed`` 不含该工具时返回
+        两个空容器。schema 列表恒为空（已在 runtime.tools 里，保留解包形态）。
     """
     if "inspect_image" not in allowed:
         return [], {}
     from doclens.vision_tools import build_vision_tools
 
-    return build_vision_tools(workdir, artifact_dir=artifact_dir)
+    _, handlers = build_vision_tools(workdir, artifact_dir=artifact_dir)
+    return [], handlers
 
 
 def sum_usage(usages: list[dict]) -> int:
@@ -2053,10 +2056,10 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
     if review_skill:
         skill_names.add(review_skill)
     base_handlers = {k: v for k, v in runtime.tool_handlers.items() if k in allowed}
-    # inspect_image 不在全局注册，只在员工白名单显式列出时注入（见
-    # build_vision_injection）。放在 bind_write_boundary 之前——它是只读
-    # 工具，不参与写入边界。
-    vision_tools, vision_handlers = build_vision_injection(allowed, workdir, artifact_dir)
+    # inspect_image 已全局注册（2026-12-21），这里只按产物目录覆盖 handler（见
+    # build_vision_injection）。放在 bind_write_boundary 之前——它是只读工具，
+    # 不参与写入边界。
+    _, vision_handlers = build_vision_injection(allowed, workdir, artifact_dir)
     base_handlers.update(vision_handlers)
     # 写入边界的根（ADR-0134 把「流程顺序」与「能写哪里」解耦）：
     # - workdir_write：全库可写，任何工作模式下边界都是知识库工作目录；
@@ -2074,8 +2077,6 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         _internal_load_skill_handler(loader, runtime), skill_names,
     )
     base_tools = [t for t in runtime.tools if t.get("name") in allowed]
-    # 员工专用注入的工具 schema（inspect_image 不在 runtime.tools 里）
-    base_tools = base_tools + vision_tools
     if "load_skill" not in allowed:
         base_tools = [t for t in runtime.tools if t.get("name") == "load_skill"] + base_tools
     # 清单只列白名单内的内部技能：用 loader 的 disabled 机制（只影响 descriptions）

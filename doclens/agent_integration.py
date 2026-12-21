@@ -231,6 +231,8 @@ class CortexAgent:
         self.workdir = workdir
         self.loop = None
         self.runtime = None
+        # inspect_image handler 读的视觉配置（阶段 5 赋值；apply_config 热替换）
+        self._vision_config = None
         # 注入宿主已有的 IndexManager（GUI=deps 单例 / CLI/TUI=各自实例），
         # 避免自建第二实例重复跑启动审计（双轮审计 bug，2026-09-11）。
         self.idx = idx_manager
@@ -432,10 +434,24 @@ class CortexAgent:
         )
         register_external_tools(grep_tools, grep_handlers)
 
-        # 视觉审图工具 inspect_image **不在这里注册**（ADR-0073 修订）：它只给
-        # 数字员工用，普通对话不需要也不应看到——主对话的模型本来就能直接
-        # 看图（用户上传的图片走 image block），绕道视觉模型反而多一次调用、
-        # 且拿到的是二手转述。员工侧注入见 employee_runner._build_vision_handlers。
+        # 视觉审图工具 inspect_image 全局注册（ADR-0073 二次修订，2026-12-21）：
+        # 原决策「普通对话不应看到」只对「用户上传的图片」成立（那走 image
+        # block 进上下文）。模型主动读**磁盘上**的图片文件（建官网要参考截图、
+        # 核对产物图）没有别的通道：read_file 拒绝二进制、task 子代理的 LLM
+        # 可能配额用尽。2026-12-21 真机：建 features 页想看 P4/P6 截图，两次
+        # 派子代理均 429 配额耗尽，页面盲建。改走全局注册；员工侧仍按
+        # artifact_dir 覆盖 handler（见 employee_runner.build_vision_injection）。
+        from doclens.vision_tools import INSPECT_IMAGE_TOOL, handle_inspect_image
+
+        # handler 现读 self._vision_config（apply_config 热切换视觉预设时替换）——
+        # 不能闭包捕获 asm.kb_config 快照，否则 inspect_image 一直用启动时的
+        # 视觉模型，设置页切了也不生效（2026-12-21 实证：激活 MiniMax 后仍打 GLM）。
+        self._vision_config = asm.kb_config
+
+        def _inspect_image(**kw):
+            return handle_inspect_image(self.workdir, self._vision_config, **kw)
+
+        register_external_tools([INSPECT_IMAGE_TOOL], {"inspect_image": _inspect_image})
 
         asm.run_subagent = self._make_run_subagent(asm)
 
@@ -658,6 +674,10 @@ class CortexAgent:
         /api/config PUT 500。正确通路是 AgentRuntime.update_llm_config()，
         由 planify 自己负责重建 Provider 并更新 RuntimeConfig 字段。
         """
+        # 视觉预设热切换：inspect_image handler 现读 _vision_config，替换引用即生效。
+        # 先于 runtime 判空——vision 通道不依赖 runtime（vision_client 直接读
+        # config 字段），装配未完成时切预设也要能落下。
+        self._vision_config = config
         if self.runtime is None:
             return
         self.runtime.update_llm_config(
