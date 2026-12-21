@@ -84,8 +84,17 @@
   /* the lit frames hold no page button: their focus ring and links take the ground's ink */
   .hero__art, .app.ui { --action: var(--ground-ink); --action-ink: var(--ground-surface); --ink: var(--ground-ink); --muted: var(--ground-muted); }
   .close__word { line-height: 1; }
-  .hero__art > .ly-piece--main .ui-win__age { display: none; }
-  .hero__art > .ly-piece--main .ui-win__row { grid-template-columns: 24px minmax(0, 1fr) 96px; }
+  /* the hero's picture is a 16:9 illustration: the frame takes its natural height instead of a tall box with letterboxing */
+  /* the hero is as tall as its words and its 16:9 picture: no screen-height stretch, no letterbox */
+  main > section.hero.hero--collage { min-height: 0 !important; height: auto !important; padding-block: var(--padt) var(--s-7); }
+  main > section.hero.hero--collage > .wrap { height: auto !important; grid-template-rows: auto; }
+  .hero--collage .hero__art { height: auto; aspect-ratio: 16 / 9; align-self: start; --ly-cut: 0px; margin-top: 0; background: var(--surface); }
+  .hero--collage .hero__art > .ly-piece--main { left: 0; top: 0; width: 100%; height: 100%; border-radius: var(--r-lg); overflow: hidden; background: #f7f3e9; }
+  .hero--collage .hero__art > .ly-piece--main > img { width: 100%; height: 100%; object-fit: contain; object-position: center; display: block; }
+  .hero--collage .hero__art > .ly-piece--note { left: var(--s-5); bottom: var(--s-5); width: 260px; }
+  .hero--collage .hero__art > .ly-piece--note .ui { width: 260px; }
+  @media (min-width: 1024px) { .hero--collage .hero__grid { align-items: start; } }
+  @media (max-width: 1023px) { .hero--collage .hero__art { aspect-ratio: 1600 / 900; width: 100vw; max-width: none; margin-inline: calc(50% - 50vw); border-radius: 0; } .hero--collage .hero__art > .ly-piece--main { width: 100%; border-radius: 0; } .hero--collage .hero__art > .ly-piece--main > img { object-fit: cover; } }
   @media (max-width: 1023px) { .hero__art > .ly-piece--note { left: var(--s-4); bottom: var(--s-4); width: 270px; } }
   /* the collage h1 at 1024 to 1279: a CJK h1 is wider per character, so the words take six columns there */
   @media (min-width: 1024px) and (max-width: 1279px) { .hero--collage .hero__text { grid-column: 1 / span 6; } .hero--collage .hero__art { grid-column: 8 / -1; } }
@@ -106,7 +115,7 @@
 <!-- type: software
      deal: hero collage, nav nav-mega, close close-word, footer footer-columns, rhythm surface-pairs, buttons arrow, mark wordmark (the client's own icon), grounds bg-mist (hero)
      moments: letters-assemble (statement 数据不出本机)
-     effect: gradient-mesh in the hero's art frame (the one effect); card panels on the lit ground plain -->
+     effect: none on this page (the hero carries the rebuilt main-UI illustration; the eight feature cards carry illustrations) -->
 
 <header class="nav">
   <div class="wrap nav__bar">
@@ -134,37 +143,9 @@
         <div class="btn-row"><a class="btn btn--primary" href="https://github.com/zhlhaohao/doclens">View on GitHub</a><a class="btn btn--secondary" href="install/">看安装步骤</a></div>
         <p class="hero__proof">Python ≥ 3.11 · Apache 2.0 开源</p>
       </div>
-      <div class="hero__art span-6 start-7" data-fx="gradient-mesh" data-fx-seed="11" data-fx-palette='{"bg":"#d9ccb7","surface":"#e9e0d2","ink":"#2a2622","muted":"#5a534a","accent":"#a8794a"}' data-fx-params='{"speed":0.15,"calm":0.2,"calmX":0.45,"calmY":0.95,"tint":0.6,"relief":0.35}' role="img" aria-label="doclens 的搜索结果列表：每条结果锚在一个文件的一个标题或函数上，一张小卡显示知识库问答已给出带出处的答案">
-        <div class="ly-piece ly-piece--main" aria-hidden="true">
-          <div class="ui ui-panel ui-win" data-ui="window">
-            <div class="ui-win__bar">
-              <span class="ui-dots"><i></i><i></i><i></i></span>
-              <span class="ui-win__crumb"><b>doclens</b><i>/</i>知识库<i>/</i><b>搜索</b></span>
-              <span class="ui-spacer"></span>
-              <span class="ui-win__search"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg><span class="ui-win__ph">索引 节点 树</span><span class="ui-kbd">/</span></span>
-            </div>
-            <div class="ui-win__body">
-              <nav class="ui-win__side">
-                <span class="ui-win__nav is-on"><svg class="ui-icon" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3"/></svg>搜索<em>18</em></span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M2.5 9h3l1 1.5h3l1-1.5h3"/><path d="M2.5 9 4 3.5h8L13.5 9v3.5h-11z"/></svg>文件</span>
-                <span class="ui-win__nav"><svg class="ui-icon" viewBox="0 0 16 16"><path d="M3 4h10v7H6l-3 2.5z"/></svg>对话</span>
-                <span class="ui-win__label">范围</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>整个工作目录</span>
-                <span class="ui-win__nav"><span class="ui-win__hash">#</span>docs/</span>
-              </nav>
-              <div class="ui-win__main">
-                <div class="ui-win__cols"><span>文件</span><span>锚点</span><span>类型</span></div>
-                <ul class="ui-win__rows">
-                  <li class="ui-win__row is-sel"><span class="ui-logo"><img width="14" height="14" data-icon="md" src="assets/icons/md.svg" alt=""></span><span class="ui-win__who">README.md</span><span class="ui-win__sub">## Vibe coding</span><span class="ui-win__st is-you">标题</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="python" src="assets/icons/python.svg" alt=""></span><span class="ui-win__who">scoring.py</span><span class="ui-win__sub">def score_pipeline</span><span class="ui-win__st">函数</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="pdf" src="assets/icons/python.svg" alt=""></span><span class="ui-win__who">ADR-0095.pdf</span><span class="ui-win__sub">查询分类 / OR 拼接</span><span class="ui-win__st is-done">章节</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="md" src="assets/icons/md.svg" alt=""></span><span class="ui-win__who">memory.md</span><span class="ui-win__sub">长期记忆纪律</span><span class="ui-win__st">标题</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="python" src="assets/icons/python.svg" alt=""></span><span class="ui-win__who">tree_searcher.py</span><span class="ui-win__sub">class TreeSearcher</span><span class="ui-win__st">类</span></li>
-                  <li class="ui-win__row"><span class="ui-logo"><img width="14" height="14" data-icon="pdf" src="assets/icons/python.svg" alt=""></span><span class="ui-win__who">论文-2610.32813.pdf</span><span class="ui-win__sub">3.2 方法</span><span class="ui-win__st is-done">章节</span></li>
-                </ul>
-              </div>
-            </div>
-          </div>
+      <div class="hero__art span-6 start-7" role="img" aria-label="示意图：按真实主界面重建的助手首页，窄侧栏、欢迎卡、历史会话与底部输入栏；一张小卡显示知识库问答已给出带出处的答案">
+        <div class="ly-piece ly-piece--main pc-shot" aria-hidden="true">
+          <img src="assets/img/feat-web-ui.webp" srcset="assets/img/feat-web-ui-800.webp 800w, assets/img/feat-web-ui.webp 1600w" sizes="(max-width: 639px) 86vw, (max-width: 1023px) 44vw, 42vw" alt="" width="1600" height="900" fetchpriority="high" decoding="async" data-source="illustration" data-subject="主界面重建示意">
         </div>
         <div class="ly-piece ly-piece--note" aria-hidden="true" data-ly-steps="700">
           <div class="ui ui-notify" data-ui="notify">
@@ -217,7 +198,7 @@
           </div>
         </article>
         <article class="span-6 feat">
-          <h3 id="f4-h">Web 界面</h3>
+          <h3 id="f4-h">doclens 的 Web 界面</h3>
           <p>Lit PWA（Meta 设计系统 + Lucide 图标）：浏览器打开即用，电脑手机同一应用。</p>
           <div class="feat__art" role="img" aria-label="示意图：按真实主界面重建的助手首页——窄侧栏三个入口，欢迎卡带两个胶囊与建议问题，历史会话列表，底部输入栏与发送键">
 <img src="assets/img/feat-web-ui.webp" srcset="assets/img/feat-web-ui-800.webp 800w, assets/img/feat-web-ui.webp 1600w" sizes="(max-width: 1023px) 92vw, 628px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="主界面重建示意">

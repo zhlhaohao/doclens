@@ -97,9 +97,9 @@ flowchart TD
 - 目的：= README「功能特性」总览。三秒钟说清「本机跑的个人助理」；每个特性一张示意图，不展开机制、section 内不放按钮；跳转只靠导航、hero 两个按钮和页脚。页尾带 License（Apache 2.0）与联系方式（字段 7）
 - h1：本机个人助理：知识库与 vibe coding（已建）
 - 独有素材：app_icon.svg；P4 主界面一张（hero collage 里的窗口拼贴）；8 张即梦示意图
-- 页面长度：7 屏（hero 1 + 特性 4 + statement 1 + 页尾 1），已建，GATE PASS
+- 页面长度：hero ≈0.6 屏 + 特性 4 屏 + statement 1 + 页尾 1；已建，gate OPEN（见下），perf 0 FAIL
 - **结构规格**（2026-12-21 定）：
-  - hero：collage（h1 + 一句 lead + 「看安装步骤」/「View on GitHub」+ 搜索窗口拼贴 + notify 小卡）
+  - hero：collage 形式但**内容高**（≈524px@1440，不撑满一屏）：h1 + 一句 lead + 「看安装步骤」/「View on GitHub」；右侧 16:9 框放**按 P4 真实主界面重建的示意图**（`assets/img/feat-web-ui.webp`，`object-fit: cover`，框 `aspect-ratio:16/9`，无 data-fx 效果），notify 小卡叠左下（手机隐藏）；1024 以下图全宽出血。下方紧接特性第一屏（标题在首屏内露出）
   - 特性 **四屏，每屏一个 h2 + 一行 lead + 两个 h3 卡**；每张卡 = h3 + 一句说明 + 16:9 示意图（自然高度 628×353，`object-fit: cover`，**不撑满屏高、不上下留空**）；两卡左右并排（span-6 × 2），1024 以下上下堆叠
   - 四屏分组：①搜索与索引（结构感知搜索 / 多格式）②零嵌入与界面（零嵌入 / Web 界面）③助手与监控（内置 AI 个人助手 / 后台监控）④日记与文件（日记 / Web 文件管理）
   - statement「数据不出本机」（letters-assemble 时刻）+ 三行事实（索引 / 会话与记忆 / 遥测）+ 脚注「配置、更新与开发见 README」
@@ -107,7 +107,7 @@ flowchart TD
 - **示意图规程**：涉及真实界面的示意图，先 `inspect_image` 读原图（布局 / 主题色 / 面板占比 / 可见文字），再按读到的结构写 prompt 生成，生成后再 `inspect_image` 核对一遍（结构是否齐、有没有冒出伪文字）——不凭像素取样或想象重建
 - **示意图规格**：即梦文生图，风格统一——近黑底 `#18191b`、米白线 `#eff0f1`、橙 `#ff4a1f`、扁平矢量、无文字、无 UI 外观、16:9；原图 `site/index-assets/`，页面用 `site/assets/img/feat-*.webp`（1600w + 800w srcset，8 张共 ~190 KB）。八张题：结构感知搜索（文档树 + 关键词命中节点）/ 多格式（12 种文件汇入一个解析器）/ 零嵌入（分块-嵌入-向量库打叉 vs 文档树-FTS5 直线）/ Web 界面（**按 P4 真实主界面重建**：先 `inspect_image` 读图，再文生图——窄侧栏三个入口中间橙高亮、欢迎卡带两个胶囊 + 路径 + 建议 chip、历史会话列表、底部输入栏 + 橙发送键；原图 `site/index-assets/A-clean-flat-vector-illustrati-20261221-164805.png`）/ 内置 AI 助手（规划-调工具-读结果循环）/ 后台监控（一个文件变色→对应节点更新）/ 日记（碎片便签→次日成稿）/ 文件管理（目录树-列表-预览三栏）
 - **布局教训**（建其余页时照办）：① 16:9 的图放进竖框会上下留黑边、左边一行字对着一大块空——图保持自然高度，用两列并排装内容，不要为了「一屏一 section」撑高；② 检查器要求一屏只有一个 h2 且在左线——两个并列主题用一个 h2 领两个 h3 卡，不要两个 h2 并排
-- 豁免（3）：中文 h1 压力测试 ×2；「Web 界面」h3 被剥掉中文后判空
+- 豁免（5，上限）：中文 h1 压力测试 ×2；「doclens 的 Web 界面」h3 中文判空；hero 内容高导致的 `screen-short` / `hero-fold`。**gate 状态 OPEN**：kit 的整屏节奏（one-section / section-height / neighbour / hero-screen）以整屏 hero 为前提，hero 改为内容高后这些检查在后续四屏连锁报错——这是用户要求（横图不撑屏、不留空）与 kit 假设的冲突，不是页面缺陷；perf 0 FAIL，布局检查 1440/1024/390 无发现
 
 ### vibe-coding/
 
