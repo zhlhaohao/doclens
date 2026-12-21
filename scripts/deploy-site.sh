@@ -16,7 +16,13 @@ URL="${DEPLOY_URL:-https://www.doclens.com.cn/doclens/}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 
 cd "$ROOT/site"
-EXCLUDE=(--exclude='.taste-skill' --exclude='shots' --exclude='tiles' --exclude='*.log' --exclude='.verify.log')
+EXCLUDE=(--exclude='.taste-skill' --exclude='shots' --exclude='tiles' --exclude='*.log' --exclude='.verify.log' --exclude='site-map.*' --exclude='.site-map.log')
+
+# 站点地图对照：声明（BRIEF.md「站点地图」）与 site/ 实际链接双向一致，否则不上线
+echo "站点地图对照 ..."
+python "$(cygpath -w "$ROOT/scripts/site-map.py")" "$(cygpath -w "$ROOT/site")" --brief "$(cygpath -w "$ROOT/BRIEF.md")" --dot > "$ROOT/site/.site-map.log" || {
+  echo "site-map: 有差异，不上线（见 site/.site-map.log）"; tail -n 30 "$ROOT/site/.site-map.log"; exit 1; }
+echo "  一致"
 
 echo "打包 site/ ..."
 TAR="/tmp/deploy-site-$$.tgz"; rm -f "$TAR"
