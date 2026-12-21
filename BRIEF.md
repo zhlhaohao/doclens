@@ -4,7 +4,8 @@ brand: doclens
 lang: zh-CN + en（双语）
 stack: static
 primary_action: View on GitHub
-pages: [/, features/, compare/, install/, about/]
+pages: [/, vibe-coding/, kb-qa/, files/, install/, config/, update/, dev/, about/]
+page_tree_source: README.md 顶层章节（2026-12-21 定）
 ---
 
 # doclens 官网 — 产品简报
@@ -47,43 +48,95 @@ pages: [/, features/, compare/, install/, about/]
 - 客户自有颜色：待定，由下游发牌
 - 素材清单：logo `doclens/web_v2/static/assets/app_icon.svg`；截图 **17 张，`docs/site-assets/screenshots/`，含桌面主界面 / 文件管理 / AI 编码 / 手机端四组**——其中四组真实截图 11 张：桌面主界面 P4、文件管理 P5、AI 编码 P6 各 1 张 1600×1000；手机端 8 张 828×1792 竖版（P7 助手首页 + 会话聚焦 / P8 会话信息 + 模型配置 / P9 技能管理 + MCP 连接 / P10 文件管理 + 深色预览）；其余 **示意图 6 张**（文件名带「示意 / 示例」，1600×1000 或 1600×600，slides-gen 用即梦生成的插画，非真实 UI：P13 全端可用 / P16 模型随插随换 / P23 slides-gen 产物流程 / P24 内置代码工作台 / P26 知识库取材 / P28 AI 配图示例）。示意图**不得冒充产品界面**（taste-skill `photos.md` 禁 AI 图当 UI），只能放「概念示意」位或不放。桌面截图 1600 宽：够 `app-frame` 1x，retina 2x 要 2880 会糊——hero 大图位放 P4 时 gate 的 `photo-upscale` 可能拦，拦了就降到 screenshot strip（卡片小图够用）。演讲稿主题色 `#1B4F8A` 蓝 + `#E8622D` 橙（仅登记，不是品牌色决定）；安装镜像链接 3 个（Git / PowerShell 7 / Python 3.13）——**README 原文的域名是 `www.doclens.com.cn/doclens_download/files/`，不是 doclens.art（材料写的是 doclens.art，页面以 README 为准）**
 - 站点目录：全部产物在仓库根的 `site/` 下（首页 `site/index.html`，子页 `site/<页>/index.html`），kit 副本在 `site/assets/`，子页各自拷一份
-- **首页是总入口**：首页所有「安装」入口（导航词、下拉菜单、首屏次按钮、「十分钟装好」一屏的主按钮、页尾大按钮、页脚）都链到 `install/`，不再锚到首页自身的 `#install`；首页那屏保留四步摘要 + 「看完整安装指南」+「下载 Python 3.13」两个按钮。子页的 logo 与页脚「首页」回指 `../index.html`。
+- **首页是总入口**：首页只负责跳转，不展开任何子页的内容；子页的 logo 与页脚「首页」回指 `../index.html`。
+- **站点地图四条规则**（2026-12-21 定）：
+  1. **页面层次 = README.md 顶层章节**。README 的每个 `##` 章对应一个页面，页名取章名的英文路径；README 没有的主题不单独成页（对比、数字员工不建页）。
+  2. **一个节点 = 一个独立页面地址**。站点地图里不出现锚点；导航不做下拉，导航词直接链到页。
+  3. **首页只做跳转**。首页 = README「功能特性」总览表：每行一个子页入口，不展开任何子页内容。
+  4. **一页一义**。一个页面只表达一个主题；README 章内的小节（如「配置」下的「数字员工」）留在该页内，不拆页。
 
 ## 已建页面（2026-12-18）
 
 | 页 | 文件 | 状态 |
 |---|---|---|
-| `/` | `site/index.html` | GATE PASS（3 项豁免：中文 h1 压力测试 ×2、line-carries-colour 时刻内缩层） |
-| `install/` | `site/install/index.html` | GATE OPEN 7（rounds 用尽；perf 0 FAIL；开放项见该页报告） |
-| `features/` | `site/features/index.html` | GATE OPEN 3（rounds 用尽；豁免 3：中文 h1、mock 内按钮样式、中文标题名词）；手机端两处段尾留白待修 |
+| `/` | `site/index.html` | GATE PASS，但**仍含 6 展开屏，待改为 README「功能特性」总览式跳转页**（改页档） |
+| `install/` | `site/install/index.html` | 已建；GATE OPEN 7（开放项见该页报告） |
+| `features/` | `site/features/index.html` | 已建但不在 README 层次里，**拆入 vibe-coding/ kb-qa/ files/ 后删除** |
+| `vibe-coding/` `kb-qa/` `files/` `config/` `update/` `dev/` `about/` | 待建 | 见「页面」节 |
+
+## 站点地图
+
+页面层次照 README.md 的顶层章节；每个节点是独立页面，页内小节不进地图。导航条每页相同：logo→/ ｜ Vibe coding ｜ 知识库问答 ｜ 文件管理 ｜ 安装 ｜ 配置 ｜ 更新 ｜ 开发 ｜ 关于 ｜ View on GitHub。
+
+```mermaid
+flowchart TD
+  H["/ 首页<br/>README「功能特性」总览"]
+  H --> V["/vibe-coding/<br/>README「Vibe coding」"]
+  H --> Q["/kb-qa/<br/>README「知识库问答」"]
+  H --> F["/files/<br/>README「文件管理」"]
+  H --> I["/install/<br/>README「安装」"]
+  H --> C["/config/<br/>README「配置」<br/>含数字员工派活"]
+  H --> U["/update/<br/>README「更新」"]
+  H --> D["/dev/<br/>README「开发」"]
+  H --> A["/about/<br/>README「License」「联系方式」"]
+  V -. 页尾 .-> Q
+  Q -. 页尾 .-> I
+```
+
+| 页 | README 章 | 入口 | 出口（导航以外） |
+|---|---|---|---|
+| / | 功能特性 | — | 八个子页（导航 + 总览表每行 + 页脚） |
+| /vibe-coding/ | Vibe coding | / 总览表 | /kb-qa/（页尾） |
+| /kb-qa/ | 知识库问答 | / 总览表 | /install/（页尾） |
+| /files/ | 文件管理 | / 总览表 | — |
+| /install/ | 安装 | / 总览表 | — |
+| /config/ | 配置 | / 总览表 | — |
+| /update/ | 更新 | / 总览表 | — |
+| /dev/ | 开发 | / 总览表 | — |
+| /about/ | License、联系方式 | / 总览表、页脚 | — |
 
 ## 页面
 
 ### /
 
-- 目的：卖品类——三秒钟说清「本机跑的个人助理」，把人送去 GitHub；**同时是全站总入口**，安装等子页都从这里点进去
-- h1：本机个人助理：知识库、vibe coding、数字员工（已建）
-- 独有素材：app_icon.svg；桌面主界面 + 手机端实拍（首页只用了 P4 主界面一张，做导航下拉的菜单卡）
-- 页面长度：完整页（10 屏）
-- 已建结构：hero（collage）→ app-frame（搜索列表 + 带出处文档）→ statement「数据不出本机」→ agent 2×2 → 安装入口屏 → 数字员工（lanes 图）→ 对比（tabs：向量库 RAG / 终端 agent）→ FAQ → close-word + 页脚
+- 目的：= README「功能特性」总览表。三秒钟说清「本机跑的个人助理」，每一行把人送去一个子页；不展开任何子页内容
+- h1：本机个人助理：知识库、vibe coding、数字员工（已建，沿用）
+- 独有素材：app_icon.svg；P4 主界面一张（hero）
+- 页面长度：短页（≤4 屏）
+- 目标结构：hero（h1 + 两个按钮：看安装 / View on GitHub）→ 总览表（README 功能特性 7 行：结构感知搜索 / 多格式 / 零嵌入 / Web UI / 内置 AI 助手 / 后台监控 / 文件管理，每行链到对应页）→ statement「数据不出本机」→ close-word + 页脚
+- **现状与差距**：已建首页有 app-frame、agent 2×2、数字员工、对比、FAQ 五屏展开，违反「首页只做跳转」；待按「改页」档重做，展开内容搬到对应子页
 
-### features/
+### vibe-coding/
 
-- 目的：卖机制——结构感知检索 / harness agent（对话即编程、技能、MCP、记忆）/ 文件管理 / 数字员工，四组各配一个 UI 片段
-- h1：知识库、vibe coding、数字员工，一个网页（已建）
-- 独有素材：11 张真实截图全部用上、每张一次（hero 拼贴 6 张：P4/P6/P7/P8/P9；检索段 P5；文件段 P10 两张；全端段 P8/P9）；示意图 6 张不用
-- 页面长度：完整页（10 屏）
-- 已建结构：hero（triptych 截图拼贴）→ 检索 split → vibe coding app-frame（iris-opens 时刻）→ 技能/MCP/记忆/回退 2×2 → 文件管理 → 数字员工（lanes 图）→ 全端可用 → FAQ → close-word + 页脚
+- 目的：README「Vibe coding」章——harness agent：对话即编程、工具箱、子代理、记忆、任务板、CLAUDE.md、MCP、技能、压缩、缓存、回退、门禁、全端、接力、数据不出本机、模型随插随换
+- h1：待定（下游按首页句式派生，含「vibe coding」）
+- 独有素材：P6 AI 编码实拍、P7/P8 手机端会话与模型配置截图；`diff-review` / `chat` / `window` / `toggles` / `checklist` / `code` 片段；iris-opens 时刻可从 features/ 搬
+- 页面长度：完整页（README 这一章 17 行能力，按 2×2 卡 + app-frame 分组）
+- 来源：features/ 的 agent 段 + agent-cards 段
 
-### compare/
+### kb-qa/
 
-- 目的：卖差异——与「现在用什么」逐项对比：vs 向量库 RAG（嵌入 / 向量库 / 云服务 / 分块）、vs Claude Code（网页形态、全端、数据不出本机、模型随插随换）
-- h1：待定（同上）
-- 独有素材：对比表数据来自字段 3 + 字段 4；首页已有一版 tabs 对比可复用文案
-- 页面长度：短页
+- 目的：README「知识库问答」章——提问、全库搜索、正则 grep、五因子排序、索引更新、启动补扫、文档树、答案带出处
+- h1：待定（含「知识库问答」）
+- 独有素材：P5 文件管理实拍；`window`+`doc` app-frame 可从首页搬；`search` 片段
+- 页面长度：完整页（8 行能力）
+- 来源：首页 app-frame 段 + features/ 检索段
+
+### files/
+
+- 目的：README「文件管理」章——目录树、列表、文件操作、语法高亮、多格式预览、TOC、md 编辑、Git 改动、工作目录
+- h1：待定（含「文件管理」）
+- 独有素材：P10 手机端两张（文件管理 / 深色预览）
+- 页面长度：完整页（9 行能力）
+- 来源：features/ 文件段
+
+### features/（待删除）
+
+- 已建但不在 README 层次里；内容拆入 vibe-coding/ kb-qa/ files/ 后删除目录，删除前把首页导航、页脚、页尾链接都改指向新页
 
 ### install/
 
+- README 章：「安装」（四个 `###` 小节留在本页内，不拆页）
 - 目的：卖上手——**严格按 README「安装」节的四步**：① Windows 附加（Git Bash 一路默认；PowerShell 7 勾选 "Add 'Open Here' context menus to Explorer"）→ ② Python 3.13（≥3.11 且 <3.15；Windows 勾选 "Add python.exe to PATH"；Linux deadsnakes 五行；`python --version` 确认）→ ③ `pip install doclens`（装的是整个应用，无 Docker/数据库）→ ④ **新开终端**（PATH 提示）→ `cd D:\your-project` → `doclens` → `Uvicorn running on 7860`
 - h1：四步装好 doclens，开始 vibe coding（已建）
 - 主操作：`pip install doclens`（本页独有：访客已在安装路上，按钮直接给命令；其余页仍为 View on GitHub）
@@ -91,11 +144,35 @@ pages: [/, features/, compare/, install/, about/]
 - 页面长度：完整页（10 屏）
 - 已建结构：hero（split + 终端）→ 第 1 步两张下载卡 → 第 2 步 Python → statement「一条命令装整个应用」→ 第 3 步 pip → 第 4 步启动 → 厂商表（两屏）→ FAQ → close-word + 页脚
 
+### config/
+
+- README 章：「配置」（含 `###` 小节「数字员工：只在对话里经编排技能派活」，留在本页）
+- 目的：设置页六个分区、模型预设、各厂商接入参数、数字员工派活方式
+- h1：待定（含「配置」）
+- 独有素材：README 配置表的变量（PLANIFY_* / CORTEX_* / JIMENG_* / BAIDU_WEATHER_AK）；五家厂商接入表（可从 install/ 页搬来，install/ 页只留一句「装好后去配置页填模型」）；数字员工派活流程（lanes 图可从首页搬）
+- 页面长度：完整页
+- 注：install/ 页现有的厂商表搬到本页；install/ 只保留四步
+
+### update/
+
+- README 章：「更新」
+- 目的：pip 升级、重启、配置与索引不丢、源码升级（git pull + pip -e + 前端构建）
+- h1：待定（含「更新」）
+- 页面长度：短页
+
+### dev/
+
+- README 章：「开发」
+- 目的：源码开发环境（venv、dev 依赖、本地覆盖 treesearch/planify、Playwright）、日常启动脚本、前端构建与测试、后端测试
+- h1：待定（含「开发」）
+- 页面长度：短页
+
 ### about/
 
-- 目的：卖人——个人维护者、开源协议、联系方式
-- h1：待定（同上）
-- 独有素材：字段 7（维护者与邮箱）；手机号与第二邮箱是否出现待定
+- README 章：「License」「联系方式」
+- 目的：Apache 2.0；维护者 Lianghao（字段 7）；GitHub / PyPI 链接
+- h1：待定（含「关于」或「联系」）
+- 独有素材：字段 7；手机号与第二邮箱是否出现待定
 - 页面长度：短页
 
 ## 下游说明
@@ -109,5 +186,7 @@ pages: [/, features/, compare/, install/, about/]
 - 5 页写完一起跑 `copy-lint.mjs <各页文件>`，看首页标题与各页标题是否共享句式。
 - 双语：每页 zh-CN / en 各一份，主操作两份都写 `View on GitHub`（同词）。
 - 对每页单独说「用 taste-skill 建 <页>」即可起下一页。
+- **建页顺序**：vibe-coding → kb-qa → files → config → update → dev → about，每页过 gate；再按「首页只做跳转」重做首页；最后删 features/ 并部署。中途不要删 features/，线上会有死链。
+- 对比内容（字段 3 / 4）不单独成页：在 vibe-coding/ 和 kb-qa/ 各放一小段「和向量库 RAG / 终端 agent 的差别」，首页总览表「零嵌入」行链到 kb-qa/。
 - **部署**：线上地址 `https://www.doclens.com.cn/doclens/`（腾讯云，nginx `location /doclens/` alias 到 `/home/lianghao/doclens_release/site`）。改完页面跑 `./scripts/deploy-site.sh` 一条命令上传并校验（原子替换、留 3 份备份、不需要 sudo）；用户说「部署官网」即执行它。根路径 `/` 与 `/doclens_download/` 是别的站点，部署脚本不碰。
 - **教训**：批量改 HTML 用脚本时，每处替换必须 `assert`，否则静默漏改会白跑一轮 10 分钟的验收。
