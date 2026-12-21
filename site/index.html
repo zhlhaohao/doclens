@@ -92,15 +92,14 @@
   /* a document tile in the window rows: the file's real mark on a light tile */
   .ui-win__row .ui-logo { width: 24px; height: 24px; border-radius: 6px; background: var(--u-fill-2); display: grid; place-items: center; }
   .ui-win__row .ui-logo img { width: 14px; height: 14px; }
-  /* the feature sections: the words on span-5, the 16:9 illustration on span-6 start-7, top-aligned */
-  .feat .wrap { grid-template-rows: minmax(0, 1fr); align-items: stretch; }
-  .feat .section-head { margin-bottom: 0; }
-  .feat__text { align-self: start; }
-  .feat .section-head p { max-width: 36ch; }
-  .feat__art { --ratio: 0px; position: relative; padding: 0; overflow: hidden; background: #18191b; border-color: var(--line); border-radius: var(--r-lg); align-self: stretch; min-height: 0; }
-  .feat__art > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
-  @media (max-width: 1023px) { .feat .wrap { display: flex; flex-direction: column; gap: var(--s-6); } .feat__art { width: 100%; flex: 1 1 0; min-height: 240px; } }
-  @media (max-width: 639px) { .feat .wrap { min-height: 0; } .feat__art { aspect-ratio: auto; flex: 1 1 0; min-height: 0; } }
+  /* the feature rows: one h2 with a line, then two cards (an h3, a line, a 16:9 illustration at its natural height) */
+  .feat-row .section-head { margin-bottom: var(--s-7); }
+  .feat h3 { margin: 0 0 var(--s-2); font: 500 var(--t-lead)/1.3 var(--font-text); letter-spacing: -0.01em; }
+  .feat > p { margin: 0 0 var(--s-5); max-width: 44ch; }
+  .feat__art { aspect-ratio: 16 / 9; border-radius: var(--r-lg); overflow: hidden; background: #18191b; border: 1px solid var(--line); }
+  .feat__art > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  @media (max-width: 1023px) { .feat-row .grid { display: flex; flex-direction: column; gap: var(--s-7); } .feat { width: 100%; } }
+  @media (max-width: 639px) { .feat-row .grid { gap: var(--s-6); } .feat > p { margin-bottom: var(--s-4); } }
 </style>
 </head>
 <body>
@@ -179,108 +178,99 @@
       </div>
     </div></div>
   </section>
-
-  <section class="section feat" id="f1" aria-labelledby="f1-h">
-    <div class="wrap grid">
-      <div class="span-5 feat__text">
-        <div class="section-head">
-          <h2 id="f1-h">结构感知搜索</h2>
+  <section class="section feat-row" id="search" aria-labelledby="search-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="search-h">搜索与索引</h2>
+        <p>文档先解析成树，再在树上找。</p>
+      </div>
+      <div class="grid">
+        <article class="span-6 feat">
+          <h3 id="f1-h">结构感知搜索</h3>
           <p>结果锚定在文档标题、代码类或函数定义上：不是孤立的行片段。</p>
-        </div>
-      </div>
-      <div class="feat__art span-6 start-7 frame" role="img" aria-label="示意图：一棵文档树：根节点分出标题节点，标题再分出函数节点；左侧三个关键词各有一条细线指向树深处的某个函数，三个被命中的节点亮橙色">
+          <div class="feat__art" role="img" aria-label="示意图：一棵文档树：根节点分出标题节点，标题再分出函数节点；左侧三个关键词各有一条细线指向树深处的某个函数，三个被命中的节点亮橙色">
 <img src="assets/img/feat-search.webp" srcset="assets/img/feat-search-800.webp 800w, assets/img/feat-search.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="结构感知搜索示意">
-      </div>
-    </div>
-  </section>
-  <section class="section feat" id="f2" aria-labelledby="f2-h">
-    <div class="wrap grid">
-      <div class="span-5 feat__text">
-        <div class="section-head">
-          <h2 id="f2-h">多格式</h2>
+          </div>
+        </article>
+        <article class="span-6 feat">
+          <h3 id="f2-h">多格式</h3>
           <p>Markdown、PDF、DOCX、PPTX、Excel、HTML、JSON、CSV、PST 邮件档案、EPUB、图像、代码，统一建索引。</p>
-        </div>
-      </div>
-      <div class="feat__art span-6 start-7 frame" role="img" aria-label="示意图：左侧十二种文件图标围成一圈，各有细线汇入中间一个橙色方块处理器；处理器右侧一条粗线引出一小棵整齐的节点树">
+          <div class="feat__art" role="img" aria-label="示意图：左侧十二种文件图标围成一圈，各有细线汇入中间一个橙色方块处理器；处理器右侧一条粗线引出一小棵整齐的节点树">
 <img src="assets/img/feat-formats.webp" srcset="assets/img/feat-formats-800.webp 800w, assets/img/feat-formats.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="多格式示意">
+          </div>
+        </article>
       </div>
     </div>
   </section>
-  <section class="section feat" id="f3" aria-labelledby="f3-h">
-    <div class="wrap grid">
-      <div class="span-5 feat__text">
-        <div class="section-head">
-          <h2 id="f3-h">零嵌入</h2>
+  <section class="section feat-row" id="index" aria-labelledby="index-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="index-h">零嵌入与界面</h2>
+        <p>没有向量库，也不需要云；界面在浏览器里。</p>
+      </div>
+      <div class="grid">
+        <article class="span-6 feat">
+          <h3 id="f3-h">零嵌入</h3>
           <p>文档树上的 FTS5/BM25：无向量数据库，完全离线。</p>
-        </div>
-      </div>
-      <div class="feat__art span-6 start-7 frame" role="img" aria-label="示意图：左右对比：左半是一份文档被切成等块、再指向一个小立方体、再指向一个数据库圆柱，整条链被一个大的叉划掉；右半是同一份文档画成节点树，一条直线指向一个扁平索引块，右半用橙色描边">
+          <div class="feat__art" role="img" aria-label="示意图：左右对比：左半是一份文档被切成等块、再指向一个小立方体、再指向一个数据库圆柱，整条链被一个大的叉划掉；右半是同一份文档画成节点树，一条直线指向一个扁平索引块，右半用橙色描边">
 <img src="assets/img/feat-no-embed.webp" srcset="assets/img/feat-no-embed-800.webp 800w, assets/img/feat-no-embed.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="零嵌入示意">
-      </div>
-    </div>
-  </section>
-  <section class="section feat" id="f4" aria-labelledby="f4-h">
-    <div class="wrap grid">
-      <div class="span-5 feat__text">
-        <div class="section-head">
-          <h2 id="f4-h">Web 界面</h2>
+          </div>
+        </article>
+        <article class="span-6 feat">
+          <h3 id="f4-h">Web 界面</h3>
           <p>Lit PWA（Meta 设计系统 + Lucide 图标）：浏览器打开即用，电脑手机同一应用。</p>
-        </div>
-      </div>
-      <div class="feat__art span-6 start-7 frame" role="img" aria-label="示意图：一台笔记本和一部手机并排，屏幕上都是同样的三栏抽象布局（左窄、中宽、右窄），手机上三栏改为上下堆叠；两屏之间一条虚线相连，共用的栏边框是橙色">
+          <div class="feat__art" role="img" aria-label="示意图：一台笔记本和一部手机并排，屏幕上都是同样的三栏抽象布局（左窄、中宽、右窄），手机上三栏改为上下堆叠；两屏之间一条虚线相连，共用的栏边框是橙色">
 <img src="assets/img/feat-web-ui.webp" srcset="assets/img/feat-web-ui-800.webp 800w, assets/img/feat-web-ui.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="Web UI示意">
+          </div>
+        </article>
       </div>
     </div>
   </section>
-  <section class="section feat" id="f5" aria-labelledby="f5-h">
-    <div class="wrap grid">
-      <div class="span-5 feat__text">
-        <div class="section-head">
-          <h2 id="f5-h">内置 AI 个人助手</h2>
+  <section class="section feat-row" id="agent" aria-labelledby="agent-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="agent-h">助手与监控</h2>
+        <p>一个 agent 跑完循环，后台盯着文件变化。</p>
+      </div>
+      <div class="grid">
+        <article class="span-6 feat">
+          <h3 id="f5-h">内置 AI 个人助手</h3>
           <p>完整 harness agent（planify）：工具循环、子代理、技能、上下文压缩，同时驱动知识库问答与 vibe coding。</p>
-        </div>
-      </div>
-      <div class="feat__art span-6 start-7 frame" role="img" aria-label="示意图：环形循环图：环上四个节点（规划、扳手、眼睛、循环箭头）由带箭头的环相连；环心一个橙色实心方块带一个火花符号；三个小图标（文件、终端、浏览器）用细线连到扳手节点">
+          <div class="feat__art" role="img" aria-label="示意图：环形循环图：环上四个节点（规划、扳手、眼睛、循环箭头）由带箭头的环相连；环心一个橙色实心方块带一个火花符号；三个小图标（文件、终端、浏览器）用细线连到扳手节点">
 <img src="assets/img/feat-agent.webp" srcset="assets/img/feat-agent-800.webp 800w, assets/img/feat-agent.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="内置 AI 个人助手示意">
-      </div>
-    </div>
-  </section>
-  <section class="section feat" id="f6" aria-labelledby="f6-h">
-    <div class="wrap grid">
-      <div class="span-5 feat__text">
-        <div class="section-head">
-          <h2 id="f6-h">后台监控</h2>
+          </div>
+        </article>
+        <article class="span-6 feat">
+          <h3 id="f6-h">后台监控</h3>
           <p>watchdog 监控文件变化，自动增量重索引，只重建改动过的文档。</p>
-        </div>
-      </div>
-      <div class="feat__art span-6 start-7 frame" role="img" aria-label="示意图：左：一个文件夹树，其中一个文件填成橙色；中：一只眼睛带同心弧线；右：一个由小节点组成的索引网格，其中一个节点是橙色，其余米白；文件到眼睛到节点有细线相连">
+          <div class="feat__art" role="img" aria-label="示意图：左：一个文件夹树，其中一个文件填成橙色；中：一只眼睛带同心弧线；右：一个由小节点组成的索引网格，其中一个节点是橙色，其余米白；文件到眼睛到节点有细线相连">
 <img src="assets/img/feat-watch.webp" srcset="assets/img/feat-watch-800.webp 800w, assets/img/feat-watch.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="后台监控示意">
+          </div>
+        </article>
       </div>
     </div>
   </section>
-  <section class="section feat" id="f7" aria-labelledby="f7-h">
-    <div class="wrap grid">
-      <div class="span-5 feat__text">
-        <div class="section-head">
-          <h2 id="f7-h">日记</h2>
+  <section class="section feat-row" id="daily" aria-labelledby="daily-h">
+    <div class="wrap">
+      <div class="section-head">
+        <h2 id="daily-h">日记与文件</h2>
+        <p>碎片成稿，文件管理不用切回终端。</p>
+      </div>
+      <div class="grid">
+        <article class="span-6 feat">
+          <h3 id="f7-h">日记</h3>
           <p>每日片段 → 次日确定性成稿；图片压缩；天气查询。</p>
-        </div>
-      </div>
-      <div class="feat__art span-6 start-7 frame" role="img" aria-label="示意图：一条横向时间线：左侧三分之二散落着小便签、一个小图片图标和一个小的太阳云朵图标，沿一条线松散排列；一条细箭头通向右侧一张整齐的纸，纸上有几行横线，纸用橙色描边；箭头上方一个小钟面">
+          <div class="feat__art" role="img" aria-label="示意图：一条横向时间线：左侧三分之二散落着小便签、一个小图片图标和一个小的太阳云朵图标，沿一条线松散排列；一条细箭头通向右侧一张整齐的纸，纸上有几行横线，纸用橙色描边；箭头上方一个小钟面">
 <img src="assets/img/feat-diary.webp" srcset="assets/img/feat-diary-800.webp 800w, assets/img/feat-diary.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="日记示意">
-      </div>
-    </div>
-  </section>
-  <section class="section feat" id="f8" aria-labelledby="f8-h">
-    <div class="wrap grid">
-      <div class="span-5 feat__text">
-        <div class="section-head">
-          <h2 id="f8-h">Web 文件管理</h2>
+          </div>
+        </article>
+        <article class="span-6 feat">
+          <h3 id="f8-h">Web 文件管理</h3>
           <p>上传 / 改名 / 移动 / 预览（带 TOC 抽屉），不用切回终端。</p>
-        </div>
-      </div>
-      <div class="feat__art span-6 start-7 frame" role="img" aria-label="示意图：三个竖栏并排：窄的目录树栏（文件夹和文件节点用线相连）、宽的文件列表栏（长短不一的圆角条）、预览栏（一份文档的轮廓）；一个光标从顶边把一个小文件图标拖进列表栏，带虚线轨迹；树里选中的节点和被拖的文件是橙色">
+          <div class="feat__art" role="img" aria-label="示意图：三个竖栏并排：窄的目录树栏（文件夹和文件节点用线相连）、宽的文件列表栏（长短不一的圆角条）、预览栏（一份文档的轮廓）；一个光标从顶边把一个小文件图标拖进列表栏，带虚线轨迹；树里选中的节点和被拖的文件是橙色">
 <img src="assets/img/feat-files.webp" srcset="assets/img/feat-files-800.webp 800w, assets/img/feat-files.webp 1600w" sizes="(max-width: 1023px) 92vw, 1280px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="Web 文件管理示意">
+          </div>
+        </article>
       </div>
     </div>
   </section>
