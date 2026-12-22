@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>doclens: Vibe coding，说需求就动手的 harness agent</title>
-<meta name="description" content="doclens 的个人助手是一个完整的 harness agent：对话即编程，文件与 Shell 工具、长期记忆、Markdown 技能、MCP、改前快照回退、目录外门禁，全部在本机。">
+<title>doclens: 沉浸式编码体验</title>
+<meta name="description" content="与 Codex、Claude Code 对标的 harness agent：自主规划、调工具、读结果、继续迭代。harness 工具箱、长期记忆、技能与 MCP、改前快照回退、安全门禁，全部在本机。">
 <meta property="og:type" content="website">
-<meta property="og:title" content="doclens: Vibe coding，说需求就动手">
-<meta property="og:description" content="一个 harness agent：规划、调工具、读结果、再迭代。改前有快照，目录外先问你。">
+<meta property="og:title" content="doclens: 沉浸式编码体验">
+<meta property="og:description" content="与 Codex、Claude Code 对标的 harness agent，构建在自研 planify 上。">
 <meta property="og:image" content="share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="../assets/img/app_icon.svg" type="image/svg+xml">
@@ -46,23 +46,20 @@
 <script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
 <link rel="modulepreload" href="assets/moments/moments.js">
 <link rel="modulepreload" href="assets/moments/lib.js">
-<link rel="modulepreload" href="assets/moments/liquid-type/moment.js">
+<link rel="modulepreload" href="assets/moments/word-highlight/moment.js">
 <script src="assets/backgrounds/backgrounds.js"></script>
 <style>
-  /* the hero as on the home page: words on the left, a 16:9 picture on the right, content-height */
-  main > section.hero.hero--collage { min-height: 0 !important; height: auto !important; padding-block: var(--padt) var(--s-7); }
-  main > section.hero.hero--collage > .wrap { height: auto !important; grid-template-rows: auto; }
-  .hero--collage .hero__art { height: auto; aspect-ratio: 1200 / 750; align-self: start; --ly-cut: 0px; margin-top: 0; background: transparent; border-radius: 0; overflow: visible; }
-  .hero--collage .hero__art > .ly-piece--main { left: 0; top: 0; width: 100%; height: 100%; border-radius: 0; overflow: hidden; background: #f7f3e9; }
-  .hero--collage .hero__art > .ly-piece--main > img { width: 100%; height: 100%; object-fit: contain; object-position: center; display: block; }
-  .hero--collage .hero__art > .ly-piece--note { display: none; }
-  @media (min-width: 1024px) { .hero--collage .hero__grid { align-items: start; } }
-  @media (max-width: 1023px) {
-    .hero--collage .hero__art { aspect-ratio: 1200 / 750; width: 100vw; max-width: none; margin-inline: calc(50% - 50vw); border-radius: 0; }
-    .hero--collage .hero__art > .ly-piece--main { width: 100%; border-radius: 0; }
-    .hero--collage .hero__art > .ly-piece--main > img { object-fit: cover; }
-  }
-  /* every section takes its content's height (the page's rule), the next heading shows under the current one */
+  /* the film hero: one picture fills the first screen, the words on its dark foot */
+  .hero--film .hero__media { border-radius: var(--r-lg); }
+  .hero--film .hero__media > img { filter: brightness(.86) saturate(.95); }
+  .hero--film .hero__over { background: linear-gradient(transparent 26%, rgba(10, 11, 12, .82) 62%, rgba(10, 11, 12, .95)); }
+  .hero--film .hero__over h1 { font-size: var(--ly-h1); }
+  /* the statement screen: one line that turns word by word */
+  #claim { height: auto; min-height: 0 !important; padding-block: var(--s-8); }
+  #claim > .wrap { height: auto !important; }
+  #claim .mo-wh__text { font-size: clamp(28px, 3.4vw, 46px); line-height: 1.35; max-width: 22ch; margin: 0; }
+  #claim .mo-wh__text strong { color: var(--accent); font-weight: 500; }
+  /* content-height sections */
   main > section.feat-row { height: auto; min-height: 0 !important; padding-block: var(--s-8); }
   main > section.feat-row > .wrap { height: auto !important; }
   .feat-row .section-head { margin-bottom: var(--s-7); }
@@ -70,22 +67,24 @@
   .feat > p { margin: 0 0 var(--s-5); max-width: 44ch; }
   .feat__art { aspect-ratio: 16 / 9; border-radius: var(--r-lg); overflow: hidden; background: #18191b; border: 1px solid var(--line); }
   .feat__art > img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .feat .panel { --p-h: 353px; background: transparent; border: 0; }
-  .feat .panel > .stage { height: 100%; }
-  /* the real phone screenshot in a card: unframed, kept to the card's width */
-  .feat__shot { display: block; width: 100%; height: auto; border-radius: var(--r-lg); }
   .feat__shotbox { aspect-ratio: 16 / 9; border-radius: var(--r-lg); overflow: hidden; background: #18191b; border: 1px solid var(--line); display: grid; place-items: center; }
   .feat__shotbox > img { height: 100%; width: auto; display: block; }
+  .feat .panel { --p-h: 353px; background: transparent; border: 0; }
+  .feat .panel > .stage { height: 100%; }
   @media (max-width: 1023px) { .feat-row .grid { display: flex; flex-direction: column; gap: var(--s-7); } .feat { width: 100%; } }
-  @media (max-width: 639px) { .feat-row .grid { gap: var(--s-6); } .feat > p { margin-bottom: var(--s-4); } .feat .panel { --p-h: 220px; } .feat__shotbox > img { height: 100%; } }
+  @media (max-width: 639px) {
+    .feat-row .grid { gap: var(--s-6); } .feat > p { margin-bottom: var(--s-4); } .feat .panel { --p-h: 220px; }
+    .feat .ui-code__tabs .ui-code__tab:nth-of-type(n+2), .feat .ui-code__chip { display: none; }
+    .feat .ui-code__pre { padding: var(--s-3) var(--s-4); }
+    .feat .ui-code__ln { white-space: pre-wrap; word-break: break-all; font-size: 11px; padding-inline: var(--s-3); }
+  }
   .close__word { line-height: 1; }
 </style>
 </head>
 <body>
 <!-- type: software
-     deal (reused from the home page): palette graphite-safety-orange, type host, nav four words no menus, footer columns, content-height sections
-     hero: words left, the P6 AI-coding screenshot right (unframed, 16:9); moment liquid-type on the h1 only
-     sections: five, each an h2 + a line + two h3 cards (a line + a picture) -->
+     deal (rebuilt 2026-12-22): hero film (one picture fills the first screen, the words on its dark foot);
+     moment word-highlight (the claim's words turn to ink as it crosses the middle); palette/typography/nav/footer reused from the home page -->
 
 <header class="nav">
   <div class="wrap nav__bar">
@@ -105,22 +104,30 @@
 </header>
 
 <main id="top">
-  <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
-    <div class="wrap"><div class="hero-text grid hero__grid">
-      <div class="hero__text span-5">
-        <h1 id="hero-h" data-moment="liquid-type" data-moment-opts='{"strength": 0.7}'>沉浸式编码体验</h1>
-        <p class="hero__lead">与 Codex、Claude Code 对标的 harness agent，构建在自研 planify 上：规划、调工具、读结果、再迭代。</p>
-        <div class="btn-row"><a class="btn btn--primary" href="https://github.com/zhlhaohao/doclens">View on GitHub</a><a class="btn btn--secondary" href="../install/">看安装步骤</a></div>
-      </div>
-      <div class="hero__art span-6 start-7" role="img" aria-label="doclens 桌面端会话的真实截图：agent 的思考过程卡片、一次提交记录、一张生成结果，底部输入框「继续提问…」">
-        <div class="ly-piece ly-piece--main" aria-hidden="true">
-          <img src="assets/img/shot-code.webp" srcset="assets/img/shot-code-sm.webp 600w, assets/img/shot-code.webp 1200w" sizes="(max-width: 1023px) 100vw, 628px" alt="" width="1200" height="750" fetchpriority="high" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话">
+  <section class="hero hero--film" data-enter aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero-text hero__in">
+      <div class="hero__media hero__fill">
+        <img src="assets/img/film-hero.webp" srcset="assets/img/film-hero-sm.webp 900w, assets/img/film-hero.webp 1600w" sizes="100vw" alt="doclens 桌面端会话的真实截图：agent 的思考过程卡片、一次提交记录、一张生成结果，底部输入框「继续提问…」与「发送」" style="--ly-pos: 50% 40%; --ly-pos-phone: 50% 30%" fetchpriority="high" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话">
+        <div class="hero__over">
+          <div>
+            <h1 id="hero-h">沉浸式编码体验</h1>
+            <p class="hero__lead">与 Codex、Claude Code 对标的 harness agent，构建在自研 planify 上：规划、调工具、读结果、再迭代。</p>
+            <div class="btn-row"><a class="btn btn--primary" href="https://github.com/zhlhaohao/doclens">View on GitHub</a><a class="btn btn--secondary" href="../install/">看安装步骤</a></div>
+          </div>
         </div>
       </div>
     </div></div>
   </section>
 
-  <!-- 1. the loop -->
+  <!-- the claim -->
+  <section class="section" id="claim" data-moment="word-highlight" aria-labelledby="claim-h">
+    <div class="wrap">
+      <h2 id="claim-h" class="sr-only">对标</h2>
+      <p class="mo-wh__text">与 <strong>Codex、Claude Code</strong> 对标的 harness agent，就在你的机器上。</p>
+    </div>
+  </section>
+
+  <!-- the loop and the tools -->
   <section class="section feat-row" id="loop" aria-labelledby="loop-h">
     <div class="wrap">
       <div class="section-head">
@@ -161,7 +168,7 @@
     </div>
   </section>
 
-  <!-- 2. memory, skills, mcp -->
+  <!-- memory, skills, mcp -->
   <section class="section feat-row" id="memory" aria-labelledby="memory-h">
     <div class="wrap">
       <div class="section-head">
@@ -212,7 +219,7 @@
     </div>
   </section>
 
-  <!-- 3. snapshots and gates -->
+  <!-- snapshots and gates -->
   <section class="section feat-row" id="safety" aria-labelledby="safety-h">
     <div class="wrap">
       <div class="section-head">
@@ -278,12 +285,12 @@
     </div>
   </section>
 
-  <!-- 4. long sessions, everywhere, models -->
+  <!-- long sessions, everywhere, models -->
   <section class="section feat-row" id="long" aria-labelledby="long-h">
     <div class="wrap">
       <div class="section-head">
         <h2 id="long-h">长会话、全端与模型</h2>
-        <p>模型随插随换：Anthropic 与 OpenAI 兼容双协议，填个地址即用，可指向内网。 每一步留痕；会话可整份导出；自动三份环形备份。</p>
+        <p>模型随插随换：Anthropic 与 OpenAI 兼容双协议，填个地址即用，可指向内网。每一步留痕；会话可整份导出；自动三份环形备份。</p>
       </div>
       <div class="grid">
         <article class="span-6 feat">
@@ -296,7 +303,7 @@
         <article class="span-6 feat">
           <h3 id="c8-h">全端可用与接力</h3>
           <p>LLM 循环在后端，桌面与手机无缝切换；关掉页面任务照跑，回来接管现场。</p>
-          <div class="feat__shotbox" role="img" aria-label="doclens 手机端会话的真实截图：同一会话在手机上完整重排，底部三项导航">
+          <div class="feat__shotbox" role="img" aria-label="手机端会话的真实截图：顶部会话标题与消息数，蓝色消息气泡与白色回复，底部输入框与三项导航">
             <img src="assets/img/shot-m-session.webp" srcset="assets/img/shot-m-session-sm.webp 280w, assets/img/shot-m-session.webp 560w" sizes="164px" alt="" width="560" height="1212" loading="lazy" decoding="async" data-source="client" data-subject="手机端会话聚焦">
           </div>
         </article>
