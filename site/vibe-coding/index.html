@@ -46,19 +46,22 @@
 <script>document.documentElement.classList.add('mo-js');setTimeout(()=>document.documentElement.classList.add('mo-safe'),2500)</script>
 <link rel="modulepreload" href="assets/moments/moments.js">
 <link rel="modulepreload" href="assets/moments/lib.js">
-<link rel="modulepreload" href="assets/moments/word-highlight/moment.js">
+<link rel="modulepreload" href="assets/moments/liquid-type/moment.js">
 <script src="assets/backgrounds/backgrounds.js"></script>
 <style>
-  /* the film hero: one picture fills the first screen, the words on its dark foot */
-  .hero--film .hero__media { border-radius: var(--r-lg); }
-  .hero--film .hero__media > img { filter: brightness(.86) saturate(.95); }
-  .hero--film .hero__over { background: linear-gradient(transparent 26%, rgba(10, 11, 12, .82) 62%, rgba(10, 11, 12, .95)); }
-  .hero--film .hero__over h1 { font-size: var(--ly-h1); }
-  /* the statement screen: one line that turns word by word */
-  #claim { height: auto; min-height: 0 !important; padding-block: var(--s-8); }
-  #claim > .wrap { height: auto !important; }
-  #claim .mo-wh__text { font-size: clamp(28px, 3.4vw, 46px); line-height: 1.35; max-width: 22ch; margin: 0; }
-  #claim .mo-wh__text strong { color: var(--accent); font-weight: 500; }
+  /* the triptych hero: the headline on the left, a collage of three real screens in the middle, the action on the right */
+  main > section.hero.hero--triptych { min-height: 0 !important; height: auto !important; padding-block: var(--padt) var(--s-7); }
+  main > section.hero.hero--triptych > .wrap { height: auto !important; grid-template-rows: auto; }
+  .hero--triptych .hero__grid { align-items: start; }
+  .hero--triptych .ly-collage { height: auto; aspect-ratio: 1200 / 900; align-self: start; --ly-pos: 50% 40%; }
+  .hero--triptych .ly-collage .ly-piece { border-radius: var(--r-md); overflow: hidden; background: #f7f3e9; }
+  .hero--triptych .ly-collage .ly-piece > img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+  .hero--triptych .hero__cta { align-self: start; padding-top: var(--s-4); }
+  @media (max-width: 1023px) {
+    .hero--triptych .hero__grid { display: flex; flex-direction: column; gap: var(--s-6); }
+    .hero--triptych .ly-collage { width: 100%; }
+    .hero--triptych .hero__cta { padding-top: 0; }
+  }
   /* content-height sections */
   main > section.feat-row { height: auto; min-height: 0 !important; padding-block: var(--s-8); }
   main > section.feat-row > .wrap { height: auto !important; }
@@ -83,8 +86,9 @@
 </head>
 <body>
 <!-- type: software
-     deal (rebuilt 2026-12-22): hero film (one picture fills the first screen, the words on its dark foot);
-     moment word-highlight (the claim's words turn to ink as it crosses the middle); palette/typography/nav/footer reused from the home page -->
+     deal (dealt 2026-12-22, no questions asked): hero triptych (headline left, a collage of three real screens in the middle, the action right);
+     moment headline-arrives (the hero's words rise once out of their masks on load, the lead and buttons fade up behind them);
+     palette, typography, nav and footer reused from the home page -->
 
 <header class="nav">
   <div class="wrap nav__bar">
@@ -104,27 +108,36 @@
 </header>
 
 <main id="top">
-  <section class="hero hero--film" data-enter aria-labelledby="hero-h">
-    <div class="wrap"><div class="hero-text hero__in">
-      <div class="hero__media hero__fill">
-        <img src="assets/img/film-hero.webp" srcset="assets/img/film-hero-sm.webp 900w, assets/img/film-hero.webp 1600w" sizes="100vw" alt="doclens 桌面端会话的真实截图：agent 的思考过程卡片、一次提交记录、一张生成结果，底部输入框「继续提问…」与「发送」" style="--ly-pos: 50% 40%; --ly-pos-phone: 50% 30%" fetchpriority="high" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话">
-        <div class="hero__over">
-          <div>
-            <h1 id="hero-h">沉浸式编码体验</h1>
-            <p class="hero__lead">与 Codex、Claude Code 对标的 harness agent，构建在自研 planify 上：规划、调工具、读结果、再迭代。</p>
-            <div class="btn-row"><a class="btn btn--primary" href="https://github.com/zhlhaohao/doclens">View on GitHub</a><a class="btn btn--secondary" href="../install/">看安装步骤</a></div>
-          </div>
+  <section class="hero hero--triptych" data-enter aria-labelledby="hero-h">
+    <div class="wrap"><div class="hero-text grid hero__grid">
+      <div class="span-3">
+        <div class="section-head">
+          <h1 id="hero-h" data-moment="liquid-type" data-moment-opts='{"strength": 0.7}'>沉浸式编码体验</h1>
+          <p class="hero__lead">与 Codex、Claude Code 对标的 harness agent，构建在自研 planify 上：规划、调工具、读结果、再迭代。</p>
+          <p class="t-small muted" style="margin-top: var(--s-4)">改前有快照，目录外先问你，数据不出本机。</p>
         </div>
       </div>
+      <div class="ly-collage span-6 start-4" role="img" aria-label="三张真实界面：桌面端 AI 编码会话、手机端会话聚焦、桌面端文件管理">
+        <div class="ly-collage__set is-on">
+          <div class="ly-piece" style="left: 2%; top: 4%; width: 60%; height: 62%"><img src="assets/img/shot-code.webp" alt="" width="1200" height="750" fetchpriority="high" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话"></div>
+          <div class="ly-piece" style="left: 66%; top: 6%; width: 26%; height: 88%"><img src="assets/img/shot-m-session.webp" alt="" width="560" height="1212" decoding="async" data-source="client" data-subject="手机端会话聚焦"></div>
+          <div class="ly-piece" style="left: 34%; top: 62%; width: 32%; height: 34%"><img src="assets/img/shot-files.webp" alt="" width="1200" height="750" decoding="async" data-source="client" data-subject="桌面端文件管理"></div>
+        </div>
+        <div class="ly-collage__set" aria-hidden="true">
+          <div class="ly-piece" style="left: 4%; top: 6%; width: 58%; height: 60%"><img src="assets/img/feat-agent.webp" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="agent 循环示意"></div>
+          <div class="ly-piece" style="left: 68%; top: 8%; width: 26%; height: 86%"><img src="assets/img/shot-code.webp" alt="" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话"></div>
+          <div class="ly-piece" style="left: 36%; top: 64%; width: 30%; height: 32%"><img src="assets/img/shot-m-session.webp" alt="" width="560" height="1212" loading="lazy" decoding="async" data-source="client" data-subject="手机端会话聚焦"></div>
+        </div>
+        <div class="ly-collage__set" aria-hidden="true">
+          <div class="ly-piece" style="left: 4%; top: 8%; width: 56%; height: 58%"><img src="assets/img/shot-files.webp" alt="" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端文件管理"></div>
+          <div class="ly-piece" style="left: 64%; top: 4%; width: 30%; height: 64%"><img src="assets/img/feat-agent.webp" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="agent 循环示意"></div>
+          <div class="ly-piece" style="left: 36%; top: 60%; width: 32%; height: 36%"><img src="assets/img/shot-code.webp" alt="" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话"></div>
+        </div>
+      </div>
+      <div class="span-3 start-7 hero__cta">
+        <a class="btn btn--primary" href="https://github.com/zhlhaohao/doclens">View on GitHub</a>
+      </div>
     </div></div>
-  </section>
-
-  <!-- the claim -->
-  <section class="section" id="claim" data-moment="word-highlight" aria-labelledby="claim-h">
-    <div class="wrap">
-      <h2 id="claim-h" class="sr-only">对标</h2>
-      <p class="mo-wh__text">与 <strong>Codex、Claude Code</strong> 对标的 harness agent，就在你的机器上。</p>
-    </div>
   </section>
 
   <!-- the loop and the tools -->

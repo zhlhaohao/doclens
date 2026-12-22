@@ -88,7 +88,7 @@ page_tree_source: README.md 顶层章节，取面向用户的三章 + 安装（2
 | `/` | `site/index.html` | 已重做（2026-12-21）：hero + 四屏八特性（h2 领两个 h3 卡，即梦示意图）+ statement + 页尾联系方式，7 屏；GATE PASS（豁免 3）；perf 0 FAIL |
 | `install/` | `site/install/index.html` | 信笺风格，已验收（2026-12-21）；perf 0 FAIL；gate OPEN 17（形态冲突，见页节） |
 | `features/` | `site/features/index.html` | 已建但不在 README 层次里，**拆入 vibe-coding/ kb-qa/ files/ 后删除** |
-| `vibe-coding/` | `site/vibe-coding/index.html` | 重建（2026-12-22）：film hero + word-highlight 定位句 + 四段两卡；**待验收** |
+| `vibe-coding/` | `site/vibe-coding/index.html` | 重建（2026-12-22）：triptych hero + 四段两卡；**待验收** |
 | `kb-qa/` | `site/kb-qa/index.html` | 已建（2026-12-21）：hero + pinned 三步 + 三段两卡；perf 0 FAIL |
 | `files/` | `site/files/index.html` | 已建并验收（2026-12-21）；perf 0 FAIL；gate OPEN 27（形态冲突，见页节） |
 
@@ -160,7 +160,8 @@ flowchart TD
 | 页尾前 | 可审计可带走 | 每一步留痕；会话可整份导出；自动三份环形备份。 | 可审计可带走 |
 
 - 没单独成卡、以**段落引导句**带过（卡片里只放浓缩句）：深度代码库理解（段 1 引导句）、CLAUDE.md 兼容（段 2 引导句）、任务清单跟踪（段 3 引导句）
-- **重建（2026-12-22，用户要求「重建创建」= 完全推倒重来）**：旧页删除重做。发牌重发——hero = **`film`**（一张放大的 P6 AI 编码截图占满首屏，标题「沉浸式编码体验」+ 说明 + 两个按钮压在画面下方的暗色底脚上），moment = **`word-highlight`**（定位句屏：「与 **Codex、Claude Code** 对标的 harness agent，就在你的机器上。」，逐词变亮）。素材：P6（film hero）、P7 手机截图、`feat-agent` 循环示意、`vc-compact` 压缩缓存示意（新生成）、`code` ×2 / `integrations` / `toggles` / `window` 片段。7 屏：film hero 1 + 定位句 1 + 四段两卡 + 页尾。文案沿用本表 11 条；卡片里只有浓缩句，三项补充能力在段落引导句。已建，**待验收**
+- **重建两次（2026-12-22）**：① 第一次发牌 film hero + word-highlight 定位句，用户不满意；② 第二次发牌（用户要求「不要征求我的同意」）——hero = **`triptych`**（左标题说明 / 中三张真实界面拼贴轮换 / 右一个大按钮 View on GitHub），moment = **`liquid-type`**（hero h1，指针划过有水波，software 适配）。素材：P6 AI 编码（拼贴 + 工具箱卡）、P7 手机会话、P5 文件管理、`feat-agent` 循环示意、`vc-compact` 压缩缓存示意（新生成）、`code` ×2 / `integrations` / `toggles` / `window` 片段。6 屏：hero + 四段两卡 + 页尾。文案沿用本表 11 条；卡片里只有浓缩句，三项补充能力在段落引导句。已建，**待验收**
+- 教训：`meta.json` 的 `fits` 是段落类型（hero/statement/section），`pages` 才是页面类型——`headline-arrives` / `lines-rise` 的 pages 不含 software，误用会被 moments check 拒
 
 ### kb-qa/
 
