@@ -216,6 +216,18 @@ def test_trace_falls_back_when_snapshot_missing():
     assert len(tracer.responses) == 1
 
 
+class _FakeRawStream:
+    """模拟 anthropic ``AsyncStream``（SDK 内层：其 ``_iterator`` 的 finally
+    才是 ``await response.aclose()`` 的落点）。"""
+
+    def __init__(self):
+        self._iterator = _FakeIterator([])
+        self.close_calls = 0
+
+    async def close(self):
+        self.close_calls += 1
+
+
 class TestCloseHelper:
     """共享收尾工具（planify.core.llm.stream_close）的边界行为。"""
 
@@ -241,3 +253,170 @@ class TestCloseHelper:
                 raise ValueError("async generator already executing")
 
         asyncio.run(close_sdk_stream_iterator(SimpleNamespace(_iterator=_Busy())))
+
+    def test_nested_raw_stream_iterator_closed(self):
+        """**内层** ``_raw_stream._iterator`` 也必须被关（2026-12-22 修复）。
+
+        只关 SDK 暴露的那一层不够：它内层 ``async for`` 用的生成器不会自动
+        关闭，而**只有更内层的 finally 才会 ``await response.aclose()``**——
+        不关则 httpx2 生成器链悬空留给 GC 终结器，撞上就抛
+        ``ValueError: async generator already executing``。
+        """
+        from planify.core.llm.stream_close import close_sdk_stream_iterator
+
+        raw = _FakeRawStream()
+        stream = SimpleNamespace(_iterator=_FakeIterator([]), _raw_stream=raw)
+        asyncio.run(close_sdk_stream_iterator(stream))
+        assert stream._iterator.closed == 1
+        assert raw._iterator.closed == 1, "内层迭代器未关 → httpx2 链悬挂给 GC"
+
+    def test_nested_layer_missing_is_noop(self):
+        """没有下一层（openai SDK 形态）时不得报错。"""
+        from planify.core.llm.stream_close import close_sdk_stream_iterator
+
+        stream = SimpleNamespace(_iterator=_FakeIterator([]))
+        asyncio.run(close_sdk_stream_iterator(stream))
+        assert stream._iterator.closed == 1
+
+    def test_self_referential_next_layer_skipped(self):
+        """下一层指向自身时不得自激（无限递归）。"""
+        from planify.core.llm.stream_close import close_sdk_stream_iterator
+
+        stream = SimpleNamespace(_iterator=_FakeIterator([]))
+        stream._raw_stream = stream
+        asyncio.run(close_sdk_stream_iterator(stream))
+        assert stream._iterator.closed == 1
+
+
+def _free_port():
+    """取一个空闲端口（避免与 CI/并行测试撞端口）。"""
+    import socket
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+class TestRealSDKChainClosed:
+    """真 SDK 链路的端到端断言（2026-12-22 修复的实测口径）。
+
+    判据不是「mock 的 aclose 被调用了几次」，而是**真 httpx2 生成器链在回合
+    结束时是否还有存活**——悬挂的生成器只能等 GC 终结器收尾，而终结器撞上
+    仍在 await 的链就抛 ``ValueError: async generator already executing``
+    （2026-12-22 生产日志实测 10 次/天）。
+
+    用弱引用采样（强引用会阻止 GC 终结，反而测不出问题）。
+    """
+
+    def _run_chain(self, rounds=3):
+        """跑 N 轮真 SDK 流（本地 SSE 服务），返回存活生成器计数。"""
+        import threading
+        import time
+        import weakref
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        import httpx2
+
+        port = _free_port()
+        msg_start = (
+            b"event: message_start\n"
+            b'data: {"type":"message_start","message":{"id":"m1","type":"message",'
+            b'"role":"assistant","model":"m","content":[],"stop_reason":null,'
+            b'"stop_sequence":null,"usage":{"input_tokens":1,"output_tokens":0}}}\n\n'
+        )
+        delta = (
+            b"event: content_block_delta\n"
+            b'data: {"type":"content_block_delta","index":0,'
+            b'"delta":{"type":"text_delta","text":"hi"}}\n\n'
+        )
+        stop_event = b'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+        # 服务端保持连接开启的闸门
+        hold = threading.Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self):
+                n = int(self.headers.get("content-length", 0))
+                self.rfile.read(n)
+                self.send_response(200)
+                self.send_header("content-type", "text/event-stream")
+                self.send_header("transfer-encoding", "chunked")
+                self.end_headers()
+                for part in (msg_start, delta, stop_event):
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(part), part))
+                    self.wfile.flush()
+                # **关键**：不发送结束 chunk，保持连接开启——客户端的下一次读
+                # 永远 pending（await 悬挂）。真实端点（SSE/流式）在消费方
+                # 提前中断时也是这个状态：响应体未读完，读取挂在 socket 上。
+                hold.wait(30)
+
+            def log_message(self, *a):
+                pass
+
+        srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        srv.daemon_threads = True
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        time.sleep(0.3)
+
+        refs = []
+        orig_raw = httpx2.Response.aiter_raw
+        orig_bytes = httpx2.Response.aiter_bytes
+
+        def aiter_raw(self, *a, **kw):
+            g = orig_raw(self, *a, **kw)
+            refs.append(weakref.ref(g))
+            return g
+
+        def aiter_bytes(self, *a, **kw):
+            g = orig_bytes(self, *a, **kw)
+            refs.append(weakref.ref(g))
+            return g
+
+        httpx2.Response.aiter_raw = aiter_raw
+        httpx2.Response.aiter_bytes = aiter_bytes
+
+        async def run():
+            import contextlib
+
+            from planify.core.llm.anthropic_provider import AnthropicProvider
+
+            prov = AnthropicProvider(
+                api_key="k", base_url=f"http://127.0.0.1:{port}", model="m"
+            )
+            for _ in range(rounds):
+                async with contextlib.aclosing(
+                    prov.astream(
+                        messages=[{"role": "user", "content": "hi"}],
+                        system="",
+                        tools=[],
+                        max_tokens=64,
+                    )
+                ) as stream:
+                    async for _ev in stream:
+                        break
+            await asyncio.sleep(0.2)
+            # **在事件循环内测量**——循环关闭会终结生成器，之后再数就看不出
+            # 「回合结束时是否悬挂」这个关键差异。
+            return sum(1 for r in refs if r() is not None)
+
+        try:
+            alive = asyncio.run(run())
+        finally:
+            httpx2.Response.aiter_raw = orig_raw
+            httpx2.Response.aiter_bytes = orig_bytes
+            hold.set()
+            srv.shutdown()
+
+        total = len(refs)
+        return alive, total
+
+    def test_no_generator_left_alive_for_gc(self):
+        """回合结束后不得有 httpx2 生成器存活（全部已确定性关闭）。"""
+        alive, total = self._run_chain(rounds=3)
+        assert total > 0, "未捕获到生成器（采样失效，测试无意义）"
+        assert alive == 0, (
+            f"回合结束后仍有 {alive}/{total} 个 httpx2 生成器存活 → "
+            "悬挂给 GC 终结器 → 可能抛 'async generator already executing'"
+        )

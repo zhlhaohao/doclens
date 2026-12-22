@@ -92,6 +92,40 @@ env 覆盖 `PLANIFY_LLM_TIMEOUT_{CONNECT,READ,WRITE,POOL}`（:32-37），非法/
 调用点两处：`anthropic_provider.py:305`（finally，注释「必须在 async with 关闭 Response 之前关迭代器」:303-304）、
 `openai_compat_provider.py:500`。
 
+#### 7.1 补记（2026-12-22）：只关一层不够，须逐层下探
+
+**事实**：§7 的修法只关了 SDK 暴露的**第一层**（anthropic 的
+`AsyncMessageStream._iterator`）。但它内层 `async for sse_event in
+self._raw_stream` 用的 `AsyncStream.__aiter__` **生成器**同样**不会被
+`async for` 自动关闭**（Python 语义：`async for` 退出时不关被迭代的生成器），
+而**只有更内层的 finally 才会执行 `await response.aclose()`**。
+
+**后果**：只关第一层时，链路实况是
+
+    L2 AsyncMessageStream._iterator   已关 ✓
+    L0 AsyncStream._iterator          未关 ✗ ← 其 finally 永不执行
+      └ httpx2 的 aiter_bytes / aiter_raw / BoundAsyncStream.__aiter__
+        / AsyncResponseStream.__aiter__ 四个生成器全部悬空
+
+悬空的生成器只能等 **GC 终结器**收尾；终结器若恰在另一协程仍驱动该链时动手，
+就抛 `ValueError: async generator already executing`。该 unraisable 被
+`planify/core/logging_capture.py` 兜底进日志文件（2026-12-22 实测 10 次/天，
+签名与上述 httpx2 生成器一一对应；近两周峰值 2026-12-16 达 96 次/天）。
+
+**修法**：`close_sdk_stream_iterator` 改为**逐层下探**——先关 `stream._iterator`，
+再关 `stream._raw_stream._iterator`（anthropic 的 `AsyncStream._iterator`，
+`cached_property`）。L0 一关，其 finally 里的 `await response.aclose()` 在
+事件循环内跑完，内层 httpx2 链随之解冻并逐层正常退出，全链归零。
+openai SDK 的 `AsyncStream` 无下一层（其 `_iterator` 的 finally 已含
+`response.aclose()`），本层即已到位。
+
+**验证口径**（`tests/test_anthropic_stream_close.py`）：判据不是「mock 的 aclose
+被调了几次」，而是**真 httpx2 生成器链在回合结束时是否还有存活**——
+用弱引用采样（强引用会阻止 GC 终结，反而测不出问题），且**必须在事件循环内
+测量**（循环关闭会终结生成器，之后再数就看不出差异）。
+实测：修复前 6/6 存活（悬挂给 GC），修复后 0 存活（回合内确定性关闭）。
+
+
 ### 8. trace 跟随会话而非 provider，落盘在 yield 之前
 
 - 生命周期：`LLMTracer.create(label, session_key)`——「provider 是进程级单例，tracer 由调用方按需创建，
