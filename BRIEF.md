@@ -140,14 +140,14 @@ flowchart TD
 ### vibe-coding/
 
 - 目的：README「Vibe coding」章——harness agent
-- h1：Vibe coding：说需求就动手（已建）
+- h1：沉浸式编码体验（2026-12-21 改，原「Vibe coding：说需求就动手」；页面待替换）
 - 独有素材：P6 AI 编码实拍（hero 右侧，不加框）；P7 会话聚焦（「全端与接力」卡，16:9 框内 contain）；`feat-agent` 循环示意（复用首页）；`vc-compact` 压缩与缓存示意；`code` ×2 / `integrations` / `toggles` / `window` 片段
 - 页面长度：hero 0.6 屏 + 四段（每段两卡）+ 页尾；已建（2026-12-21），perf 0 FAIL，gate 按首页同一规则 OPEN
 - **文案（2026-12-21 定，以 README 为准；每条 = 标题 + 浓缩 ≤30 字，页面照抄，不改写、不扩写）**：
 
 | 位置 | 标题 | 浓缩（≤30 字） | README 来源行 |
 |---|---|---|---|
-| hero | Vibe coding：说需求就动手 | 与 Codex、Claude Code 对标的 harness agent，构建在自研 planify 上：规划、调工具、读结果、再迭代。 | 首段 + 用户定位 |
+| hero | 沉浸式编码体验 | 与 Codex、Claude Code 对标的 harness agent，构建在自研 planify 上：规划、调工具、读结果、再迭代。 | 首段 + 用户定位 |
 | 卡 1-1 | 对话即编程 | 说需求就动手，每一步轨迹可展开；不是固定的单趟管道。 | 对话即编程 |
 | 卡 1-2 | 工作目录工具箱 | read / write / edit、bash、powershell，长任务后台跑；索引树上 grep / glob。 | 工作目录工具箱 |
 | 卡 2-1 | 长期记忆 | 说「记住这个」当场写入，「不用记了」立即退役；记忆库在本机可审计。 | 长期记忆 |
@@ -216,6 +216,7 @@ flowchart TD
 | 2026-12-21 | vibe-coding/ | 「将 vibe-coding/ 页面的文案明确下来，以readme为准，标题+浓缩的内容（30字）」 | 事实（页节文案） | vibe-coding 节新增文案表：11 条标题 + ≤30 字浓缩，每条标 README 来源行；页面待替换 |
 | 2026-12-21 | vibe-coding/ | 「将 vibe-coding/ 页面的文案明确下来，以readme为准，标题+浓缩的内容（30字）」 | 事实（页节文案） | vibe-coding 节新增文案表：11 条标题 + ≤30 字浓缩，每条标 README 来源行；页面待替换 |
 | 2026-12-21 | vibe-coding/ | 「hero要说明是与codex、claude code对标的产品」 | 事实（定位） | hero 浓缩句加「与 Codex、Claude Code 对标」；README 无此句，以用户为准 |
+| 2026-12-21 | vibe-coding/ | 「Vibe coding：说需求就动手 改成 沉浸式编码体验」 | 事实（页节文案） | h1 与 hero 行改为「沉浸式编码体验」；页面待替换 |
 
 ## 下游说明
 
