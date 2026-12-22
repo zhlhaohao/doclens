@@ -51,6 +51,7 @@
 <style>
   /* the triptych hero: the headline on the left, a slide show of real screens in the middle, the action on the right */
   main > section.hero.hero--triptych { min-height: 0 !important; height: auto !important; padding-block: var(--padt) var(--s-7); }
+  @media (max-width: 639px) { main > section.hero.hero--triptych { padding-bottom: var(--s-8); } }
   main > section.hero.hero--triptych > .wrap { height: auto !important; grid-template-rows: auto; }
   .hero--triptych .hero__grid { align-items: start; }
   .hero--triptych .hero__cta { align-self: start; padding-top: var(--s-4); }
@@ -62,7 +63,6 @@
   .hero-slide__item { position: relative; flex: 0 0 100%; margin: 0; pointer-events: none; }
   .hero-slide__item.is-on { pointer-events: auto; }
   .hero-slide__item > img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
-  .hero-slide__item > figcaption { position: absolute; left: 0; right: 0; bottom: 0; margin: 0; padding: var(--s-5) var(--s-5) var(--s-4); font-size: var(--t-small); color: var(--ink); background: linear-gradient(transparent, rgba(10, 11, 12, .78)); }
   .hero-slide__dots { display: flex; gap: var(--s-2); justify-content: center; margin-top: var(--s-4); }
   .hero-slide__dot { width: 32px; height: 24px; padding: 0; border: 0; background: transparent; cursor: pointer; position: relative; }
   .hero-slide__dot::before { content: ""; position: absolute; left: 4px; right: 4px; top: 10px; height: 2px; border-radius: 2px; background: var(--line); transition: background .3s; }
@@ -133,10 +133,10 @@
       <div class="hero-slide span-6 start-4" role="group" aria-roledescription="轮播" aria-label="doclens 的界面">
         <div class="hero-slide__track">
         <div class="hero-slide__rail">
-          <figure class="hero-slide__item is-on"><img src="assets/img/shot-code.webp" srcset="assets/img/shot-code-xs.webp 440w, assets/img/shot-code-sm.webp 600w, assets/img/shot-code.webp 1200w" sizes="(max-width: 1023px) 92vw, 44vw" alt="doclens 桌面端 AI 编码会话：思考过程卡片、提交记录、生成结果" width="1200" height="750" fetchpriority="high" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话"><figcaption>桌面端：对话即编程</figcaption></figure>
-          <figure class="hero-slide__item"><img src="assets/img/feat-agent.webp" srcset="assets/img/feat-agent-800.webp 800w, assets/img/feat-agent.webp 1600w" sizes="(max-width: 1023px) 92vw, 44vw" alt="示意图：规划、调工具、读结果的循环" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="agent 循环示意"><figcaption>一个循环，每一步可展开</figcaption></figure>
-          <figure class="hero-slide__item"><img src="assets/img/shot-files.webp" srcset="assets/img/shot-files-xs.webp 440w, assets/img/shot-files-sm.webp 600w, assets/img/shot-files.webp 1200w" sizes="(max-width: 1023px) 92vw, 44vw" alt="doclens 桌面端文件管理：目录树、文件列表、预览" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端文件管理"><figcaption>harness 工具箱</figcaption></figure>
-          <figure class="hero-slide__item"><img src="assets/img/shot-m-session.webp" srcset="assets/img/shot-m-session-xs.webp 200w, assets/img/shot-m-session-sm.webp 280w, assets/img/shot-m-session.webp 560w" sizes="(max-width: 1023px) 92vw, 44vw" alt="doclens 手机端会话：同一会话完整重排" width="560" height="1212" loading="lazy" decoding="async" data-source="client" data-subject="手机端会话聚焦"><figcaption>手机端：无缝切换</figcaption></figure>
+          <figure class="hero-slide__item is-on"><img src="assets/img/shot-code.webp" srcset="assets/img/shot-code-xs.webp 440w, assets/img/shot-code-sm.webp 600w, assets/img/shot-code.webp 1200w" sizes="(max-width: 1023px) 92vw, 44vw" alt="doclens 桌面端 AI 编码会话：思考过程卡片、提交记录、生成结果" width="1200" height="750" fetchpriority="high" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话"></figure>
+          <figure class="hero-slide__item"><img src="assets/img/feat-agent.webp" srcset="assets/img/feat-agent-800.webp 800w, assets/img/feat-agent.webp 1600w" sizes="(max-width: 1023px) 92vw, 44vw" alt="示意图：规划、调工具、读结果的循环" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="agent 循环示意"></figure>
+          <figure class="hero-slide__item"><img src="assets/img/shot-files.webp" srcset="assets/img/shot-files-xs.webp 440w, assets/img/shot-files-sm.webp 600w, assets/img/shot-files.webp 1200w" sizes="(max-width: 1023px) 92vw, 44vw" alt="doclens 桌面端文件管理：目录树、文件列表、预览" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端文件管理"></figure>
+          <figure class="hero-slide__item"><img src="assets/img/shot-m-session.webp" srcset="assets/img/shot-m-session-xs.webp 200w, assets/img/shot-m-session-sm.webp 280w, assets/img/shot-m-session.webp 560w" sizes="(max-width: 1023px) 92vw, 44vw" alt="doclens 手机端会话：同一会话完整重排" width="560" height="1212" loading="lazy" decoding="async" data-source="client" data-subject="手机端会话聚焦"></figure>
         </div>
         </div>
         <div class="hero-slide__dots" role="tablist" aria-label="选择画面">
