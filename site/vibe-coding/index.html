@@ -57,6 +57,7 @@
   .hero--triptych .ly-collage .ly-piece { border-radius: var(--r-md); overflow: hidden; background: #f7f3e9; }
   .hero--triptych .ly-collage .ly-piece > img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
   .hero--triptych .hero__cta { align-self: start; padding-top: var(--s-4); }
+  .hero--triptych .hero__cta .btn { height: 44px; padding-inline: var(--s-5); font-size: var(--t-body); }
   @media (max-width: 1023px) {
     .hero--triptych .hero__grid { display: flex; flex-direction: column; gap: var(--s-6); }
     .hero--triptych .ly-collage { width: 100%; }
@@ -73,6 +74,7 @@
   .feat__shotbox { aspect-ratio: 16 / 9; border-radius: var(--r-lg); overflow: hidden; background: #18191b; border: 1px solid var(--line); display: grid; place-items: center; }
   .feat__shotbox > img { height: 100%; width: auto; display: block; }
   .feat .panel { --p-h: 353px; background: transparent; border: 0; }
+  .feat .ui-win__sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .feat .panel > .stage { height: 100%; }
   @media (max-width: 1023px) { .feat-row .grid { display: flex; flex-direction: column; gap: var(--s-7); } .feat { width: 100%; } }
   @media (max-width: 639px) {
@@ -80,6 +82,7 @@
     .feat .ui-code__tabs .ui-code__tab:nth-of-type(n+2), .feat .ui-code__chip { display: none; }
     .feat .ui-code__pre { padding: var(--s-3) var(--s-4); }
     .feat .ui-code__ln { white-space: pre-wrap; word-break: break-all; font-size: 11px; padding-inline: var(--s-3); }
+    .feat .ui-code__hint { white-space: normal; line-height: 1.4; }
   }
   .close__word { line-height: 1; }
 </style>
@@ -119,19 +122,19 @@
       </div>
       <div class="ly-collage span-6 start-4" role="img" aria-label="三张真实界面：桌面端 AI 编码会话、手机端会话聚焦、桌面端文件管理">
         <div class="ly-collage__set is-on">
-          <div class="ly-piece" style="left: 2%; top: 4%; width: 60%; height: 62%"><img src="assets/img/shot-code.webp" alt="" width="1200" height="750" fetchpriority="high" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话"></div>
-          <div class="ly-piece" style="left: 66%; top: 6%; width: 26%; height: 88%"><img src="assets/img/shot-m-session.webp" alt="" width="560" height="1212" decoding="async" data-source="client" data-subject="手机端会话聚焦"></div>
-          <div class="ly-piece" style="left: 34%; top: 62%; width: 32%; height: 34%"><img src="assets/img/shot-files.webp" alt="" width="1200" height="750" decoding="async" data-source="client" data-subject="桌面端文件管理"></div>
+          <div class="ly-piece" style="left: 2%; top: 4%; width: 60%; height: 62%"><img src="assets/img/shot-code-sm.webp" srcset="assets/img/shot-code-xs.webp 440w, assets/img/shot-code-sm.webp 600w, assets/img/shot-code.webp 1200w" sizes="(max-width: 1023px) 60vw, 28vw" alt="" width="1200" height="750" fetchpriority="high" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话"></div>
+          <div class="ly-piece" style="left: 66%; top: 6%; width: 26%; height: 88%"><img src="assets/img/shot-m-session-sm.webp" srcset="assets/img/shot-m-session-xs.webp 200w, assets/img/shot-m-session-sm.webp 280w, assets/img/shot-m-session.webp 560w" sizes="(max-width: 1023px) 26vw, 12vw" alt="" width="560" height="1212" decoding="async" data-source="client" data-subject="手机端会话聚焦"></div>
+          <div class="ly-piece" style="left: 34%; top: 62%; width: 32%; height: 34%"><img src="assets/img/shot-files-sm.webp" srcset="assets/img/shot-files-xs.webp 440w, assets/img/shot-files-sm.webp 600w, assets/img/shot-files.webp 1200w" sizes="(max-width: 1023px) 32vw, 15vw" alt="" width="1200" height="750" decoding="async" data-source="client" data-subject="桌面端文件管理"></div>
         </div>
         <div class="ly-collage__set" aria-hidden="true">
           <div class="ly-piece" style="left: 4%; top: 6%; width: 58%; height: 60%"><img src="assets/img/feat-agent.webp" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="agent 循环示意"></div>
-          <div class="ly-piece" style="left: 68%; top: 8%; width: 26%; height: 86%"><img src="assets/img/shot-code.webp" alt="" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话"></div>
-          <div class="ly-piece" style="left: 36%; top: 64%; width: 30%; height: 32%"><img src="assets/img/shot-m-session.webp" alt="" width="560" height="1212" loading="lazy" decoding="async" data-source="client" data-subject="手机端会话聚焦"></div>
+          <div class="ly-piece" style="left: 68%; top: 8%; width: 26%; height: 86%"><img src="assets/img/shot-code-sm.webp" srcset="assets/img/shot-code-xs.webp 440w, assets/img/shot-code-sm.webp 600w, assets/img/shot-code.webp 1200w" sizes="(max-width: 1023px) 60vw, 28vw" alt="" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话"></div>
+          <div class="ly-piece" style="left: 36%; top: 64%; width: 30%; height: 32%"><img src="assets/img/shot-m-session-sm.webp" srcset="assets/img/shot-m-session-xs.webp 200w, assets/img/shot-m-session-sm.webp 280w, assets/img/shot-m-session.webp 560w" sizes="(max-width: 1023px) 26vw, 12vw" alt="" width="560" height="1212" loading="lazy" decoding="async" data-source="client" data-subject="手机端会话聚焦"></div>
         </div>
         <div class="ly-collage__set" aria-hidden="true">
-          <div class="ly-piece" style="left: 4%; top: 8%; width: 56%; height: 58%"><img src="assets/img/shot-files.webp" alt="" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端文件管理"></div>
+          <div class="ly-piece" style="left: 4%; top: 8%; width: 56%; height: 58%"><img src="assets/img/shot-files-sm.webp" srcset="assets/img/shot-files-xs.webp 440w, assets/img/shot-files-sm.webp 600w, assets/img/shot-files.webp 1200w" sizes="(max-width: 1023px) 32vw, 15vw" alt="" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端文件管理"></div>
           <div class="ly-piece" style="left: 64%; top: 4%; width: 30%; height: 64%"><img src="assets/img/feat-agent.webp" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="agent 循环示意"></div>
-          <div class="ly-piece" style="left: 36%; top: 60%; width: 32%; height: 36%"><img src="assets/img/shot-code.webp" alt="" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话"></div>
+          <div class="ly-piece" style="left: 36%; top: 60%; width: 32%; height: 36%"><img src="assets/img/shot-code-sm.webp" srcset="assets/img/shot-code-xs.webp 440w, assets/img/shot-code-sm.webp 600w, assets/img/shot-code.webp 1200w" sizes="(max-width: 1023px) 60vw, 28vw" alt="" width="1200" height="750" loading="lazy" decoding="async" data-source="client" data-subject="桌面端 AI 编码会话"></div>
         </div>
       </div>
       <div class="span-3 start-7 hero__cta">
@@ -284,7 +287,7 @@
                   <div class="ui-win__main">
                     <div class="ui-win__cols"><span>工具</span><span>路径</span></div>
                     <ul class="ui-win__rows">
-                      <li class="ui-win__row is-sel"><span class="ui-logo"><img data-icon="md" src="assets/icons/md.svg" alt="" width="14" height="14" loading="lazy" decoding="async"></span><span class="ui-win__who">write_file</span><span class="ui-win__sub">C:\Users\Lianghao\.doclens\memory\feedback.md</span><span class="ui-win__st is-you">目录外</span></li>
+                      <li class="ui-win__row is-sel"><span class="ui-logo"><img data-icon="md" src="assets/icons/md.svg" alt="" width="14" height="14" loading="lazy" decoding="async"></span><span class="ui-win__who">write_file</span><span class="ui-win__sub">~/.doclens/memory/feedback.md</span><span class="ui-win__st is-you">目录外</span></li>
                       <li class="ui-win__row"><span class="ui-logo"><img data-icon="md" src="assets/icons/md.svg" alt="" width="14" height="14" loading="lazy" decoding="async"></span><span class="ui-win__who">edit_file</span><span class="ui-win__sub">docs/adr/ADR-0090.md</span><span class="ui-win__st is-done">目录内</span></li>
                       <li class="ui-win__row"><span class="ui-logo"><img data-icon="md" src="assets/icons/md.svg" alt="" width="14" height="14" loading="lazy" decoding="async"></span><span class="ui-win__who">bash</span><span class="ui-win__sub">pip install -U doclens</span><span class="ui-win__st is-done">目录内</span></li>
                     </ul>
