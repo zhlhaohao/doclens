@@ -52,13 +52,13 @@
   /* the hero as on the home page: words on the left, a 16:9 picture on the right, content-height */
   main > section.hero.hero--collage { min-height: 0 !important; height: auto !important; padding-block: var(--padt) var(--s-7); }
   main > section.hero.hero--collage > .wrap { height: auto !important; grid-template-rows: auto; }
-  .hero--collage .hero__art { height: auto; aspect-ratio: 16 / 9; align-self: start; --ly-cut: 0px; margin-top: 0; background: transparent; border-radius: 0; overflow: visible; }
+  .hero--collage .hero__art { height: auto; aspect-ratio: 1200 / 750; align-self: start; --ly-cut: 0px; margin-top: 0; background: transparent; border-radius: 0; overflow: visible; }
   .hero--collage .hero__art > .ly-piece--main { left: 0; top: 0; width: 100%; height: 100%; border-radius: 0; overflow: hidden; background: #f7f3e9; }
-  .hero--collage .hero__art > .ly-piece--main > img { width: 100%; height: 100%; object-fit: cover; object-position: center top; display: block; }
+  .hero--collage .hero__art > .ly-piece--main > img { width: 100%; height: 100%; object-fit: contain; object-position: center; display: block; }
   .hero--collage .hero__art > .ly-piece--note { display: none; }
   @media (min-width: 1024px) { .hero--collage .hero__grid { align-items: start; } }
   @media (max-width: 1023px) {
-    .hero--collage .hero__art { aspect-ratio: 1600 / 900; width: 100vw; max-width: none; margin-inline: calc(50% - 50vw); border-radius: 0; }
+    .hero--collage .hero__art { aspect-ratio: 1200 / 750; width: 100vw; max-width: none; margin-inline: calc(50% - 50vw); border-radius: 0; }
     .hero--collage .hero__art > .ly-piece--main { width: 100%; border-radius: 0; }
     .hero--collage .hero__art > .ly-piece--main > img { object-fit: cover; }
   }
@@ -108,8 +108,8 @@
   <section class="hero hero--collage" data-enter aria-labelledby="hero-h">
     <div class="wrap"><div class="hero-text grid hero__grid">
       <div class="hero__text span-5">
-        <h1 id="hero-h" data-moment="liquid-type" data-moment-opts='{"strength": 0.7}'>Vibe coding：说需求就动手</h1>
-        <p class="hero__lead">一个完整的 harness agent，构建在本仓库自研的 planify 上：规划、调工具、读结果、再迭代。改前有快照，目录外先问你。</p>
+        <h1 id="hero-h" data-moment="liquid-type" data-moment-opts='{"strength": 0.7}'>沉浸式编码体验</h1>
+        <p class="hero__lead">与 Codex、Claude Code 对标的 harness agent，构建在自研 planify 上：规划、调工具、读结果、再迭代。</p>
         <div class="btn-row"><a class="btn btn--primary" href="https://github.com/zhlhaohao/doclens">View on GitHub</a><a class="btn btn--secondary" href="../install/">看安装步骤</a></div>
       </div>
       <div class="hero__art span-6 start-7" role="img" aria-label="doclens 桌面端会话的真实截图：agent 的思考过程卡片、一次提交记录、一张生成结果，底部输入框「继续提问…」">
@@ -125,19 +125,19 @@
     <div class="wrap">
       <div class="section-head">
         <h2 id="loop-h">对话即编程</h2>
-        <p>不是固定的单趟管道：agent 自主规划、调用工具、读取结果、继续迭代，检索、编辑、跑构建、汇报全程可见。</p>
+        <p>自主规划、调工具、读结果、继续迭代；每一步轨迹可展开，全程可见。</p>
       </div>
       <div class="grid">
         <article class="span-6 feat">
-          <h3 id="c1-h">一个循环，每一步可展开</h3>
-          <p>结构感知索引把结果锚在标题、类、函数上，子代理并发精读大文件，大文档问答不撑爆上下文。</p>
+          <h3 id="c1-h">对话即编程</h3>
+          <p>自主规划、调工具、读结果、继续迭代；每一步轨迹可展开，全程可见。结构感知索引把结果锚在标题、类、函数上，子代理并发精读大文件，不撑爆上下文。</p>
           <div class="feat__art" role="img" aria-label="示意图：一个环形循环——规划、调工具、读结果、再规划；环心是 agent，文件、终端、浏览器三个工具连在调工具节点上">
 <img src="assets/img/feat-agent.webp" srcset="assets/img/feat-agent-800.webp 800w, assets/img/feat-agent.webp 1600w" sizes="(max-width: 1023px) 92vw, 628px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="agent 循环示意">
           </div>
         </article>
         <article class="span-6 feat">
-          <h3 id="c2-h">工作目录工具箱</h3>
-          <p><code>read_file</code> / <code>write_file</code> / <code>edit_file</code>（old_text 必须唯一，改不会落错地方）；<code>bash</code> 与 <code>powershell</code>，长任务 <code>background_run</code>；索引树上的 <code>grep</code> / <code>glob</code> / <code>search_kb</code>。任务板 <code>task_create</code> / <code>task_update</code> 跨轮存活，多步重构不丢进度。</p>
+          <h3 id="c2-h">harness 工具箱</h3>
+          <p>read / write / edit、bash、powershell，长任务后台跑；索引树上 grep / glob。<code>edit_file</code> 要求 old_text 唯一，改不会落错地方；任务板 <code>task_create</code> / <code>task_update</code> 跨轮存活，多步重构不丢进度。</p>
           <div class="panel">
             <div class="stage stage--fade-br"><div class="at-corner fit" style="--fit-max:560px;--ax:24px;--ay:24px;--ay-sm:16px">
               <div class="ui ui-panel ui-code" data-ui="code" data-ui-still>
@@ -166,12 +166,12 @@
     <div class="wrap">
       <div class="section-head">
         <h2 id="memory-h">记忆、技能与 MCP</h2>
-        <p>偏好和纠错跨对话生效；一份 Markdown 就是一本领域手册；工具即插即用。</p>
+        <p>记忆、技能与 MCP 都兼容社区现成的东西，拿来就用。</p>
       </div>
       <div class="grid">
         <article class="span-6 feat">
-          <h3 id="c3-h">长期记忆 + CLAUDE.md</h3>
-          <p>说「记住这个」当场写入，「不用记了」立即退役；知识库根的 <code>CLAUDE.md</code> / <code>AGENTS.md</code> 自动注入每轮 system prompt，团队规范一字不改直接用。</p>
+          <h3 id="c3-h">长期记忆</h3>
+          <p>说「记住这个」当场写入，「不用记了」立即退役；记忆库在本机可审计。知识库根的 <code>CLAUDE.md</code> / <code>AGENTS.md</code> 自动注入每轮，团队规范一字不改直接用。</p>
           <div class="panel">
             <div class="stage stage--fade-br"><div class="at-corner fit" style="--fit-max:560px;--ax:24px;--ay:24px;--ay-sm:16px">
               <div class="ui ui-panel ui-code" data-ui="code" data-ui-still>
@@ -193,7 +193,7 @@
         </article>
         <article class="span-6 feat">
           <h3 id="c4-h">技能与 MCP</h3>
-          <p>Markdown 即技能：<code>load_skill</code> 按需注入领域手册，对话里 <code>/技能名 问题</code> 直接调用，改了热重载。内置 MCP 服务器，也接外部的。</p>
+          <p>兼容社区技能与 MCP：现成 SKILL.md 直接用，任意 MCP 服务器填地址即挂。</p>
           <div class="panel">
             <div class="stage stage--fade-b"><div class="at-rise fit" style="--fit-max:560px;--ax:max(24px, 50% - 280px);--ay:48px;--ay-sm:32px">
               <div class="ui ui-panel ui-apps" data-ui="integrations">
@@ -221,8 +221,8 @@
       </div>
       <div class="grid">
         <article class="span-6 feat">
-          <h3 id="c5-h">选一个时间点，文件恢复成当时的样子</h3>
-          <p>轮首快照 + 写前备份；会话里每一步留痕，可整份导出。</p>
+          <h3 id="c5-h">改前快照回退</h3>
+          <p>轮首快照 + 写前备份，选一个时间点，把文件恢复成当时的样子。</p>
           <div class="panel">
             <div class="stage stage--fade-b"><div class="at-right to-edge" style="--ax:32px;--ay:48px;--ay-sm:32px">
               <div class="ui ui-panel ui-toggles" data-ui="toggles">
@@ -243,8 +243,8 @@
           </div>
         </article>
         <article class="span-6 feat">
-          <h3 id="c6-h">目录外先问你</h3>
-          <p><code>PLANIFY_OUTSIDE_WORKDIR</code> 三态：确认 / 放行 / 拦截。任务中途要你拍板时，<code>ask_user_question</code> 暂停等待。</p>
+          <h3 id="c6-h">安全门禁</h3>
+          <p>工作目录外读写：确认 / 放行 / 拦截三态；任务中途可暂停问你。</p>
           <div class="panel">
             <div class="stage stage--fade-br"><div class="at-corner fit" style="--fit-max:560px;--ax:24px;--ay:24px;--ay-sm:16px">
               <div class="ui ui-panel ui-win" data-ui="window" data-open="工作目录外" data-work="等待确认" data-done="已放行" data-ui-still>
@@ -283,19 +283,19 @@
     <div class="wrap">
       <div class="section-head">
         <h2 id="long-h">长会话、全端与模型</h2>
-        <p>两级自动压缩 + Prompt caching；Anthropic 与 OpenAI 兼容双协议，国产模型填个地址即用，也能指向内网。</p>
+        <p>模型随插随换：Anthropic 与 OpenAI 兼容双协议，填个地址即用，可指向内网。 每一步留痕；会话可整份导出；自动三份环形备份。</p>
       </div>
       <div class="grid">
         <article class="span-6 feat">
-          <h3 id="c7-h">压缩与缓存</h3>
-          <p>microcompact / auto-compact 两级压缩，长会话始终在上下文窗口内；system prompt 与工具定义跨轮命中缓存，省费用。</p>
+          <h3 id="c7-h">上下文压缩与缓存</h3>
+          <p>两级自动压缩，长会话保持在窗口内；system prompt 跨轮命中缓存。</p>
           <div class="feat__art" role="img" aria-label="示意图：左栏一条长会话条带经箭头折成更短的条带，短条橙色描边；右栏一个实心 prompt 块下叠几层薄片，右上角橙色对勾">
 <img src="assets/img/vc-compact.webp" srcset="assets/img/vc-compact-800.webp 800w, assets/img/vc-compact.webp 1600w" sizes="(max-width: 1023px) 92vw, 628px" alt="" width="1600" height="900" loading="lazy" decoding="async" data-source="illustration" data-subject="压缩与缓存示意">
           </div>
         </article>
         <article class="span-6 feat">
-          <h3 id="c8-h">全端与接力</h3>
-          <p>Lit PWA，手机端完整重排版；关掉页面任务照跑，回来自动接管现场。</p>
+          <h3 id="c8-h">全端可用与接力</h3>
+          <p>LLM 循环在后端，桌面与手机无缝切换；关掉页面任务照跑，回来接管现场。</p>
           <div class="feat__shotbox" role="img" aria-label="doclens 手机端会话的真实截图：同一会话在手机上完整重排，底部三项导航">
             <img src="assets/img/shot-m-session.webp" srcset="assets/img/shot-m-session-sm.webp 280w, assets/img/shot-m-session.webp 560w" sizes="164px" alt="" width="560" height="1212" loading="lazy" decoding="async" data-source="client" data-subject="手机端会话聚焦">
           </div>
