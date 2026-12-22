@@ -149,7 +149,7 @@ flowchart TD
 |---|---|---|---|
 | hero | 沉浸式编码体验 | 与 Codex、Claude Code 对标的 harness agent，构建在自研 planify 上：规划、调工具、读结果、再迭代。 | 首段 + 用户定位 |
 | 卡 1-1 | 对话即编程 | 自主规划、调工具、读结果、继续迭代；每一步轨迹可展开，全程可见。 | 对话即编程 |
-| 卡 1-2 | harness | read / write / edit、bash、powershell，长任务后台跑；索引树上 grep / glob。 | 工作目录工具箱 |
+| 卡 1-2 | harness 工具箱 | read / write / edit、bash、powershell，长任务后台跑；索引树上 grep / glob。 | 工作目录工具箱 |
 | 卡 2-1 | 长期记忆 | 说「记住这个」当场写入，「不用记了」立即退役；记忆库在本机可审计。 | 长期记忆 |
 | 卡 2-2 | 技能与 MCP | 兼容社区技能与 MCP：现成 SKILL.md 直接用，任意 MCP 服务器填地址即挂。 | 技能系统 + MCP 生态 |
 | 卡 3-1 | 改前快照回退 | 轮首快照 + 写前备份，选一个时间点，把文件恢复成当时的样子。 | 改前快照回退 |
