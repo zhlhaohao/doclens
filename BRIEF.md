@@ -160,7 +160,7 @@ flowchart TD
 | 页尾前 | 可审计可带走 | 每一步留痕；会话可整份导出；自动三份环形备份。 | 可审计可带走 |
 
 - 没单独成卡、以**段落引导句**带过（卡片里只放浓缩句）：深度代码库理解（段 1 引导句）、CLAUDE.md 兼容（段 2 引导句）、任务清单跟踪（段 3 引导句）
-- **重建两次（2026-12-22）**：① 第一次发牌 film hero + word-highlight 定位句，用户不满意；② 第二次发牌（用户要求「不要征求我的同意」）——hero = **`triptych`**（左标题说明 / 中**幻灯片轮播**：四张图（P6 AI 编码、循环示意、P5 文件管理、P7 手机会话）每 4s 交叉淡化切换，底部四个短横线指示器可点选，指针悬停暂停，图注一行 / 右一个大按钮 View on GitHub），moment = **`liquid-type`**（hero h1，指针划过有水波，software 适配）。素材：P6 AI 编码（拼贴 + 工具箱卡）、P7 手机会话、P5 文件管理、`feat-agent` 循环示意、`vc-compact` 压缩缓存示意（新生成）、`code` ×2 / `integrations` / `toggles` / `window` 片段。6 屏：hero + 四段两卡 + 页尾。文案沿用本表 11 条；卡片里只有浓缩句，三项补充能力在段落引导句。**已验收（2026-12-22）**：perf 0 FAIL（拼贴图加了 -xs srcset）；**gate OPEN 20**——18 条内容高/中文冲突（规则 16），1 条 kit 片段内 code 提示行 390 截字，button-styles 已修（hero 按钮统一 44px）
+- **重建两次（2026-12-22）**：① 第一次发牌 film hero + word-highlight 定位句，用户不满意；② 第二次发牌（用户要求「不要征求我的同意」）——hero = **`triptych`**（左标题说明 / 中**幻灯片轮播**：四张图（P6 AI 编码、循环示意、P5 文件管理、P7 手机会话）在一条轨道上每 4s **滑入滑出**（transform 0.8s，首张加载时从右滑入），底部四个短横线指示器可点选，指针悬停暂停，图注一行 / 右一个大按钮 View on GitHub），moment = **`liquid-type`**（hero h1，指针划过有水波，software 适配）。素材：P6 AI 编码（拼贴 + 工具箱卡）、P7 手机会话、P5 文件管理、`feat-agent` 循环示意、`vc-compact` 压缩缓存示意（新生成）、`code` ×2 / `integrations` / `toggles` / `window` 片段。6 屏：hero + 四段两卡 + 页尾。文案沿用本表 11 条；卡片里只有浓缩句，三项补充能力在段落引导句。**已验收（2026-12-22）**：perf 0 FAIL（拼贴图加了 -xs srcset）；**gate OPEN 20**——18 条内容高/中文冲突（规则 16），1 条 kit 片段内 code 提示行 390 截字，button-styles 已修（hero 按钮统一 44px）
 - 教训：`meta.json` 的 `fits` 是段落类型（hero/statement/section），`pages` 才是页面类型——`headline-arrives` / `lines-rise` 的 pages 不含 software，误用会被 moments check 拒
 
 ### kb-qa/
@@ -222,6 +222,7 @@ flowchart TD
 | 2026-12-21 | vibe-coding/ | 「全端可用与接力 改文案 -- LLM循环在后端，桌面端和手机端可以无缝切换，关掉页面任务照跑，回来接管现场」 | 事实（页节文案） | 卡 4-2 浓缩句改写：点明 LLM 循环在后端、桌面与手机无缝切换 |
 | 2026-12-21 | vibe-coding/ | 「工作目录工具箱 , 这个标题令人迷惑，请修改」…「就写harness」 | 事实（页节文案） | 卡 1-2 标题改为「harness」 |
 | 2026-12-22 | vibe-coding/ | 「hero的图片我希望用幻灯片轮播」 | 表现 | hero 中栏由三组拼贴硬切改为四张图的交叉淡化轮播（4s / 指示器 / 悬停暂停），图注随图切换 |
+| 2026-12-22 | vibe-coding/ | 「要自动滑动入画的动画效果」 | 表现 | 轮播由交叉淡化改为轨道滑动（transform .8s），首张加载时从右滑入；轨道右侧待入场的 slide 会被 layout 检查量成 bleed-one-side，属幻灯片固有结构 |
 
 ## 下游说明
 
