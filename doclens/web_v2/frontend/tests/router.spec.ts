@@ -397,3 +397,64 @@ describe("focusHistory 预览层（chat 内打开文件预览：返回手势先�
   });
 });
 
+describe("focusHistory 通用子层（files 列表 → 预览：返回手势回列表）", () => {
+  afterEach(() => { router._reset(); });
+
+  it("enterLayer 压栈；同名层不叠栈；isLayer 判栈顶", async () => {
+    router.init();
+    const before = window.history.state;
+    focusHistory.enterLayer("files-preview");
+    expect(window.history.state).toEqual({ cortexLayer: true, layer: "files-preview" });
+    expect(focusHistory.isLayer("files-preview")).toBe(true);
+    focusHistory.enterLayer("files-preview"); // 预览内切换文件：replace 不叠栈
+    expect(focusHistory.isLayer("files-preview")).toBe(true);
+    // 叠栈验证改用 back()：一次 back 应回到 before（若误叠栈则仍在层里）
+    window.history.back();
+    await vi.waitFor(() => expect(focusHistory.isLayer("files-preview")).toBe(false));
+    expect(window.history.state).toEqual(before);
+  });
+
+  it("路由 popstate：从子层弹回非子层 → registerLayerExit 处理器被调；弹回子层不调", async () => {
+    router.init();
+    focusHistory.enterLayer("files-preview");
+    const exits: string[] = [];
+    const un = registerLayerExit((l) => exits.push(l));
+    try {
+      window.history.back(); // 模拟返回手势
+      await vi.waitFor(() => expect(exits.length).toBe(1));
+      expect(window.history.state).toBeNull();
+      // 再压一层后 forward 回非层项不应触发（已在非层项，再 back 无意义）
+      focusHistory.enterLayer("files-preview");
+      expect(focusHistory.isLayer("files-preview")).toBe(true);
+    } finally { un(); }
+  });
+
+  it("navigate 切 Tab 的 popstate 不触发层退出（与 chat focus 同一守卫）", async () => {
+    router.init();
+    focusHistory.enterLayer("files-preview");
+    const exits: number[] = [];
+    const un = registerLayerExit(() => exits.push(1));
+    try {
+      router.navigate("chat"); // fragment 导航也会 popstate
+      await vi.waitFor(() => expect(store.getState().view).toBe("chat"));
+      expect(exits.length).toBe(0);
+    } finally { un(); }
+  });
+});
+
+describe("focusHistory.reenterLayer (切走再切回 files：预览层回到栈顶)", () => {
+  it("栈顶不是层时 push 一层（Tab 项保留在下面）；栈顶已是层则不动", async () => {
+    router.init();
+    focusHistory.enterLayer("files-preview");
+    window.history.back(); // 弹掉，模拟 pop-before-navigate 之后
+    await vi.waitFor(() => expect(focusHistory.isLayer("files-preview")).toBe(false));
+    window.history.replaceState(null, "", "#/files"); // 栈顶 = Tab 项
+    focusHistory.reenterLayer("files-preview");
+    expect(focusHistory.isLayer("files-preview")).toBe(true);
+    focusHistory.reenterLayer("other-layer"); // 已是层：不动
+    expect(focusHistory.isLayer("files-preview")).toBe(true);
+    // back 一次应回到 Tab 项（state=null），而不是退出
+    window.history.back();
+    await vi.waitFor(() => expect(window.history.state).toBeNull());
+  });
+});

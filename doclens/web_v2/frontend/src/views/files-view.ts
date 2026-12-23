@@ -36,7 +36,7 @@ import "../components/file-search-box";
 import "../components/file-search-results";
 import { searchFilenames } from "../api/documents";
 import { jsbridgeUploadAvailable, pickAndUploadFiles } from "../utils/jsbridge";
-import { router } from "../router/router";
+import { router, focusHistory, registerLayerExit } from "../router/router";
 import {
   isDrivesLayer,
   isOutsideWorkdir,
@@ -52,6 +52,9 @@ import { dialogCardStyles } from "../styles/dialog-frame";
 import { buttonBaseStyles } from "../styles/button-styles";
 
 type DialogKind = "mkdir" | "new-file" | "rename" | "move" | "delete" | "reparse" | "skill-toolbox" | "skill-run" | "extract" | null;
+
+/** files 视图移动端「预览子页」的历史层名（router.focusHistory.enterLayer）。 */
+const FILES_PREVIEW_LAYER = "files-preview";
 
 @customElement("files-view")
 export class FilesView extends LitElement {
@@ -418,6 +421,10 @@ export class FilesView extends LitElement {
   @state() private _homeDir = "";
 
   private _unsubscribe?: () => void;
+  /** 移动端 list↔detail 历史栈同步：上次看到的 pane / view（检测转换）+ 层退出注销 */
+  private _lastMobilePane: "list" | "detail" = "list";
+  private _lastViewSeen: import("../state/types").ViewId | undefined;
+  private _unregisterLayerExit?: () => void;
   private _fileInput: HTMLInputElement | null = null;
   /** 文件名搜索防抖句柄（服务端化后按需发请求）。 */
   private _searchDebounce: number | undefined;
@@ -428,6 +435,10 @@ export class FilesView extends LitElement {
   connectedCallback() {
     super.connectedCallback();
     this._unsubscribe = store.subscribe(() => this._onStoreChange());
+    this._lastMobilePane = store.getState().files.mobilePane;
+    this._lastViewSeen = store.getState().view;
+    // 返回手势弹掉预览层（router.onLayerPop 分发）：回文件列表
+    this._unregisterLayerExit = registerLayerExit(() => this._exitMobileDetail());
     this._ensureLoaded("");
     this._loadPaneWidths();
     // 家目录探测（ADR-0049 快速跳转）：复用 drives 端点顺带的 home 字段；
@@ -444,9 +455,36 @@ export class FilesView extends LitElement {
 
   /** store 订阅回调：改动/深读模式的相关切片已由 FilesModesController
    *  以 selector 订阅接管（同步轮次 + 当前目录）；此处只保留视图自身的
-   *  重渲染触发。 */
+   *  重渲染触发 + 移动端 list↔detail 的历史栈同步（返回手势回列表）。 */
   private _onStoreChange() {
+    const s = store.getState();
+    const pane = s.files.mobilePane;
+    if (pane !== this._lastMobilePane) {
+      this._lastMobilePane = pane;
+      if (pane === "detail") {
+        focusHistory.enterLayer(FILES_PREVIEW_LAYER);
+      } else if (focusHistory.isLayer(FILES_PREVIEW_LAYER)) {
+        // 代码路径主动回列表（如 _goBack 的上溯分支）：把栈顶预览层弹掉，
+        // 否则下次返回手势会多退一步。走 back() 交给 popstate，不直接 replace。
+        focusHistory.leaveLayer(FILES_PREVIEW_LAYER, () => {});
+      }
+    } else if (pane === "detail" && !focusHistory.isLayer(FILES_PREVIEW_LAYER)) {
+      if (s.view === "files" && this._lastViewSeen !== "files") {
+        // 切回 files 且预览仍开：切走时 pop-before-navigate 已把预览层弹掉，
+        // 就地重新标记当前 Tab 项，保证返回手势先关预览。与 chat 同构。
+        focusHistory.reenterLayer(FILES_PREVIEW_LAYER);
+      }
+    }
+    this._lastViewSeen = s.view;
     this.requestUpdate();
+  }
+
+  /** 返回手势弹掉预览层：回文件列表。按 store 的 mobilePane 判（不用视口）——
+   *  栈的层与 pane 状态必须一致，否则断点切换后返回手势会错位。 */
+  private _exitMobileDetail(): void {
+    if (store.getState().files.mobilePane === "detail") {
+      actions.setMobilePane("list");
+    }
   }
 
   /** 探测知识库是否 git 根（入口显隐；非 git 根 / 探测失败均隐藏，Q6 决议）。 */
@@ -672,6 +710,7 @@ export class FilesView extends LitElement {
 
   disconnectedCallback() {
     this._unsubscribe?.();
+    this._unregisterLayerExit?.();
     if (this._toastTimer) clearTimeout(this._toastTimer);
     window.removeEventListener("cortex:watch-reindexed", this._onIndexUpdated);
     window.removeEventListener("cortex:files-changed", this._onExternalFilesChanged);
