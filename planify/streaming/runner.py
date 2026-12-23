@@ -360,6 +360,7 @@ class StreamingAgent:
         tracer: Optional[LLMTracer] = None,
         fallback_resolver: Optional[FallbackResolver] = None,
         fallback_base_label: Optional[str] = None,
+        model_display_label: Optional[str] = None,
         base_prompt: str = "default",
         scratch_dir: Optional[str] = None,
         pending_work_check: Optional[Callable[[], str]] = None,
@@ -391,6 +392,11 @@ class StreamingAgent:
                 「从谁切走」的标签——与 resolver 给出的候选 label 同口径
                 （宿主的预设名），宿主前端据此判定「激活预设是否已换」。
                 None 时退回 model 字符串（机制层不知道宿主预设）。
+            model_display_label: 主模型的**纯展示名**（可选，2026-12-23）——
+                progress 事件 ``model_label`` 的轮首值，供宿主占位行显示
+                「正在回答的模型」。与 fallback_base_label 分开：后者服务切换
+                通知与「激活预设是否已换」比对，宿主可往里拼 model id；本字段
+                只放用户起的名字。None 时事件退回候选 display_name / label / 裸 model id。
             base_prompt: 基础提示词变体（``prompts.BASE_PROMPT_VARIANTS``）。
                 ``"default"`` = 现状；``"minimal"`` = 面向无人值守工作代理的
                 精简变体（剔除任务管理/技能加载/向人提问引导；头部注入同步
@@ -416,6 +422,12 @@ class StreamingAgent:
         self.fallback_resolver = fallback_resolver
         self.fallback_base_label = fallback_base_label
         self._fallback_label: Optional[str] = None
+        # 占位行展示名（2026-12-23）：轮首 = 宿主注入的纯展示名，切换后 =
+        # 候选 display_name（宿主可选提供）→ 候选 label。与 _fallback_label
+        # 分开记账：后者是切换通知口径，宿主可能往里拼 model id。
+        # *_init 保留初值供每轮 run_stream 开头复位（CLI/TUI 复用实例）
+        self._model_display_label_init = (model_display_label or "").strip() or None
+        self._model_display_label = self._model_display_label_init
         # 回合内切换记录：[(from_label, to_label, reason)]——宿主轮末读取
         # 落时间线（planify 不感知存储）
         self.fallback_switches: List[Tuple[str, str, str]] = []
@@ -711,6 +723,8 @@ class StreamingAgent:
         self._fallback_tried = []
         base_label = (self.fallback_base_label or "").strip()
         self._fallback_label = base_label or None
+        # 展示名回到轮首主模型（上轮切到的兜底不得沿用到本轮占位行）
+        self._model_display_label = self._model_display_label_init
 
         # 每轮重建 skill-context（头部稳定部分 + 尾部已加载 skill body，
         # 两个注入方法均可重入——压缩管道替换历史后同样调用，见压缩分支）
@@ -1580,15 +1594,15 @@ class StreamingAgent:
         # 同量级）；真实 output_tokens 在调用结束才由 usage 给出。
         # 回合累计基线（2026-12-08）：带上此前调用累计字符数与回合起点，事件
         # 额外携带 round_tokens / round_elapsed_sec，宿主展示不复位。
-        # 可见名：切过兜底 = 候选 label；未切 = 宿主注入的主模型预设名
-        # （fallback_base_label）；都无则 None，事件只带裸 model id。
+        # 可见名：切过兜底 = 候选 display_name（纯预设名）/ label；未切 = 宿主
+        # 注入的 model_display_label；都无则 None，事件只带裸 model id。
         progress_ticker = ProgressTicker(
             self.emitter,
             interval=3.0,
             round_chars_base=self._round_progress_chars,
             round_t0=self._round_progress_t0,
             model=self.model,
-            model_label=self._fallback_label or self.fallback_base_label,
+            model_label=self._model_display_label,
         )
         # 调用结束把本次字符数并入回合基线（2026-12-08）：下次调用的 ticker
         # 在此基础上累计，事件里的 round_tokens 不在工具轮之间归零。finally：
@@ -2034,6 +2048,9 @@ class StreamingAgent:
         self.client = candidate.provider
         self.model = candidate.model_id
         self._fallback_label = candidate.label
+        # 占位行展示名：候选自带 display_name（宿主可选，纯预设名）优先，
+        # 否则退回候选 label（可能含 model id）
+        self._model_display_label = (getattr(candidate, "display_name", None) or "").strip() or candidate.label
         self._fallback_tried.append(candidate.model_id)
         self.fallback_switches.append((from_label, candidate.label, reason))
         self.logger.warning(

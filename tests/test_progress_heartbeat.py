@@ -370,18 +370,32 @@ def test_chat_emitter_forwards_model():
     assert "model" not in second and "model_label" not in second
 
 
-def test_runner_ticker_label_follows_fallback_state():
-    """ticker 的 model_label 取值：未切兜底 = 宿主注入的 fallback_base_label；
-    切过后 = 候选 label（_fallback_label）——验 _astream_once 取值表达式依赖的
-    两个属性在 runner 上的语义。"""
+def test_runner_display_label_separate_from_fallback_label():
+    """ticker 的 model_label 取 _model_display_label，与 _fallback_label（切换
+    通知口径，宿主可拼 model id）分开：轮首 = 宿主注入的 model_display_label
+    纯预设名；切过后 = 候选 display_name，候选无则退回 label。"""
     from planify.streaming.runner import StreamingAgent
 
     agent = StreamingAgent.__new__(StreamingAgent)
-    agent.fallback_base_label = "GLM 主模型"
+    agent.fallback_base_label = "GLM 主模型 · glm-5.4-pro"
     agent._fallback_label = None
-    assert (agent._fallback_label or agent.fallback_base_label) == "GLM 主模型"
-    agent._fallback_label = "GLM 兜底"
-    assert (agent._fallback_label or agent.fallback_base_label) == "GLM 兜底"
+    agent._model_display_label_init = "GLM 主模型"
+    agent._model_display_label = agent._model_display_label_init
+    # 轮首：展示名是纯预设名，不带 fallback_base_label 里的 model id
+    assert agent._model_display_label == "GLM 主模型"
+
+    # 切换：候选带 display_name → 用它；不带 → 退回 label
+    class Cand:
+        label = "GLM 兜底 · glm-4.6-air"
+        display_name = "GLM 兜底"
+    agent._fallback_label = Cand.label
+    agent._model_display_label = (getattr(Cand, "display_name", None) or "").strip() or Cand.label
+    assert agent._model_display_label == "GLM 兜底"
+
+    class CandNoDisplay:
+        label = "GLM 兜底2 · glm-4.6-air"
+    agent._model_display_label = (getattr(CandNoDisplay, "display_name", None) or "").strip() or CandNoDisplay.label
+    assert agent._model_display_label == "GLM 兜底2 · glm-4.6-air"
 
 
 def test_runner_round_accumulators_reset_per_run():

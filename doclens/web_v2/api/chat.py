@@ -206,7 +206,7 @@ async def _stream_agent_response(
 
     # 兜底模型解析器（ADR-0061）：每回合一个实例，清单/阈值此刻读一次
     # （回合内固定，保存即对下一回合生效）。带图回合只选 vision 预设。
-    from doclens.web_v2.fallback_resolver import QuotaFallbackResolver, preset_label
+    from doclens.web_v2.fallback_resolver import QuotaFallbackResolver, preset_label, preset_display_name
 
     _fb_cfg = get_config()
     # getattr 兜底：测试/旧配置对象可能缺这两个阈值字段（取 Field 默认值）
@@ -224,6 +224,11 @@ async def _stream_agent_response(
     # （preset_label），落进 model_switch 记录的 from——前端下一条消息前据此
     # 比对激活预设是否已换，口径不一致提醒框永远不弹（2026-11-25 实测）
     fallback_base_label = preset_label({"name": _preset_name, "model_id": getattr(runtime.config, "model_id", "") or ""})
+    # 占位行展示名（2026-12-23）：纯预设名，不拼 model id——与上面 label 口径
+    # 分开（label 服务「激活预设是否已换」比对，必须含 id 才与候选同口径）
+    model_display_label = preset_display_name(
+        {"name": _preset_name, "model_id": getattr(runtime.config, "model_id", "") or ""}
+    ) or None
     from planify.tools import (
         bind_ask_user_question_handler,
         bind_user_interaction_handlers,
@@ -376,6 +381,7 @@ async def _stream_agent_response(
         ),
         fallback_resolver=fallback_resolver,
         fallback_base_label=fallback_base_label,
+        model_display_label=model_display_label,
         pending_work_check=turn_extensions.pending_work_check(turn_ctx),
     )
 

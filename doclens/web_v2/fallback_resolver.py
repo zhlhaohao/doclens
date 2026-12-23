@@ -48,6 +48,10 @@ class CandidateEntry:
     provider_key: str          # base_url 主机名（小写）——同源判定键
     model_id: str
     outcome: Optional[str] = None  # 被拒原因（进 failed 报告）
+    # 纯展示名（2026-12-23）：只含预设名，不含 model id——给对话占位行
+    # 「正在回答的模型」用。label 是「预设名 · 模型 id」形态，服务切换卡片
+    # 与「激活预设是否已换」比对，两处口径不同故分字段
+    display_name: str = ""
 
 
 def provider_key(base_url: str) -> str:
@@ -69,6 +73,16 @@ def preset_label(preset: Dict[str, Any]) -> str:
     name = str(preset.get("name") or "").strip()
     model = str(preset.get("model_id") or "").strip()
     return f"{name} · {model}" if name and model else (name or model or "未命名预设")
+
+
+def preset_display_name(preset: Dict[str, Any]) -> str:
+    """纯展示名（2026-12-23）：预设名优先，无则裸 model id——**不拼两者**。
+
+    对话占位行「正在回答的模型」用这个口径（一行只放一个名字）；与
+    preset_label 的「预设名 · 模型 id」分开，后者服务切换卡片与
+    「激活预设是否已换」比对。"""
+    return (str(preset.get("name") or "").strip()
+            or str(preset.get("model_id") or "").strip())
 
 
 #: 兼容旧名（模块内与既有测试引用）
@@ -135,6 +149,7 @@ def rank_candidates(
             label=_label(p),
             provider_key=provider_key(p.get("base_url", "")),
             model_id=str(p.get("model_id") or ""),
+            display_name=preset_display_name(p),
         ))
 
     def tier(e: CandidateEntry) -> int:

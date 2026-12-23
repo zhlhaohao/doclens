@@ -399,3 +399,33 @@ class TestPresetsStoreFallbackOrder:
         path.write_text('{"version": 1, "presets": []}', encoding="utf-8")
         monkeypatch.setattr(presets_store, "_presets_path", lambda: path)
         assert presets_store.get_fallback_order() == []
+
+
+# ---- 纯展示名（2026-12-23）----
+# 对话占位行「正在回答的模型」一行只放一个名字：display_name 只含预设名，
+# 不拼 model id；label 仍保持「预设名 · 模型 id」（切换卡片 / 激活预设比对用）。
+
+
+class TestPresetDisplayName:
+    def test_name_only_without_model_id(self):
+        from doclens.web_v2.fallback_resolver import preset_display_name, preset_label
+        p = {"name": "GLM-5.4-pro", "model_id": "glm-5.4-pro"}
+        assert preset_display_name(p) == "GLM-5.4-pro"
+        assert preset_label(p) == "GLM-5.4-pro · glm-5.4-pro", "label 口径不变"
+
+    def test_falls_back_to_model_id_when_no_name(self):
+        from doclens.web_v2.fallback_resolver import preset_display_name
+        assert preset_display_name({"name": "", "model_id": "glm-4.6"}) == "glm-4.6"
+        assert preset_display_name({}) == ""
+
+    def test_candidate_entry_carries_display_name(self):
+        """rank_candidates 产出的候选带 display_name = 纯预设名。"""
+        entries = rank_candidates(
+            ["k1", "g2"], BY_ID, current_model_id="glm-5.3",
+            current_base_url=G1["base_url"], require_vision=True, tried=[],
+        )
+        by_label = {e.label: e for e in entries}
+        kimi = next(e for e in entries if e.model_id == "kimi-k3")
+        assert kimi.display_name == "Kimi 1"
+        assert " · " in kimi.label, "label 仍是「预设名 · 模型 id」形态"
+        assert all(e.display_name and " · " not in e.display_name for e in entries)
