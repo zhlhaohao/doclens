@@ -4,7 +4,7 @@
 原始实现：agents/s_full.py
 """
 
-__version__ = "1.2.47.dev17"
+__version__ = "1.2.47.dev18"
 
 
 def get_version() -> str:

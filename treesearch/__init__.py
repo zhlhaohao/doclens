@@ -13,7 +13,7 @@ Quick Start::
     ts = TreeSearch("./docs/")
     results = ts.search("How to configure voice calls?")
 """
-__version__ = "1.2.24.dev2"
+__version__ = "1.2.24.dev3"
 
 
 def get_version() -> str:
