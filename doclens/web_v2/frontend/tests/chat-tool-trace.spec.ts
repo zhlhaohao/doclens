@@ -20,7 +20,7 @@ describe("<chat-tool-trace>", () => {
     const el = await trace([running]);
     expect(el.shadowRoot!.querySelector(".spin")).toBeTruthy();
     expect(el.shadowRoot!.querySelector(".steps")).toBeTruthy();
-    expect(el.shadowRoot!.querySelector(".summary")!.textContent).toContain("进行中");
+    expect(el.shadowRoot!.querySelector(".summary")!.textContent).not.toContain("进行中");
   });
 
   it("auto-collapses when all steps finish", async () => {

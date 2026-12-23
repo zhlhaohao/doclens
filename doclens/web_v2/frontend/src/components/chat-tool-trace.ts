@@ -640,7 +640,6 @@ export class ChatToolTrace extends LitElement {
       <div class="summary" @click=${this._toggle}>
         <doclens-icon class="arrow" name=${this._expanded ? "chevron-down" : "chevron-right"}></doclens-icon>
         <doclens-icon name="sparkles"></doclens-icon> 思考过程 · <span class="count">${this.steps.length} 步</span>
-        ${running ? " · 进行中" : ""}
         ${showInterjectBtn
           ? html`<button class="interject-btn ${this.interjectPending ? "sent" : ""}"
               ?disabled=${this.interjectPending}
