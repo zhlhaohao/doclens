@@ -49,6 +49,8 @@ describe("<about-dialog>", () => {
       ok: true,
       json: () => Promise.resolve({
         version: "1.1.35",
+        planify_version: "1.2.47.dev15",
+        treesearch_version: "1.2.24.dev1",
         dev: true,
         started_at: "2026-08-28T01:45:38+00:00",
         code_mtime: "2026-08-28T01:44:41+00:00",
@@ -62,6 +64,11 @@ describe("<about-dialog>", () => {
     const text = el.shadowRoot?.textContent ?? "";
     expect(fetchMock).toHaveBeenCalledWith("/api/health", { cache: "no-store" });
     expect(text).toContain("1.1.35");
+    // planify / treesearchlib 版本行（后端 health 新增字段）
+    expect(text).toContain("planify 版本");
+    expect(text).toContain("1.2.47.dev15");
+    expect(text).toContain("treesearchlib 版本");
+    expect(text).toContain("1.2.24.dev1");
     expect(text).toContain("已加载最新");
     // UTC 01:44:41 → 北京时区 09:44:41
     expect(text).toContain("代码 2026-08-28 09:44:41");
@@ -130,7 +137,35 @@ describe("<about-dialog>", () => {
     vi.unstubAllGlobals();
   });
 
-  it("发行版（dev=false）：只显示 doclens 版本号，裁剪全部调试信息", async () => {
+  it("发行版（dev=false）：显示三个包版本号，裁剪全部调试信息", async () => {
+    stubResources(["index.AbCd1234.js"]);
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({
+        version: "1.1.35",
+        planify_version: "1.2.47",
+        treesearch_version: "1.2.24",
+        dev: false,
+      }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const el = await fixture<AboutDialog>(html`<about-dialog .open=${true}></about-dialog>`);
+    await elementUpdated(el);
+    await new Promise((r) => setTimeout(r, 0));
+    await elementUpdated(el);
+    const text = el.shadowRoot?.textContent ?? "";
+    expect(text).toContain("1.1.35");
+    expect(text).toContain("planify 版本");
+    expect(text).toContain("1.2.47");
+    expect(text).toContain("treesearchlib 版本");
+    expect(text).toContain("1.2.24");
+    expect(text).not.toContain(__BUILD_INFO__);
+    expect(text).not.toContain("index.AbCd1234.js");
+    expect(text).not.toContain("代码状态");
+    vi.unstubAllGlobals();
+  });
+
+  it("旧后端无 planify_version / treesearch_version：不渲染对应行", async () => {
     stubResources(["index.AbCd1234.js"]);
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
@@ -142,10 +177,9 @@ describe("<about-dialog>", () => {
     await new Promise((r) => setTimeout(r, 0));
     await elementUpdated(el);
     const text = el.shadowRoot?.textContent ?? "";
-    expect(text).toContain("1.1.35");
-    expect(text).not.toContain(__BUILD_INFO__);
-    expect(text).not.toContain("index.AbCd1234.js");
-    expect(text).not.toContain("代码状态");
+    expect(text).toContain("doclens 版本");
+    expect(text).not.toContain("planify 版本");
+    expect(text).not.toContain("treesearchlib 版本");
     vi.unstubAllGlobals();
   });
 });

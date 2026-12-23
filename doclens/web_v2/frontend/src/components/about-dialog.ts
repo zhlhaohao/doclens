@@ -14,10 +14,11 @@ interface RuntimeVitals {
   gc_collections: number;
 }
 
-/** 「关于」对话框：发行版只显示 doclens 版本号；开发模式（后端
- * /api/health 返回 dev=true，源码树运行）附加调试信息：
+/** 「关于」对话框：显示 doclens / planify / treesearchlib 三个包版本号；
+ * 开发模式（后端 /api/health 返回 dev=true，源码树运行）附加调试信息：
  * - doclens 版本：health.version（发行版 = pip 安装的包版本号；
- *   开发版 = 源码树 pyproject）
+ *   开发版 = 源码树 pyproject）；planify / treesearchlib 版本同理，
+ *   取 health.planify_version / health.treesearch_version（各包 __version__）
  * - 前端构建：vite define 注入的 __BUILD_INFO__（git hash · 构建时间）
  * - 当前 bundle：performance 资源里 index.[hash].js 的文件名——与磁盘
  *   static/assets/ 对比即可发现 SW 缓存旧版本（SW 旧缓存多次挡住验证）
@@ -110,6 +111,8 @@ export class AboutDialog extends LitElement {
 
   @state() private _health: {
     version: string;
+    planify_version?: string;
+    treesearch_version?: string;
     dev: boolean;
     started_at?: string;
     code_mtime?: string;
@@ -212,6 +215,8 @@ export class AboutDialog extends LitElement {
       if (!res.ok) throw new Error(String(res.status));
       const data = (await res.json()) as {
         version?: string;
+        planify_version?: string;
+        treesearch_version?: string;
         dev?: boolean;
         started_at?: string;
         code_mtime?: string;
@@ -219,6 +224,8 @@ export class AboutDialog extends LitElement {
       };
       this._health = {
         version: data.version ?? "?",
+        planify_version: data.planify_version,
+        treesearch_version: data.treesearch_version,
         dev: data.dev ?? false,
         started_at: data.started_at,
         code_mtime: data.code_mtime,
@@ -250,6 +257,38 @@ export class AboutDialog extends LitElement {
     return n.toLocaleString("zh-CN");
   }
 
+  /** 三个包版本行：doclens / planify / treesearchlib。加载失败或进行中
+   * 只在首行显示兜底；planify / treesearchlib 字段缺席（旧后端）不渲染。 */
+  private _versionRows() {
+    if (!this._health) {
+      return html`<div class="row">
+        <span class="label">doclens 版本</span>
+        ${this._healthError
+          ? html`<span class="value err">后端不可达</span>`
+          : html`<span class="value">获取中…</span>`}
+      </div>`;
+    }
+    const h = this._health;
+    return html`
+      <div class="row">
+        <span class="label">doclens 版本</span>
+        <span class="value">${h.version}</span>
+      </div>
+      ${h.planify_version
+        ? html`<div class="row">
+            <span class="label">planify 版本</span>
+            <span class="value">${h.planify_version}</span>
+          </div>`
+        : null}
+      ${h.treesearch_version
+        ? html`<div class="row">
+            <span class="label">treesearchlib 版本</span>
+            <span class="value">${h.treesearch_version}</span>
+          </div>`
+        : null}
+    `;
+  }
+
   render() {
     if (!this.open) return html``;
     const rt = this._runtime();
@@ -260,14 +299,7 @@ export class AboutDialog extends LitElement {
           <button class="close-btn" aria-label="关闭" @click=${this._close}>✕</button>
         </div>
         <div class="body">
-          <div class="row">
-            <span class="label">doclens 版本</span>
-            ${this._health
-              ? html`<span class="value">${this._health.version}</span>`
-              : this._healthError
-                ? html`<span class="value err">后端不可达</span>`
-                : html`<span class="value">获取中…</span>`}
-          </div>
+          ${this._versionRows()}
           <div class="vitals" title="进程运行情况（每 5 秒刷新；错误数 = 本次运行累计）">
             <span class="vitals-label">运行情况</span>
             <div class="vitals-grid">

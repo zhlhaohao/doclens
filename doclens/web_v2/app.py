@@ -12,6 +12,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 
 from doclens import __version__ as CORTEX_VERSION
+from planify import get_version as _planify_version
+from treesearch import get_version as _treesearch_version
 from doclens.web_v2.api.errors import register_error_handlers
 from doclens.web_v2 import runtime_vitals
 from doclens.web_v2.client_disconnect import exc_is_disconnect as _exc_is_disconnect
@@ -313,6 +315,10 @@ def create_app() -> FastAPI:
         return {
             "ok": True,
             "version": CORTEX_VERSION,
+            # 内置框架 / 索引引擎版本（关于弹窗显示）：各包公开接口
+            # get_version()——返回源码常量 __version__，与上面 version 同源
+            "planify_version": _planify_version(),
+            "treesearch_version": _treesearch_version(),
             "dev": _DEV_MODE,
             # 运行情况（ADR-0037）：所有模式可见；错误数=本次运行累计
             "runtime": runtime_vitals.snapshot(),
