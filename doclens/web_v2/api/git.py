@@ -63,8 +63,35 @@ def _require_git_root(idx: IndexManager) -> str:
     return root
 
 
+def _head_sizes(root: str) -> dict[str, int]:
+    """HEAD 版本全部文件大小（bytes）——一次 ``ls-tree -r -l`` 批量取回。
+
+    曾按文件逐个 ``cat-file -s``：每次起一个 git 子进程（~20ms），改动数
+    上千时 ``/api/git/changes`` 要 46s（2026-12-23 实测 2233 条改动），前端
+    探测超时 → 「改动」入口被当作非 git 根隐藏。批量一次 0.3s。
+    失败（无 HEAD 的空仓库等）返回空 dict，调用方按「不在 HEAD」处理。
+    """
+    r = run_git(root, "ls-tree", "-r", "-l", "-z", "HEAD")
+    if r is None or r.returncode != 0:
+        return {}
+    sizes: dict[str, int] = {}
+    # -z：记录以 NUL 分隔，格式 "<mode> <type> <sha> <size>\t<path>"
+    for record in r.stdout.split("\0"):
+        if not record or "\t" not in record:
+            continue
+        meta, path = record.split("\t", 1)
+        size_field = meta.rsplit(" ", 1)[-1]
+        if size_field == "-":
+            continue  # 子模块 / symlink（ls-tree 对非 blob 报 "-"）
+        try:
+            sizes[path] = int(size_field)
+        except ValueError:
+            continue
+    return sizes
+
+
 def _head_size(root: str, path: str) -> int | None:
-    """HEAD 版本文件大小（bytes）；不在 HEAD（新增）或读取失败返回 None。"""
+    """HEAD 版本单文件大小；保留给 /api/git/diff 等单文件场景。"""
     r = run_git(root, "cat-file", "-s", f"HEAD:{path}")
     if r is None or r.returncode != 0:
         return None
@@ -91,6 +118,8 @@ def _parse_porcelain(root: str) -> list[GitChange]:
     """
     r = _run_git(root, "status", "--porcelain", "--untracked-files=all", "-z")
     out: dict[str, GitChange] = {}
+    # HEAD 大小批量取一次（见 _head_sizes），不在循环里逐文件起子进程
+    head_sizes: dict[str, int] | None = None
 
     for record in r.stdout.split("\0"):
         if not record:
@@ -114,12 +143,15 @@ def _parse_porcelain(root: str) -> list[GitChange]:
             kind = "modified"
             staging = "both" if (x != " " and y != " ") else ("staged" if x != " " else "unstaged")
 
+        if head_sizes is None and kind in ("modified", "deleted"):
+            head_sizes = _head_sizes(root)  # 惰性：只在本轮确实需要时查一次
+        old_size = head_sizes.get(path) if head_sizes else None
         if kind == "deleted":
-            size, old_size = 0, _head_size(root, path)
+            size = 0
         elif kind == "added":
             size, old_size = _worktree_size(root, path), None
         else:
-            size, old_size = _worktree_size(root, path), _head_size(root, path)
+            size = _worktree_size(root, path)
 
         out[path] = GitChange(
             path=path, kind=kind, staging=staging,  # type: ignore[arg-type]

@@ -123,6 +123,64 @@ class TestSingleSource:
         git_api._run_git("D:/kb", "status")
         assert fake.calls[0]["encoding"] == "utf-8"
 
+    def test_parse_porcelain_batches_head_sizes(self, monkeypatch):
+        """回归枪口（2026-12-23）：HEAD 大小一次 ls-tree 批量取，不逐文件 cat-file。
+
+        旧实现对每条 modified/deleted 改动起一个 `git cat-file -s` 子进程
+        （~20ms），2233 条改动让 /api/git/changes 跑 37s，前端探测超时把
+        「改动」入口当非 git 根隐藏。
+        """
+        from doclens.web_v2.api import git as git_api
+
+        porcelain = (
+            "M  a.md\0"          # staged modified
+            " M b.md\0"          # unstaged modified
+            "D  c.md\0"          # staged deleted
+            "?? new.md\0"        # untracked
+        )
+        ls_tree = (
+            "100644 blob 9a1e 10\ta.md\0"
+            "100644 blob 2c63 20\tb.md\0"
+            "100644 blob caf6 30\tc.md\0"
+            "120000 commit abcdefgh -\tlink\0"   # symlink：size 为 "-"，须跳过
+        )
+
+        def fake_run_git(root, *args, timeout=None):
+            cmd = " ".join(args)
+            if cmd.startswith("status"):
+                return subprocess.CompletedProcess(cmd, 0, stdout=porcelain, stderr="")
+            if cmd.startswith("ls-tree"):
+                return subprocess.CompletedProcess(cmd, 0, stdout=ls_tree, stderr="")
+            raise AssertionError(f"unexpected git call: {cmd}")
+
+        monkeypatch.setattr(git_command, "run_git", fake_run_git)
+        monkeypatch.setattr(git_api, "run_git", fake_run_git)
+        monkeypatch.setattr(git_api.os.path, "getsize", lambda p: 99)
+
+        changes = {c.path: c for c in git_api._parse_porcelain("D:/kb")}
+
+        assert changes["a.md"].old_size == 10 and changes["a.md"].size == 99
+        assert changes["b.md"].old_size == 20 and changes["b.md"].size == 99
+        assert changes["c.md"].old_size == 30 and changes["c.md"].size == 0
+        assert changes["new.md"].old_size is None and changes["new.md"].size == 99
+        assert "link" not in changes
+
+    def test_parse_porcelain_skips_ls_tree_when_only_untracked(self, monkeypatch):
+        """全是 untracked 时不需要 HEAD 大小——不得起 ls-tree 子进程。"""
+        from doclens.web_v2.api import git as git_api
+
+        calls: list[str] = []
+
+        def fake_run_git(root, *args, timeout=None):
+            calls.append(args[0])
+            return subprocess.CompletedProcess(" ".join(args), 0, stdout="?? new.md\0", stderr="")
+
+        monkeypatch.setattr(git_command, "run_git", fake_run_git)
+        monkeypatch.setattr(git_api, "run_git", fake_run_git)
+        monkeypatch.setattr(git_api.os.path, "getsize", lambda p: 1)
+        git_api._parse_porcelain("D:/kb")
+        assert calls == ["status"]
+
     def test_no_bare_git_subprocess_left(self):
         """结构枪口：doclens 内不得再有裸 `subprocess.run(["git"` 调用。"""
         import re
