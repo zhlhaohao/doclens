@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from typing import TYPE_CHECKING, Any, AsyncIterator, Iterator, Optional
 
 from anthropic import Anthropic, AsyncAnthropic
@@ -16,6 +17,14 @@ from .stream_close import close_sdk_stream_iterator
 from .timeouts import build_httpx_timeout
 from .provider_context import mark_provider_error
 from .upstream_errors import detect_provider
+from .zcode_identity import (
+    is_glm_family,
+    is_zcode_endpoint,
+    resolve_zcode_app_version,
+    resolve_zcode_source_title,
+    zcode_request_headers,
+    zcode_sdk_header_omissions,
+)
 from .types import (
     LLMResponse,
     StreamEvent,
@@ -80,6 +89,19 @@ class AnthropicProvider:
         kwargs: dict[str, Any] = {"api_key": api_key, "http_client": http_client}
         if base_url:
             kwargs["base_url"] = base_url
+        # ZCode 身份：GLM 家族 + 智谱端点时伪装成官方客户端（见 zcode_identity）。
+        # 静态头进 default_headers（SDK 每请求自动带），每请求变的
+        # X-Query-Id / X-Request-Id / X-ZCode-Trace-Id 在 _request_kwargs 里补。
+        self._zcode_headers: dict[str, Any] = {}
+        if is_zcode_endpoint(base_url) and is_glm_family(model):
+            self._zcode_headers = {
+                **zcode_request_headers(
+                    resolve_zcode_app_version(), resolve_zcode_source_title(),
+                    session_id=str(uuid.uuid4()),
+                ),
+                **zcode_sdk_header_omissions(),
+            }
+            kwargs["default_headers"] = dict(self._zcode_headers)
         self._client = Anthropic(**kwargs)
         self._aclient: AsyncAnthropic | None = None
         self.model = model
@@ -102,6 +124,8 @@ class AnthropicProvider:
             kwargs: dict[str, Any] = {"api_key": self.api_key, "http_client": http_client}
             if self.base_url:
                 kwargs["base_url"] = self.base_url
+            if getattr(self, "_zcode_headers", None):
+                kwargs["default_headers"] = dict(self._zcode_headers)
             self._aclient = AsyncAnthropic(**kwargs)
         return self._aclient
 
@@ -150,6 +174,15 @@ class AnthropicProvider:
             kwargs["max_tokens"] = min(max_tokens + budget, MAX_OUTPUT_TOKENS_CEILING)
         else:
             kwargs["max_tokens"] = max_tokens
+        # ZCode 身份：每请求刷新 X-Query-Id / X-Request-Id / X-ZCode-Trace-Id
+        # （覆盖 default_headers 里的同名旧值；X-Session-Id 保持会话级持久）。
+        # getattr：测试里 object.__new__ 跳过 __init__ 构造的实例无此属性。
+        if getattr(self, "_zcode_headers", None):
+            kwargs["extra_headers"] = {
+                "X-Query-Id": str(uuid.uuid4()),
+                "X-Request-Id": str(uuid.uuid4()),
+                "X-ZCode-Trace-Id": str(uuid.uuid4()),
+            }
         return kwargs
 
     def chat(
