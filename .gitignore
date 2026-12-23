@@ -156,23 +156,7 @@ slides/
 .claude/
 
 # =================================================================------------
-# 官网（site/）：验收工作区与整页截图不入库，只提交页面、kit 副本与发牌记录
+# 官网（site/）：整目录不入库（2026-12-23 起；历史内容已入库可回溯）
+# 发牌记录在仓库根 BRIEF.md，仍入库。历史内容曾按 .taste-skill 产物/截图/演示素材细分忽略。
 # =============================================================================
-site/**/.taste-skill/chrome-*/
-site/**/.taste-skill/consistency/
-site/**/.taste-skill/gate/
-site/**/.taste-skill/*.log
-site/**/.taste-skill/build*.json
-site/**/.taste-skill/gate-blocks.json
-site/**/.taste-skill/unarmed.json
-site/**/.gate.log
-site/**/.perf.log
-site/**/shots/
-site/**/tiles/
-site/**/assets/icons/demo/
-site/**/assets/photos/
-site/**/assets/layout/img/
-site/**/assets/moments/_demo/
-site/**/assets/objects/
-site/**/assets/scenes/
-site/vibe-coding/.s.png
+site/

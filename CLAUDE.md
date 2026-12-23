@@ -87,37 +87,12 @@ doclens/                          # 业务宿主：分层见「模块边界」
 ├── git_sync.py · git_command.py · mcp_client.py
 └── skills_config.py · skills_deploy.py · skills_installer.py · word_window.py
 
-treesearch/                       # 索引引擎（平铺包，只认 TREESEARCH_*）——决策索引见下
+treesearch/                       # 索引引擎（平铺包，只认 TREESEARCH_*）——决策索引见「决策索引（ADR）」节
 ├── cli.py · __main__.py · config.py · pathutil.py · watch.py · py.typed
 ├── fts.py（FTS5）· tokenizer.py · tree.py · tree_searcher.py · heuristics.py · ghost.py · ripgrep.py · treesearch.py
 ├── indexer.py · search.py
 ├── parsers/                      # pdf / docx / excel / html / mhtml / markitdown / anydoc / pst(+pst_attachment_store) / email_html_md / md_table / ast / treesitter / image_{parser,metadata,store} + registry.py
 └── _bin/                         # 预编译二进制（pst-extract.exe）——**Go 源码在 tools/pst-extract/，非 rust/ 产物**（ADR-0002）
-
-doclens 决策索引（ADR）：
-- 运行时与中间件：0102（auth 最外 / GZip 最内，AP-33）· 0104（热切换并发与两处缺口）· 0118（worker 三态 / watch 前沿节流 / 临时工作区 / 越权 404）· 0043（热切换流程）· 0044（端口冲突）
-- 会话库：0103（schema 演进 / 连接生命周期 / 锁共享 / seq 坐标不变量）· 0105（回放规则细则）· 0026（压缩即事实）· 0027（回退即事实）· 0052（删轮）· 0047（备份恢复）· 0038（导出导入）· 0062（会话搜索）
-- 配置与存储：0106（`.env` 写入纪律 AP-34 / validate 全局 env 副作用）· 0011/0012（预设）· 0014（MCP）· 0084（planify 侧配置）
-- 认证：0108（挑战-响应 / 限速 / 密码与登录会话存储分离 / 明文兜底）· 0001 · 0004
-- 引用与搜索：0107（策展三路 A1/A2/A3）· 0114（宿主五因子重排 / fts 取文档最大值 / 降级链）· 0045（按文件分组）· 0090（引擎三模式）
-- 前端：0123（架构骨架 / hash 路由 / keep-alive / 极简 store）· 0121（md 渲染管线与 XSS 边界）· 0122（API 客户端两套约定与 401 盲区）· 0124（登录态与守卫 fail-open）· 0125（PDF 适配三件 + pdf-compat）· 0126（构建即交付 / SW 缓存）· 0127（轮询体系）· 0128（JSBridge）· 0129（手势阈值与让渡）· 0130（断点与移动端）· 0131（测试体系与三项守卫缺口）· 0132（滚动锚点与书签）
-- 前端样式与层叠：0109（z-index 五档 AP-4）· 0110（`<c-dialog>` top-layer AP-3）· 0111（预览 overlay 与全屏两个陷阱）· 0112（Shoelace 弃用）· 0113（SSE 事件契约 / token 缓冲 / cache_miss）· 0055（主题包）· 0046（CodeMirror）· 0031/0036/0029（预览）· 0016（技能直发）· 0034（对话图片）· 0032（服务端分词）· 0030（diary 守卫）· 0041（深读面板）
-- 数字员工：**0133（派活唯一入口 = 编排技能；可数要求由编排者提取、用户确认后传 requirements，宿主不解析 task）** · 0116（派活并发与失败语义）· 0117（产物目录与实验留档）· 0119（度量细节与幂等键）· 0101（独立交卷回合）· 0070 · 0065 · 0071 · 0072（度量口径仍有效，解析层已废）· 0063 · 0067 · 0068 · 0069（stdio 暴露面，已作废）
-- 看图工具：**0073（`inspect_image` 2026-12-21 起**全局注册**，普通对话与员工均可用；员工侧 `build_vision_injection` 只按 artifact_dir 覆盖 handler，`INJECTED_TOOLS` 已清空）**
-- 技能：0120（安装 zip bomb 双上限 / 换名原子性 / 删除顺序 AP-38）· 0015 · 0041 · 0078
-- 索引宿主侧：0115（file_watcher 七项可靠性修复）· 0018 · 0019 · 0020 · 0088（索引咨询锁）
-- 记忆/日记/Git：0042（纯纪律记忆）· 0007/0008/0030（日记）· 0006（git ours-wins）
-
-treesearch 决策索引（ADR）：
-- 并发与存储：0086（单连接+RLock 粗锁 / 线程本地读连接实测负优化不启用）· 0088（索引咨询锁与「锁失败返回 `[]`」风险）· 0099（GLOB 走索引 / 覆盖索引 / 节点级增量 diff）
-- 指纹与增量：0087（schema 版本 / 解析器盐 / stat-content / 像素指纹 / 移动检测）· 0092（force 补齐范围外文件）
-- 检索：0089（归一化改全局 max）· 0090（auto/tree/flat 三模式与树重排系数）· 0095（查询分类 / OR 拼接 / 短语 ×1.5 / CJK 预分词）
-- 建树：0100（稳定 node_id / 8000 字符拆分 / 头尾总结 / 根节点降权）
-- 解析器：0093（按扩展名分派 / 后注册覆盖 / 分层降级链）· 0094（PST 并发=1 与附件线程池）· 0013（anydoc 旧格式）· 0031（PDF 页表）
-- vision：0085（占位+常驻 Worker）· 0009（结果写回元数据）· 0091（manual 行永不被覆盖 AP-50）
-- ghost：0054（登记机制 / NUL 嗅探 fail-closed）
-- 配置与产物：0097（TREESEARCH_* 清单 / `.treesearch/` 产物 / 发现规则）· 0098（shadow MD 默认关闭）
-- 现状与风险：0096（引擎内宿主名两处越界 / `rust/` 真实身份 / 双引擎共用 db 风险 / 文档漂移清单）
 
 planify/                          # AI 框架（平铺包，只认 PLANIFY_*）——详见 planify/docs/ARCHITECTURE.md
 ├── bootstrap.py · main.py · cli.py · cli_history.py · prompts.py
@@ -142,6 +117,37 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 
 设计标尺 `docs/DESIGN.md`（META 设计系统）；z-index 五档与 >1000 行红线见「前端 · 构建为交付标准」一节。
 
+## 决策索引（ADR）
+
+ADR 全文在 `docs/adr/`（`ADR-00xx`）。按包分组，编号后括号内为该 ADR 的核心结论；加粗为近期需优先掌握的条目。
+
+### doclens
+
+- 运行时与中间件：0102（auth 最外 / GZip 最内，AP-33）· 0104（热切换并发与两处缺口）· 0118（worker 三态 / watch 前沿节流 / 临时工作区 / 越权 404）· 0043（热切换流程）· 0044（端口冲突）
+- 会话库：0103（schema 演进 / 连接生命周期 / 锁共享 / seq 坐标不变量）· 0105（回放规则细则）· 0026（压缩即事实）· 0027（回退即事实）· 0052（删轮）· 0047（备份恢复）· 0038（导出导入）· 0062（会话搜索）
+- 配置与存储：0106（`.env` 写入纪律 AP-34 / validate 全局 env 副作用）· 0011/0012（预设）· 0014（MCP）· 0084（planify 侧配置）
+- 认证：0108（挑战-响应 / 限速 / 密码与登录会话存储分离 / 明文兜底）· 0001 · 0004
+- 引用与搜索：0107（策展三路 A1/A2/A3）· 0114（宿主五因子重排 / fts 取文档最大值 / 降级链）· 0045（按文件分组）· 0090（引擎三模式）
+- 前端：0123（架构骨架 / hash 路由 / keep-alive / 极简 store）· 0121（md 渲染管线与 XSS 边界）· 0122（API 客户端两套约定与 401 盲区）· 0124（登录态与守卫 fail-open）· 0125（PDF 适配三件 + pdf-compat）· 0126（构建即交付 / SW 缓存）· 0127（轮询体系）· 0128（JSBridge）· 0129（手势阈值与让渡）· 0130（断点与移动端）· 0131（测试体系与三项守卫缺口）· 0132（滚动锚点与书签）
+- 前端样式与层叠：0109（z-index 五档 AP-4）· 0110（`<c-dialog>` top-layer AP-3）· 0111（预览 overlay 与全屏两个陷阱）· 0112（Shoelace 弃用）· 0113（SSE 事件契约 / token 缓冲 / cache_miss）· 0055（主题包）· 0046（CodeMirror）· 0031/0036/0029（预览）· 0016（技能直发）· 0034（对话图片）· 0032（服务端分词）· 0030（diary 守卫）· 0041（深读面板）
+- 数字员工：**0133（派活唯一入口 = 编排技能；可数要求由编排者提取、用户确认后传 requirements，宿主不解析 task）** · 0116（派活并发与失败语义）· 0117（产物目录与实验留档）· 0119（度量细节与幂等键）· 0101（独立交卷回合）· 0070 · 0065 · 0071 · 0072（度量口径仍有效，解析层已废）· 0063 · 0067 · 0068 · 0069（stdio 暴露面，已作废）
+- 看图工具：**0073（`inspect_image` 2026-12-21 起**全局注册**，普通对话与员工均可用；员工侧 `build_vision_injection` 只按 artifact_dir 覆盖 handler，`INJECTED_TOOLS` 已清空）**
+- 技能：0120（安装 zip bomb 双上限 / 换名原子性 / 删除顺序 AP-38）· 0015 · 0041 · 0078
+- 索引宿主侧：0115（file_watcher 七项可靠性修复）· 0018 · 0019 · 0020 · 0088（索引咨询锁）
+- 记忆/日记/Git：0042（纯纪律记忆）· 0007/0008/0030（日记）· 0006（git ours-wins）
+
+### treesearch
+
+- 并发与存储：0086（单连接+RLock 粗锁 / 线程本地读连接实测负优化不启用）· 0088（索引咨询锁与「锁失败返回 `[]`」风险）· 0099（GLOB 走索引 / 覆盖索引 / 节点级增量 diff）
+- 指纹与增量：0087（schema 版本 / 解析器盐 / stat-content / 像素指纹 / 移动检测）· 0092（force 补齐范围外文件）
+- 检索：0089（归一化改全局 max）· 0090（auto/tree/flat 三模式与树重排系数）· 0095（查询分类 / OR 拼接 / 短语 ×1.5 / CJK 预分词）
+- 建树：0100（稳定 node_id / 8000 字符拆分 / 头尾总结 / 根节点降权）
+- 解析器：0093（按扩展名分派 / 后注册覆盖 / 分层降级链）· 0094（PST 并发=1 与附件线程池）· 0013（anydoc 旧格式）· 0031（PDF 页表）
+- vision：0085（占位+常驻 Worker）· 0009（结果写回元数据）· 0091（manual 行永不被覆盖 AP-50）
+- ghost：0054（登记机制 / NUL 嗅探 fail-closed）
+- 配置与产物：0097（TREESEARCH_* 清单 / `.treesearch/` 产物 / 发现规则）· 0098（shadow MD 默认关闭）
+- 现状与风险：0096（引擎内宿主名两处越界 / `rust/` 真实身份 / 双引擎共用 db 风险 / 文档漂移清单）
+
 ## 工作目录（跨 worktree）
 
 - 知识库 cortex 是独立仓库：默认 `../cortex` 同级发现，不在同级用 `CORTEX_REPO` env 覆盖——禁止硬编码绝对路径。
@@ -151,15 +157,6 @@ planify/                          # AI 框架（平铺包，只认 PLANIFY_*）�
 ## Skill 维护
 
 改 `doclens/skills/` 下任意技能后立即同步全局：`cp -r doclens/skills/<技能名> ~/.cortex/skills/`（SkillLoader 从全局读，改源文件不自动生效）。同步后下一轮对话自动生效（惰性热重载，无需重启）。
-
-## 删除纪律（2026-12-18 会话库审计后立）
-
-shell 守卫 `is_dangerous_command`（`planify/tools/basic.py`）拦三类：整词破坏命令（sudo/shutdown/reboot/mkfs/dd）、写设备节点（`> /dev/sda`，`2>/dev/null` 不算）、**rm 目标落禁区**（根 / 盘符根 / 家目录 / 用户目录 / 系统顶层 / `.git` / 宿主数据目录 / 家目录下一级隐藏目录）。宿主数据目录名由 `doclens/config.py` 经 `register_protected_rm_paths()` 注入，框架不硬编码。**被拦后不要换写法绕过**——守卫拦的就是禁区，换写法只是把事故推迟到执行那一刻。
-
-- **同步技能禁止「先 rm 再 cp」**：`rm -rf <全局> && cp -r …` 在 cp 失败时全局技能就丢了。`cp -r` 直接覆盖即可，要删旧子目录用 `diff -r --exclude=__pycache__` 校验后单独处理。
-- **删未跟踪目录（`??`）前先打包**：`tar czf .doclens/tmp/<会话>/<名>.tgz <目录>`，一行成本换可恢复。`git rm` 走版本库，不需要。
-- 删任何东西前先 `ls` 看一眼内容，输出里带「删前计数 / 删后核对」。
-- 2026-12-18 审计：67 会话 5464 次 shell 调用，201 条删除命令，无误删事故；发现守卫形同虚设 + 2 次拦截后绕过 + 1 次未备份删未跟踪目录，均已修正。
 
 ## 前端 · 构建为交付标准
 
@@ -233,10 +230,10 @@ shell 守卫 `is_dangerous_command`（`planify/tools/basic.py`）拦三类：整
 
 ## 官网（site/）
 
-- 官网源码在仓库根 `site/`（首页 `site/index.html`，子页 `site/<页>/index.html`），产物说明与发牌记录见 `BRIEF.md`。
+- 官网源码在仓库根 `site/`（首页 `site/index.html`，子页 `site/<页>/index.html`），产物说明与发牌记录见 `BRIEF.md`。**`site/` 整目录不入库**（2026-12-23 起写在 `.gitignore`，历史提交可回溯；因此知识库也不索引它），只在本机保存、靠 `deploy-site.sh` 上线——换机器/clone 需另行同步。
 - 线上：`https://www.doclens.com.cn/doclens/`，腾讯云 nginx alias 到 `/home/lianghao/doclens_release/site`，ssh 密钥直连 `www.doclens.com.cn`。
 - **用户说「部署官网 / 上传官网」→ 跑 `./scripts/deploy-site.sh`**（打包 → 原子替换 → 留 3 份备份 → curl 校验三个 URL），不碰 nginx、不需要 sudo。`--dry-run` 只打包。
-- 页面用 taste-skill（或其继任 software-site）建。**改任何页面前先读 `BRIEF.md` 的「建站规则」节（A 站点地图 / B 页面形态与布局 / C 示意图 / D 验收）和下游说明**——规则由用户逐条确认，与 kit 的整屏节奏冲突时规则优先。
+- 页面用 taste-site 技能建（brief → 页两阶段，验收由用户触发）。**改任何页面前先读 `BRIEF.md` 的「建站规则」节（A 站点地图 / B 页面形态与布局 / C 示意图 / D 验收）和下游说明**——规则由用户逐条确认，与 kit 的整屏节奏冲突时规则优先。
 - 涉及真实界面的示意图：先 `inspect_image` 读原图，再生成，再核对（规则 13）。
 
 ## 启动脚本 start-app.ps1
