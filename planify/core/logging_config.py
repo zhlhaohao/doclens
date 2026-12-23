@@ -288,9 +288,13 @@ def setup_logging(
     # watchdog: inotify/observers 每个内核事件 debug 一次（in-event ...）——日志
     #   文件若在被监控目录内，写日志 → IN_MODIFY → 再 debug 的自反馈风暴（曾把
     #   单日 debug log 刷到 GB 级；Linux inotify 下 1ms 多条）
+    # trafilatura: fetch_url 遇连接超时/SSRF 拦截时打 ERROR（"download error: ..."），
+    #   但 webfetch 的降级链（Trafilatura → Playwright → webfetch 工具兜底）正是
+    #   为此设计的——单次超时不是故障，由 webfetch 自己记 WARNING 即可
+    #   （2026-12-23 实证：github.com 直连超时刷一条 ERROR，同轮 Playwright 降级成功）
     for _name in ("pdfminer", "pdfplumber", "markitdown",
                   "urllib3", "httpx", "httpcore", "asyncio", "filelock",
-                  "sse_starlette", "PIL", "watchdog"):
+                  "sse_starlette", "PIL", "watchdog", "trafilatura"):
         logging.getLogger(_name).setLevel(logging.WARNING)
 
     logger = logging.getLogger(__name__)
