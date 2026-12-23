@@ -29,7 +29,7 @@ import { createSession, fetchSessionDetail, fetchChatTrace } from "../api/sessio
 import { getAssignment, stopAssignment } from "../api/employees";
 import { assignmentCardsOf } from "../utils/assignment-cards";
 import { getStatus } from "../api/status";
-import { router } from "../router/router";
+import { router, focusHistory } from "../router/router";
 import { PreviewController } from "../utils/preview-controller";
 import { ChatSessionOpsController } from "../utils/chat-session-ops-controller";
 import { ChatHistoryController } from "../utils/chat-history-controller";
@@ -512,6 +512,8 @@ export class ChatView extends LitElement {
   @state() private _origin: { sessionId: string; title: string | null; requestId: string } | null = null;
   /** 回退确认框载荷（null = 关闭）：seq 锚点 / content 回填内容 / deadCount 折叠数。 */
   private _unsubscribe?: () => void;
+  /** 上次 store 通知时看到的 view（检测「切回 chat」那一刻，见 _onStoreChange） */
+  private _lastViewSeen: import("../state/types").ViewId | undefined;
   /** 当前流式请求的中断控制器；_stop() 会 abort 它并通知后端停。 */
   private _abortController: AbortController | null = null;
   /** 断开续跑轮询定时器（ADR-0028）：恢复态 generating 占位期间 5s 轮询
@@ -553,11 +555,7 @@ export class ChatView extends LitElement {
     document.addEventListener("visibilitychange", this._onConnectionOpportunity);
     window.addEventListener("pageshow", this._onConnectionOpportunity);
     window.addEventListener("online", this._onConnectionOpportunity);
-    this._unsubscribe = store.subscribe(() => {
-      this.requestUpdate();
-      this._consumePendingSkillChat();
-      this._syncAssignmentPoll();
-    });
+    this._unsubscribe = store.subscribe(() => this._onStoreChange());
     this._loadPreviewPaneWidth();
     // 消费跨视图会话加载请求（来自 history-view）
     const pending = store.getState().pendingSession;
@@ -580,7 +578,54 @@ export class ChatView extends LitElement {
       ? window.matchMedia("(max-width: 1023px)")
       : undefined;
     this._mqMobileViewport?.addEventListener("change", this._onMobileViewportChange);
+    // 系统返回手势 / 浏览器后退（focus 历史栈，见 router.focusHistory）：
+    // 会话内按返回 → 回欢迎页，而不是切 Tab / 退出 App
+    window.addEventListener("popstate", this._onPopState);
+    this._lastViewSeen = store.getState().view;
   }
+
+  /** 切回 chat 视图且会话仍处 focus 态：把 Tab 项就地标记为 focus 项，
+   *  保证返回手势先关会话（否则会先退到上一个 Tab）。见 focusHistory.reenterIfFocus。
+   *  只在 view 从别的 Tab 变为 chat 的那一刻做——进入 focus 本身由
+   *  _loadSession/_ensureSession 调 enter() 压栈，这里不越位。 */
+  private _onStoreChange(): void {
+    this.requestUpdate();
+    this._consumePendingSkillChat();
+    this._syncAssignmentPoll();
+    const s = store.getState();
+    const wasChat = this._lastViewSeen === "chat";
+    if (!wasChat && s.view === "chat" && s.chat.state === "focus") {
+      // 切回 chat 且会话仍处 focus 态：切走时 pop-before-navigate 已把 focus 项
+      // 弹掉，就地重新标记当前 Tab 项，保证返回手势先关会话
+      focusHistory.reenterIfFocus(s.chat.currentSession?.id ?? null, this.previewOpen);
+    }
+    this._lastViewSeen = s.view;
+  }
+
+  /** popstate：栈顶不再是 focus 项 = 用户按了返回 → 退回欢迎页。
+   *  只在当前确为 focus 态且仍在 chat 视图时处理：切 Tab 等别处触发的
+   *  pop（如 #/files → #/chat 之间往返）不干预，避免误关会话。
+   *  注意 popstate 先于 hashchange：此刻 location.hash 已是目标 URL
+   *  （router.current() 会返回 files），而 store.view 仍是出发时的 chat——
+   *  按 store.view 判「用户是从哪个视图按的返回」。 */
+  private _onPopState = (e: PopStateEvent): void => {
+    focusHistory.onPop(
+      e,
+      () => {
+        if (store.getState().view !== "chat") return;
+        if (store.getState().chat.state !== "focus") return;
+        this._backToInitial();
+        // 从 chat 按返回关会话：意图是「回欢迎页」而非「切走」。栈上一项若是
+        // 别的 Tab（切走再切回的路径），就地 replace 回 #/chat，hashchange 不会再
+        // 把用户带走；上一项本就是 #/chat 时无需处理。
+        if (router.current() !== "chat") focusHistory.replaceUrlToChat();
+      },
+      // 从预览层弹回会话层：只关预览，会话保持
+      () => {
+        if (this.previewOpen) void this._closePreviewDirect();
+      },
+    );
+  };
 
 
   /** 移动端会话导航动作（顶栏「更多」菜单）：桌面由 chat-stream 悬浮
@@ -792,6 +837,7 @@ export class ChatView extends LitElement {
     document.removeEventListener("visibilitychange", this._onConnectionOpportunity);
     window.removeEventListener("pageshow", this._onConnectionOpportunity);
     window.removeEventListener("online", this._onConnectionOpportunity);
+    window.removeEventListener("popstate", this._onPopState);
   }
 
   /** 会话库恢复完成（ADR-0047）：重拉历史；当前会话不复存在时回欢迎页。 */
@@ -1291,6 +1337,7 @@ export class ChatView extends LitElement {
       messages: [{ role: "user", content: message, images, created_at: new Date().toISOString() }],
       streaming: true,
     });
+    focusHistory.enter(created.id);
   }
 
   /** 追加用户消息并发起流式请求（会话已就位）。
@@ -1626,6 +1673,13 @@ export class ChatView extends LitElement {
     return !!err && (err as Error).name === "AbortError";
   }
 
+  /** 「新会话」返回按钮：优先走 history.back()（弹掉 focus 项，由 popstate
+   *  统一调 _backToInitial 收尾，保证历史栈与 store 一致）；栈顶不是 focus
+   *  项时（异常路径）直接收尾。 */
+  private _requestBackToInitial() {
+    focusHistory.leave(() => this._backToInitial());
+  }
+
   private _backToInitial() {
     this._stopRecoveryRetry();
     this._resetPreview();
@@ -1663,6 +1717,7 @@ export class ChatView extends LitElement {
       streaming: true, // 恢复请求恰逢断网也保留占位，直到 detail 明确证明已结束
       pendingAsk: null,
     });
+    focusHistory.enter(s.id);
     try {
       const body = await fetchSessionDetail(s.id);
       // 详情权威回填标题/元数据（子行/派活卡跳转只带 id 的最小对象）
@@ -1886,6 +1941,8 @@ export class ChatView extends LitElement {
     const state = await this._preview.open(path);
     if (state.status === "ok" || state.status === "not-indexed") {
       this.previewOpen = true;
+      // 预览是 focus 之上的第二层历史项：返回手势先关预览再退会话
+      focusHistory.enterPreview(store.getState().chat.currentSession?.id ?? null);
     } else if (state.status === "error") {
       this._pushToast(`预览失败：${state.message}`, "error", 5000);
     }
@@ -1895,11 +1952,18 @@ export class ChatView extends LitElement {
     this._preview.onDirtyChange(e.detail.dirty);
   };
 
-  private _closePreview = async (): Promise<void> => {
+  /** 关预览的收尾（不动 history）：栈顶预览项被 popstate 弹掉时直接调这里。 */
+  private _closePreviewDirect = async (): Promise<void> => {
     await this._safeAction(() => {
       this.previewOpen = false;
       this._preview.clear();
     });
+  };
+
+  /** 用户主动关预览（X / 预览区返回）：栈顶是预览层则 history.back() 交给
+   *  popstate 统一收尾（保证历史栈与 UI 一致）；否则直接收尾。 */
+  private _closePreview = async (): Promise<void> => {
+    focusHistory.leavePreview(() => void this._closePreviewDirect());
   };
 
   /** 预览区返回：PST 派生邮件 → 回到该 PST 的邮件列表；其余关闭预览。 */
@@ -2128,7 +2192,7 @@ export class ChatView extends LitElement {
           title=${s.currentSession?.title ?? ""}
           meta=${`${s.messages.length} 条消息`}
           .actions=${this._headerActions}
-          @back=${this._backToInitial}>
+          @back=${this._requestBackToInitial}>
         </focus-header>
         <div class="focus-main ${hasPreview ? "has-preview" : ""}"
              style="--preview-pane-width: ${this._previewPaneWidth}px">

@@ -1,11 +1,11 @@
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   parseHash,
   VIEW_TO_HASH,
   HASH_TO_VIEW,
   DEFAULT_VIEW,
 } from "../src/router/route-map";
-import { router } from "../src/router/router";
+import { router, focusHistory, registerLayerExit } from "../src/router/router";
 import { store, actions, INITIAL_STATE } from "../src/state/store";
 
 /** 测试夹具：每个用例前重置 router / location.hash / store 单例。 */
@@ -263,3 +263,137 @@ describe("diary view guard (ADR-0030)", () => {
     await vi.waitFor(() => expect(store.getState().view).toBe("files"));
   });
 });
+
+describe("focusHistory (会话 focus 态历史栈：返回手势回欢迎页)", () => {
+  it("enter 压入带标记的历史项，URL 不变", () => {
+    router.init();
+    const before = window.location.hash;
+    const depth = window.history.length;
+    focusHistory.enter("s1");
+    expect(window.location.hash).toBe(before);
+    expect(window.history.state).toEqual({ cortexFocus: true, sessionId: "s1" });
+    expect(window.history.length).toBe(depth + 1);
+    expect(focusHistory.peek()).toBe("s1");
+  });
+
+  it("重复 enter 只 replaceState 不叠栈（会话 A→B 切换）", () => {
+    router.init();
+    focusHistory.enter("a");
+    const depth = window.history.length;
+    focusHistory.enter("b");
+    expect(window.history.length).toBe(depth);
+    expect(focusHistory.peek()).toBe("b");
+  });
+
+  it("leave 走 history.back()，popstate 回到非 focus 项", async () => {
+    router.init();
+    focusHistory.enter("s1");
+    const onNotFocus = vi.fn();
+    focusHistory.leave(onNotFocus);
+    expect(onNotFocus).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(window.history.state).toBeNull());
+    expect(focusHistory.peek()).toBeNull();
+  });
+
+  it("onPop：栈顶仍是 focus 项不触发 onExit，非 focus 项触发", () => {
+    const onExit = vi.fn();
+    focusHistory.onPop({ state: { cortexFocus: true, sessionId: "x" } } as PopStateEvent, onExit);
+    expect(onExit).not.toHaveBeenCalled();
+    focusHistory.onPop({ state: null } as PopStateEvent, onExit);
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("focusHistory 与 router.navigate 的 popstate 区分（切 Tab 回 chat 不误关会话）", () => {
+  it("navigate() 时栈顶有 focus 项：先 back() 弹掉再写目标 hash（pop-before-navigate）", async () => {
+    router.init();
+    focusHistory.enter("s1");
+    const onExit = vi.fn();
+    router.navigate("files");
+    // back() 异步：到达后 router 的 onLayerPop 续完导航
+    await vi.waitFor(() => expect(window.location.hash).toBe(VIEW_TO_HASH["files"]));
+    await vi.waitFor(() => expect(store.getState().view).toBe("files"));
+    // 整个过程 onExit 不应被调（是导航，不是用户返回关会话）
+    expect(onExit).not.toHaveBeenCalled();
+    // 栈里不再有滞留的 focus 项
+    expect(focusHistory.hasTopSubPage()).toBe(false);
+  });
+
+  it("navigate() 时栈顶无子页面项：直接写 hash（原路径）", () => {
+    router.init();
+    const onExit = vi.fn();
+    router.navigate("files");
+    expect(window.location.hash).toBe(VIEW_TO_HASH["files"]);
+    focusHistory.onPop({ state: null } as PopStateEvent, onExit);
+    expect(onExit).not.toHaveBeenCalled();
+  });
+
+  it("用户真正按返回（未经 navigate）时 onPop 触发 onExit", () => {
+    router.init();
+    focusHistory.enter("s1");
+    const onExit = vi.fn();
+    focusHistory.onPop({ state: null } as PopStateEvent, onExit);
+    expect(onExit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("focusHistory.reenterIfFocus (切走再切回 chat：focus 项回到栈顶)", () => {
+  it("栈顶不是 focus 项时 push 一层（Tab 项保留在下面）；栈顶已是 focus 项则不动", async () => {
+    router.init();
+    focusHistory.enter("s1");
+    window.history.back();
+    await vi.waitFor(() => expect(focusHistory.peek()).toBeNull());
+    window.history.replaceState(null, "", "#/chat"); // 栈顶 = Tab 项
+    focusHistory.reenterIfFocus("s1");
+    expect(focusHistory.peek()).toBe("s1");
+    focusHistory.reenterIfFocus("other");
+    expect(focusHistory.peek()).toBe("s1");
+    window.history.back();
+    await vi.waitFor(() => expect(window.history.state).toBeNull());
+  });
+
+  it("栈顶已是 focus 项时不动", () => {
+    router.init();
+    focusHistory.enter("s1");
+    focusHistory.reenterIfFocus("other");
+    expect(focusHistory.peek()).toBe("s1");
+  });
+});
+
+describe("focusHistory 预览层（chat 内打开文件预览：返回手势先关预览再退会话）", () => {
+  it("enterPreview 在 focus 项之上再压一层；重复 enter 只 replace", () => {
+    router.init();
+    focusHistory.enter("s1");
+    const depth = window.history.length;
+    focusHistory.enterPreview("s1");
+    expect(window.history.length).toBe(depth + 1);
+    expect(focusHistory.isPreviewOpen()).toBe(true);
+    focusHistory.enterPreview("s1"); // PST 邮件 → 列表 等预览内切换
+    expect(window.history.length).toBe(depth + 1);
+  });
+
+  it("onPop：从预览层弹到会话层 → 只触发 onPreviewClose，不触发 onExit", () => {
+    const onExit = vi.fn();
+    const onPreviewClose = vi.fn();
+    focusHistory.onPop({ state: { cortexFocus: true, sessionId: "s", preview: true } } as PopStateEvent, onExit, onPreviewClose);
+    expect(onPreviewClose).not.toHaveBeenCalled();
+    focusHistory.onPop({ state: { cortexFocus: true, sessionId: "s" } } as PopStateEvent, onExit, onPreviewClose);
+    expect(onPreviewClose).toHaveBeenCalledTimes(1);
+    expect(onExit).not.toHaveBeenCalled();
+    focusHistory.onPop({ state: null } as PopStateEvent, onExit, onPreviewClose);
+    expect(onExit).toHaveBeenCalledTimes(1);
+    expect(onPreviewClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leavePreview：栈顶是预览层走 back()", async () => {
+    router.init();
+    focusHistory.enter("s1");
+    focusHistory.enterPreview("s1");
+    const onNot = vi.fn();
+    focusHistory.leavePreview(onNot);
+    expect(onNot).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(focusHistory.isPreviewOpen()).toBe(false));
+    expect(focusHistory.peek()).toBe("s1"); // 会话层仍在
+  });
+});
+
