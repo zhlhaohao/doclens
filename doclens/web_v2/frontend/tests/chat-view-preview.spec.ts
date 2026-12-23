@@ -4,6 +4,7 @@ import { html } from "lit";
 import "../src/views/chat-view";
 import { ChatView } from "../src/views/chat-view";
 import { store, actions } from "../src/state/store";
+import { focusHistory } from "../src/router/router";
 import { resetStore, setDesktopViewport, setMobileViewport } from "./test-utils";
 
 const baseMessages = [
@@ -110,13 +111,23 @@ describe("<chat-view> reference preview", () => {
     mockPreviewOk();
     const el = await fixture(html`<chat-view></chat-view>`) as ChatView;
     await el.updateComplete;
+    // 真实流程里预览层压在会话层之上（_loadSession → focusHistory.enter）；
+    // focusChat() 直接写 store 没压会话层，这里补上，否则关预览的 popstate
+    // 会弹到 null 被当成「退会话」而不是「关预览」
+    focusHistory.enter("s1");
     await (el as any)._onReferenceClick({ detail: { path: "docs/a.md" } } as any);
     await new Promise((r) => setTimeout(r, 20));
     await el.updateComplete;
     expect((el as any).previewOpen).toBe(true);
+    expect(focusHistory.isPreviewOpen()).toBe(true);
     (el as any)._closePreview();
+    // 关预览走 history.back()（预览层在会话层之上），popstate 异步到达后统一收尾
+    await vi.waitFor(() => expect((el as any).previewOpen).toBe(false));
     await el.updateComplete;
     expect((el as any).previewOpen).toBe(false);
+    // 只弹预览层：会话层仍在栈顶，会话未退出
+    expect(focusHistory.peek()).toBe("s1");
+    expect(store.getState().chat.state).toBe("focus");
   });
 
   it("_onPreviewSaved resets previewDirty=false (blocks spurious discard confirm)", async () => {
