@@ -237,6 +237,59 @@ describe("<chat-message> placeholder line: model · elapsed · tokens", () => {
     expect(text(el)).toContain("3.5k tokens");
   });
 
+  /** 实际调用模型（2026-12-23）：progress.model = 本次调用实际 model id，
+   *  兜底切换（ADR-0061）后与激活预设名不同——占位行必须优先显示前者，
+   *  否则用户看到的是"配置的模型"而非"正在回答的模型"。 */
+  it("prefers progress.model (actual model in use) over modelName (active preset)", async () => {
+    const el = await mount(
+      { thinking: "推理片段", progress: { tokens: 10, elapsed_sec: 3, phase: "generating", model: "glm-4.6-air" } },
+      { modelName: "GLM-5.4-pro", generating: true },
+    );
+    await el.updateComplete;
+    const t = text(el);
+    expect(t).toContain("glm-4.6-air");
+    expect(t).not.toContain("GLM-5.4-pro");
+  });
+
+  it("falls back to modelName when progress.model absent (old runner)", async () => {
+    const el = await mount(
+      { thinking: "推理片段", progress: { tokens: 10, elapsed_sec: 3, phase: "generating" } },
+      { modelName: "GLM-5.4-pro", generating: true },
+    );
+    await el.updateComplete;
+    expect(text(el)).toContain("GLM-5.4-pro");
+  });
+
+  it("prefers progress.model_label (preset name) over raw progress.model", async () => {
+    const el = await mount(
+      { thinking: "推理片段", progress: { tokens: 10, elapsed_sec: 3, phase: "generating",
+        model: "glm-4.6-air", model_label: "GLM-4.6-兜底" } },
+      { modelName: "GLM-5.4-pro", generating: true },
+    );
+    await el.updateComplete;
+    const t = text(el);
+    expect(t).toContain("GLM-4.6-兜底");
+    expect(t).not.toContain("glm-4.6-air");
+    expect(t).not.toContain("GLM-5.4-pro");
+  });
+
+  it("updates when progress.model changes after a fallback switch", async () => {
+    // 同一气泡：先主模型心跳，切换后下一次心跳带兜底模型 id——文案跟着变
+    const el = await mount(
+      { thinking: "推理片段", progress: { tokens: 10, elapsed_sec: 3, phase: "generating", model: "glm-5.4-pro" } },
+      { modelName: "GLM-5.4-pro", generating: true },
+    );
+    await el.updateComplete;
+    expect(text(el)).toContain("glm-5.4-pro");
+    el.message = { role: "assistant", content: "", thinking: "推理片段",
+      progress: { tokens: 20, elapsed_sec: 6, phase: "generating",
+        model: "glm-4.6-air", model_label: "GLM-4.6-兜底" } } as any;
+    await el.updateComplete;
+    const t = text(el);
+    expect(t).toContain("GLM-4.6-兜底");
+    expect(t).not.toContain("glm-5.4-pro");
+  });
+
   it("recovering without stream → background notice, no '思考中'", async () => {
     const el = await mount({}, { recovering: true });
     await el.updateComplete;

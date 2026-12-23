@@ -141,13 +141,19 @@ class ProgressEvent(TypedDict):
 
     round_tokens / round_elapsed_sec（2026-12-08）：**整回合**累计口径——
     tokens / elapsed_sec 是调用级（工具链每次调用归零），宿主占位行用累计
-    口径显示才不会在工具轮之间复位。缺省不携带（旧 runner / 子代理）。"""
+    口径显示才不会在工具轮之间复位。缺省不携带（旧 runner / 子代理）。
+    model（2026-12-23）：本次调用实际 model id——兜底切换（ADR-0061）后与
+    激活预设名不同，占位行优先显示它；缺省不携带（前端回退 status.model_name）。
+    model_label：model 对应的用户可见名（预设名 / 兜底候选 label），前端
+    优先展示；缺省不携带（前端退回 model）。"""
     type: str  # "progress"
     tokens: int
     elapsed_sec: float
     phase: str  # "generating" | "thinking"
     round_tokens: NotRequired[int]
     round_elapsed_sec: NotRequired[float]
+    model: NotRequired[str]
+    model_label: NotRequired[str]
 
 
 class FallbackEvent(TypedDict, total=False):
@@ -288,10 +294,14 @@ def progress_event(
     *,
     round_tokens: int | None = None,
     round_elapsed_sec: float | None = None,
+    model: str | None = None,
+    model_label: str | None = None,
 ) -> ProgressEvent:
     """生成进度心跳（仅当轮 SSE，不落库——长生成期间给界面存活信号）。
 
-    round_* 为整回合累计口径，有则透传；无则不出键（前端回退调用级字段）。"""
+    round_* 为整回合累计口径，有则透传；无则不出键（前端回退调用级字段）。
+    model / model_label 同理：有则透传（前端占位行优先 model_label，再 model），
+    无则不出键。"""
     ev: ProgressEvent = {
         "type": "progress",
         "tokens": int(tokens),
@@ -302,6 +312,10 @@ def progress_event(
         ev["round_tokens"] = int(round_tokens)
     if round_elapsed_sec is not None:
         ev["round_elapsed_sec"] = round(float(round_elapsed_sec), 1)
+    if model:
+        ev["model"] = str(model)
+    if model_label:
+        ev["model_label"] = str(model_label)
     return ev
 
 

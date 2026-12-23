@@ -482,8 +482,10 @@ export class ChatMessageEl extends LitElement {
   /** 恢复态（ADR-0028 断开续跑）：占位文案从「思考中」换为后台续跑说明
    *  （无本地 SSE 流，5s 轮询接管——秒表仍走，给「仍在进行」的进展感）。 */
   @property({ type: Boolean }) recovering = false;
-  /** 当前 AI 模型名（来自 /api/status.model_name：激活 LLM 预设名优先，回退 model id）。
-   *  assistant 占位行会展示「{modelName} · 59s · 3.5k tokens」，空串/null 时仅显示「思考中...」。 */
+  /** 当前激活模型名（来自 /api/status.model_name：激活 LLM 预设名优先，回退 model id）。
+   *  assistant 占位行展示「{模型} · 59s · 3.5k tokens」；**仅作回退**——progress 事件
+   *  携带 model / model_label（本次实际调用及其预设名，兜底切换后不同）时优先用后者
+   *  （2026-12-23）。空串/null 时仅显示「思考中...」。 */
   @property({ attribute: false }) modelName: string | null = null;
   /** 复制成功后的瞬时反馈：图标由 copy 变 check，1.5s 后恢复 */
   @state() private _copied = false;
@@ -818,14 +820,6 @@ export class ChatMessageEl extends LitElement {
       // 文案精简（2026-12-08）：占位行只留「模型 · 秒表 · token 数」，去掉
       // 「思考中 / 推理中 / 生成中 / 已生成约」等状态词——思考流滑窗、秒表
       // 走动与递增的 token 数已足够表达"在跑"，状态词只是重复信息。
-      const prefix = stream
-        ? (this.modelName ?? "思考中")
-        : this.recovering
-          ? "正在后台继续生成（每 5 秒检查）"
-          : (this.modelName ?? "思考中");
-      // 思考流（2026-10-05）：占位期间以双行尾部滑窗展示被动接收的推理增量；
-      // 无思考流（服务端不发）退化为静态「思考中...」占位。
-      // 耗时计数（P2 反馈）：秒表随 generating 走——长静默有进展感。
       // 生成进度（2026-12-07）：后端按时间节流推 progress——长思考/长生成
       // （实测单次 7.7 万 token 耗时十几分钟）期间显示 token 数，
       // 否则界面近乎静止、误判为挂起。tokens 是估算值（增量字符数 ÷4）。
@@ -837,8 +831,17 @@ export class ChatMessageEl extends LitElement {
         ? (prog.round_elapsed_sec ?? prog.elapsed_sec)
         : (this._elapsedTimer !== undefined ? this._elapsedSec : null);
       const tokens = prog ? (prog.round_tokens ?? prog.tokens) : null;
+      // 模型名口径（2026-12-23）：优先 progress.model_label——本次调用**实际**
+      // 模型的可见名（预设名；兜底切换 ADR-0061 后为候选 label），其次裸
+      // model id；旧 runner 都不携带时回退 status.model_name（激活预设名）。
+      const liveModel = prog?.model_label || prog?.model || this.modelName || null;
+      const prefixWithModel = stream
+        ? (liveModel ?? "思考中")
+        : this.recovering
+          ? "正在后台继续生成（每 5 秒检查）"
+          : (liveModel ?? "思考中");
       return html`
-        <div class="thinking">${prefix}${stream ? "" : "..."}${elapsed !== null
+        <div class="thinking">${prefixWithModel}${stream ? "" : "..."}${elapsed !== null
           ? html`<span class="elapsed"> · ${formatElapsed(elapsed)}</span>`
           : null}${tokens !== null
           ? html`<span class="progress"> · ${formatTokens(tokens)} tokens</span>`

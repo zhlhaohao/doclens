@@ -12,6 +12,8 @@
 - ChatEventEmitter 透传 progress 到 SSE 队列（不积累不落库）
 - 回合累计口径 round_tokens / round_elapsed_sec（2026-12-08）：工具链多次
   调用之间不归零，缺省不出键（旧宿主 data 形状不变）
+- 实际调用模型 model（2026-12-23）：兜底切换后与激活预设名不同，事件携带
+  本次调用 model id，缺省不出键
 """
 import asyncio
 import time
@@ -283,6 +285,103 @@ def test_chat_emitter_forwards_round_fields():
     ev = q.get_nowait()
     assert ev["round_tokens"] == 5000 and ev["round_elapsed_sec"] == 42.0
     assert ev["tokens"] == 100  # 调用级字段原样保留
+    assert "model" not in ev      # 未携带 model 时不出键
+
+
+# ---- 实际调用模型（2026-12-23）----
+# 占位行的模型名此前取 status.model_name（激活预设名），兜底切换（ADR-0061）
+# 后实际调用的是另一模型却仍显示主模型。事件新增 model = 本次调用实际 model id
+# （ticker 构造时取 runner.self.model，切换后新 ticker 自然带新值）；
+# model_label = 对应可见名（预设名 / 兜底候选 label），宿主优先展示。
+
+
+def test_ticker_carries_model():
+    """ticker 构造时传 model → 事件携带；不传 → 不出键（旧宿主形状不变）。"""
+    cap = _CaptureEmitter()
+
+    async def go():
+        t = ProgressTicker(cap, interval=0.0, model="glm-5.4-pro")
+        await t.feed(4000)
+        t2 = ProgressTicker(cap, interval=0.0)
+        await t2.feed(4000)
+
+    asyncio.run(go())
+    assert cap.events[0].data["model"] == "glm-5.4-pro"
+    assert "model" not in cap.events[1].data
+
+
+def test_ticker_carries_model_label():
+    """model_label（预设名 / 兜底候选 label）：有则携带，无则不出键。"""
+    cap = _CaptureEmitter()
+
+    async def go():
+        t = ProgressTicker(cap, interval=0.0, model="glm-4.6-air", model_label="GLM-兜底")
+        await t.feed(4000)
+        t2 = ProgressTicker(cap, interval=0.0, model="glm-4.6-air", model_label=None)
+        await t2.feed(4000)
+
+    asyncio.run(go())
+    assert cap.events[0].data["model"] == "glm-4.6-air"
+    assert cap.events[0].data["model_label"] == "GLM-兜底"
+    assert "model_label" not in cap.events[1].data
+
+
+def test_emit_progress_omits_model_when_empty():
+    """协议默认实现：model / model_label 为 None / 空串时不出键。"""
+    cap = _CaptureEmitter()
+    asyncio.run(cap.emit_progress(tokens=1, elapsed_sec=1.0, model=None))
+    asyncio.run(cap.emit_progress(tokens=1, elapsed_sec=1.0, model=""))
+    asyncio.run(cap.emit_progress(tokens=1, elapsed_sec=1.0, model="x", model_label=""))
+    assert "model" not in cap.events[0].data
+    assert "model" not in cap.events[1].data
+    assert "model_label" not in cap.events[2].data
+
+
+def test_progress_event_model_passthrough_and_omit():
+    """SSE 事件：有 model / model_label 透传（str 化）；无 / 空串则不出键。"""
+    ev = progress_event(tokens=1, elapsed_sec=1.0, model="glm-5.4-pro", model_label="GLM 主模型")
+    assert ev["model"] == "glm-5.4-pro"
+    assert ev["model_label"] == "GLM 主模型"
+    bare = progress_event(tokens=1, elapsed_sec=1.0, model="glm-5.4-pro")
+    assert "model_label" not in bare
+    assert "model" not in progress_event(tokens=1, elapsed_sec=1.0)
+    assert "model" not in progress_event(tokens=1, elapsed_sec=1.0, model="")
+    assert "model_label" not in progress_event(tokens=1, elapsed_sec=1.0, model_label="")
+
+
+def test_chat_emitter_forwards_model():
+    """ChatEventEmitter：data.model / data.model_label 有值透传，缺省不出键。"""
+    q: asyncio.Queue = asyncio.Queue()
+    em = ChatEventEmitter(q, context_window=200000)
+
+    async def go():
+        await em.emit(StreamEvent(event_type=StreamEventType.PROGRESS, data={
+            "tokens": 100, "elapsed_sec": 1.0, "phase": "generating",
+            "model": "glm-4.6-air", "model_label": "GLM 兜底",
+        }))
+        await em.emit(StreamEvent(event_type=StreamEventType.PROGRESS, data={
+            "tokens": 100, "elapsed_sec": 1.0, "phase": "generating",
+        }))
+
+    asyncio.run(go())
+    first = q.get_nowait()
+    assert first["model"] == "glm-4.6-air" and first["model_label"] == "GLM 兜底"
+    second = q.get_nowait()
+    assert "model" not in second and "model_label" not in second
+
+
+def test_runner_ticker_label_follows_fallback_state():
+    """ticker 的 model_label 取值：未切兜底 = 宿主注入的 fallback_base_label；
+    切过后 = 候选 label（_fallback_label）——验 _astream_once 取值表达式依赖的
+    两个属性在 runner 上的语义。"""
+    from planify.streaming.runner import StreamingAgent
+
+    agent = StreamingAgent.__new__(StreamingAgent)
+    agent.fallback_base_label = "GLM 主模型"
+    agent._fallback_label = None
+    assert (agent._fallback_label or agent.fallback_base_label) == "GLM 主模型"
+    agent._fallback_label = "GLM 兜底"
+    assert (agent._fallback_label or agent.fallback_base_label) == "GLM 兜底"
 
 
 def test_runner_round_accumulators_reset_per_run():

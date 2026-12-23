@@ -77,10 +77,14 @@ export interface ChatMessage {
    *  不落库，刷新后不存在。tokens 是估算值（增量字符数 ÷4）。
    *  round_*（2026-12-08）为整回合累计口径——tokens / elapsed_sec 是调用级
    *  （工具链每次调用归零），占位行优先显示 round_* 才不会在工具轮之间复位；
-   *  旧 runner 不携带时回退调用级字段。 */
+   *  旧 runner 不携带时回退调用级字段。model / model_label（2026-12-23）为本次
+   *  调用实际 model id 及其可见名（预设名）——兜底切换后与激活预设名不同，
+   *  占位行优先显示 model_label、再 model；旧 runner 不携带时回退 modelName
+   *  属性（status.model_name）。 */
   progress?: {
     tokens: number; elapsed_sec: number; phase: "generating" | "thinking";
     round_tokens?: number; round_elapsed_sec?: number;
+    model?: string; model_label?: string;
   };
   /** 对话图片（ADR-0034）：user 消息的 images 平级数组（后端 payload 原样），
    *  渲染为气泡内缩略图行；无图消息无此字段（旧数据零兼容负担）。 */

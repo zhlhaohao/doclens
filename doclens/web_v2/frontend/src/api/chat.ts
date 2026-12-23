@@ -14,10 +14,11 @@ export interface UsagePayload {
 }
 
 /** 生成进度心跳（2026-12-07）；round_*（2026-12-08）为整回合累计口径，
- *  旧 runner 不携带时缺省。 */
+ *  旧 runner 不携带时缺省。model / model_label（2026-12-23）= 本次调用实际
+ *  model id 及其可见名（预设名）。 */
 export type ProgressEvent = {
   type: "progress"; tokens: number; elapsed_sec: number; phase: "generating" | "thinking";
-  round_tokens?: number; round_elapsed_sec?: number;
+  round_tokens?: number; round_elapsed_sec?: number; model?: string; model_label?: string;
 };
 
 export type ChatStreamEvent =
@@ -213,6 +214,9 @@ export async function* chatStream(
         };
         if (d.round_tokens !== undefined && d.round_tokens !== null) p.round_tokens = Number(d.round_tokens);
         if (d.round_elapsed_sec !== undefined && d.round_elapsed_sec !== null) p.round_elapsed_sec = Number(d.round_elapsed_sec);
+        // 实际调用模型（2026-12-23）：兜底切换后与激活预设不同，有则透传
+        if (typeof d.model === "string" && d.model) p.model = d.model;
+        if (typeof d.model_label === "string" && d.model_label) p.model_label = d.model_label;
         yield p;
       }
     } else if (ev.event === "done") {

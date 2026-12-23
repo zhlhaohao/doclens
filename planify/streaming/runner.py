@@ -261,11 +261,16 @@ class ProgressTicker:
       轮之间「归零复位」。传入 ``round_chars_base`` / ``round_t0`` 可让事件
       额外携带 ``round_tokens`` / ``round_elapsed_sec``（本回合所有调用累计），
       宿主展示层用累计口径即不复位。
+    - ``model``（2026-12-23）：本次调用实际 model id（构造时取 runner 当前
+      ``self.model``，兜底切换后新 ticker 自然带新值）；宿主占位行据此显示
+      真实调用模型而非激活预设名。None 不携带。
+    - ``model_label``：对应的用户可见名（预设名，宿主注入；兜底切换后为候选
+      label）。有则宿主优先展示它，缺省退回 model。
     """
 
     __slots__ = (
         "_emitter", "_interval", "_chars", "_t0", "_last", "_phase",
-        "_round_chars_base", "_round_t0",
+        "_round_chars_base", "_round_t0", "_model", "_model_label",
     )
 
     def __init__(
@@ -274,6 +279,8 @@ class ProgressTicker:
         interval: float = 3.0,
         round_chars_base: int = 0,
         round_t0: Optional[float] = None,
+        model: Optional[str] = None,
+        model_label: Optional[str] = None,
     ) -> None:
         self._emitter = emitter
         self._interval = interval
@@ -284,6 +291,12 @@ class ProgressTicker:
         # 回合累计基线：调用方维护「此前所有调用已累计字符数」与「回合起点」
         self._round_chars_base = int(round_chars_base)
         self._round_t0 = self._t0 if round_t0 is None else float(round_t0)
+        # 本次调用实际使用的 model id（2026-12-23）：兜底切换会改 self.model，
+        # 每次调用新建 ticker 时取当前值——宿主占位行据此显示真实模型而非
+        # 激活预设名。None 不携带（宿主回退 status.model_name）。
+        self._model = model
+        # 对应的用户可见名（预设名，宿主注入）：有则优先于裸 model id 展示。
+        self._model_label = model_label
 
     @property
     def chars(self) -> int:
@@ -311,6 +324,8 @@ class ProgressTicker:
                 phase=self._phase,
                 round_tokens=max(1, (self._round_chars_base + self._chars) // 4),
                 round_elapsed_sec=now - self._round_t0,
+                model=self._model,
+                model_label=self._model_label,
             )
         except Exception:  # noqa: BLE001
             # 进度心跳是纯展示层信号，绝不能因宿主实现问题中断主流程
@@ -1565,11 +1580,15 @@ class StreamingAgent:
         # 同量级）；真实 output_tokens 在调用结束才由 usage 给出。
         # 回合累计基线（2026-12-08）：带上此前调用累计字符数与回合起点，事件
         # 额外携带 round_tokens / round_elapsed_sec，宿主展示不复位。
+        # 可见名：切过兜底 = 候选 label；未切 = 宿主注入的主模型预设名
+        # （fallback_base_label）；都无则 None，事件只带裸 model id。
         progress_ticker = ProgressTicker(
             self.emitter,
             interval=3.0,
             round_chars_base=self._round_progress_chars,
             round_t0=self._round_progress_t0,
+            model=self.model,
+            model_label=self._fallback_label or self.fallback_base_label,
         )
         # 调用结束把本次字符数并入回合基线（2026-12-08）：下次调用的 ticker
         # 在此基础上累计，事件里的 round_tokens 不在工具轮之间归零。finally：

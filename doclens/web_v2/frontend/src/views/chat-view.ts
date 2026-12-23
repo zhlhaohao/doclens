@@ -93,6 +93,7 @@ export function applyStreamEvent(messages: ChatMessage[], ev: ChatStreamEvent): 
     return [...head, { ...last, progress: {
       tokens: ev.tokens, elapsed_sec: ev.elapsed_sec, phase: ev.phase,
       round_tokens: ev.round_tokens, round_elapsed_sec: ev.round_elapsed_sec,
+      model: ev.model, model_label: ev.model_label,
     } }];
   }
   if (ev.type === "tool_call") {

@@ -291,6 +291,8 @@ class EventEmitter(Protocol):
         *,
         round_tokens: Optional[int] = None,
         round_elapsed_sec: Optional[float] = None,
+        model: Optional[str] = None,
+        model_label: Optional[str] = None,
     ) -> None:
         """发射生成进度心跳（长思考/长生成期间的存活信号）。
 
@@ -311,6 +313,11 @@ class EventEmitter(Protocol):
             round_tokens: **整回合**累计估算 token 数（2026-12-08）——工具链
                 多次调用之间不归零；缺省不携带（宿主回退到调用级 tokens）
             round_elapsed_sec: 整回合已耗时（秒），同上
+            model: 本次调用实际使用的 model id（2026-12-23）——兜底切换会换
+                模型，宿主占位行据此显示真实模型；缺省不携带（宿主回退到
+                激活预设名）
+            model_label: model 对应的用户可见名（预设名 / 兜底候选 label），
+                宿主优先展示；缺省不携带（宿主退回 model）
         """
         data: Dict[str, Any] = {
             "tokens": int(tokens),
@@ -321,6 +328,10 @@ class EventEmitter(Protocol):
             data["round_tokens"] = int(round_tokens)
         if round_elapsed_sec is not None:
             data["round_elapsed_sec"] = round(float(round_elapsed_sec), 1)
+        if model:
+            data["model"] = str(model)
+        if model_label:
+            data["model_label"] = str(model_label)
         await self.emit(
             StreamEvent(event_type=StreamEventType.PROGRESS, data=data)
         )

@@ -350,6 +350,14 @@ class ChatEventEmitter(EventEmitter):
                         float(event.data["round_elapsed_sec"])
                         if event.data.get("round_elapsed_sec") is not None else None
                     ),
+                    model=(
+                        str(event.data["model"])
+                        if event.data.get("model") else None
+                    ),
+                    model_label=(
+                        str(event.data["model_label"])
+                        if event.data.get("model_label") else None
+                    ),
                 )
             )
 
