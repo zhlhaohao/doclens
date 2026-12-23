@@ -46,16 +46,16 @@ python -m playwright install chromium --only-shell   # webfetch 二级降级需�
 ├── rust/                         # 独立 Rust CLI `ts`（crate `treesearch` v1.0.8）——**Python 侧零调用**，非引擎加速路径；schema/功能已落后 Python 版，且与 Python 共用 `.treesearch/index.db`（互开有风险）。详见 ADR-0096
 ├── tests/                        # pytest 主目录（168 个 test_*.py + e2e/ 测试方案 + fixtures/ 语料）
 ├── docs/                         # 项目文档：adr/（ADR-00xx）、db_schema.md、doclens-config-parameters.md、memory-how-it-works.md、jsbridge/、claude-code-skill-frontmatter.md
-├── scripts/                      # 仓库级维护脚本（trace_hit_rate.py）
+├── scripts/                      # 仓库级维护脚本（trace_hit_rate.py / deploy-site.sh / site-map.py）；**不入库**（2026-12-23 起 `.gitignore`，仅本机）
 ├── tools/                        # 外置小工具（pst-extract）
-├── test_work_dir/                # demo 数据（供测试用，不是 GUI 知识库）
+├── test_work_dir/                # demo 数据（供测试用，不是 GUI 知识库）；**不入库**（2026-12-23 起 `.gitignore`，历史提交可回溯）
 ├── build/ · dist/                # 构建/打包产物（生成物，勿手改）
 ├── .github/workflows/            # CI：ubuntu.yml（测试）/ release.yml（发版）
 ├── pyproject.toml                # doclens 打包配置 + dev 依赖组
 ├── publish-pypi.ps1 · publish_pypi.py   # 逐包发包脚本（release 技能使用）
 ├── start-app.ps1                 # 启动脚本（gui / tui / search / read_document / ai / index）
 ├── CLAUDE.md · CONTEXT.md · PRODUCT.md · README.md(.en.md) · LICENSE
-└── 员工产物/ · 周报/ · 论文/      # 知识库内容（非代码）
+└── 员工产物/ · 周报/ · 论文/      # 知识库内容（非代码）；**周报/ 与 论文/ 不入库**（2026-12-23 起 `.gitignore`，历史提交可回溯）
 ```
 
 ### 三个 Python 包的内部结构
@@ -213,7 +213,7 @@ ADR 全文在 `docs/adr/`（`ADR-00xx`）。按包分组，编号后括号内为
 | 注入/压缩产物（`planify` 提示注入、`api/chat.py` 压缩） | `pytest tests/test_planify_injection.py tests/test_injection_ack.py tests/test_compact_transcript_dir.py tests/test_writeback_observability.py -q` |
 | 进程/运行时（`worker_lifecycle.py`、`runtime_info.py`、`deps.py`、`tmp_workspace.py`、`path_safety.py`、`syntax_tokens.py`、`word_window.py`） | `pytest tests/test_worker_lifecycle.py tests/test_runtime_info.py tests/test_deps_locks.py tests/test_tmp_workspace.py tests/test_syntax_tokens.py tests/test_word_window.py -q`——**注意 `path_safety.py` 无对应测试**（该行清单里没有它，ADR-0118） |
 | 版本探测（`runtime_info.py` 版本检查） | `pytest tests/test_version_check.py -q` |
-| treesearch 其他（`pathutil.py`、`scripts/trace_hit_rate.py`） | `pytest tests/test_pathutil_source_type.py tests/test_trace_hit_rate_script.py -q` |
+| treesearch 其他（`pathutil.py`） | `pytest tests/test_pathutil_source_type.py -q`（`scripts/trace_hit_rate.py` 已不入库，其测试 `test_trace_hit_rate_script.py` 已删） |
 | 前端 API 层（`api/*.ts`） | `npm run test -- tests/api.spec.ts tests/api-auth.spec.ts tests/api-client-sse-signal.spec.ts tests/api-diary.spec.ts tests/api-documents.spec.ts tests/api-files.spec.ts tests/api-preview.spec.ts tests/api-status.spec.ts tests/config-api.spec.ts tests/client-401.spec.ts`（cwd=frontend） |
 | 前端状态/路由（`state/`、`router/`） | `npm run test -- tests/router.spec.ts tests/store-*.spec.ts tests/session-persistence.spec.ts tests/session-memory.spec.ts tests/recent-skills.spec.ts`（cwd=frontend） |
 | 前端 controller 层扩展（chat-employees / chat-turn-hop / probe / bookmarks） | 同名 spec 有则跑同名：`tests/chat-turn-hop-controller.spec.ts`、`tests/bookmarks.unit.spec.ts`；chat-employees 与 probe 无同名 spec，跑其视图 spec：`tests/chat-view-session.spec.ts`、`tests/employee-timeline.spec.ts`、`tests/settings-view.spec.ts` |
@@ -232,7 +232,7 @@ ADR 全文在 `docs/adr/`（`ADR-00xx`）。按包分组，编号后括号内为
 
 - 官网源码在仓库根 `site/`（首页 `site/index.html`，子页 `site/<页>/index.html`），产物说明与发牌记录见 `BRIEF.md`。**`site/` 整目录不入库**（2026-12-23 起写在 `.gitignore`，历史提交可回溯；因此知识库也不索引它），只在本机保存、靠 `deploy-site.sh` 上线——换机器/clone 需另行同步。
 - 线上：`https://www.doclens.com.cn/doclens/`，腾讯云 nginx alias 到 `/home/lianghao/doclens_release/site`，ssh 密钥直连 `www.doclens.com.cn`。
-- **用户说「部署官网 / 上传官网」→ 跑 `./scripts/deploy-site.sh`**（打包 → 原子替换 → 留 3 份备份 → curl 校验三个 URL），不碰 nginx、不需要 sudo。`--dry-run` 只打包。
+- **用户说「部署官网 / 上传官网」→ 跑 `./scripts/deploy-site.sh`**（打包 → 原子替换 → 留 3 份备份 → curl 校验三个 URL），不碰 nginx、不需要 sudo。`--dry-run` 只打包。**`scripts/` 不入库**（2026-12-23 起），脚本只在本机——换机器/clone 需另行同步。
 - 页面用 taste-site 技能建（brief → 页两阶段，验收由用户触发）。**改任何页面前先读 `BRIEF.md` 的「建站规则」节（A 站点地图 / B 页面形态与布局 / C 示意图 / D 验收）和下游说明**——规则由用户逐条确认，与 kit 的整屏节奏冲突时规则优先。
 - 涉及真实界面的示意图：先 `inspect_image` 读原图，再生成，再核对（规则 13）。
 
