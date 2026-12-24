@@ -16,6 +16,7 @@ import { logout } from "../api/auth";
 import { closeWebview, isWebviewContainer } from "../utils/jsbridge";
 import { router } from "../router/router";
 import { watchStatusLabel } from "../utils/watch-status";
+import { startUpdateNotifier, markSeen, type UpdateNotifierState } from "../utils/update-notifier";
 import {
   APP_THEME_LABELS,
   APP_THEME_ORDER,
@@ -216,6 +217,22 @@ export class AppBar extends LitElement {
       background: var(--cortex-primary-soft);
       border-color: var(--cortex-border);
     }
+    /* 新版本角标（utils/update-notifier）：头像右上角一枚安静的小圆点，
+       不闪不弹——想升就点「关于」。 */
+    .avatar-btn { position: relative; }
+    .avatar-dot {
+      position: absolute;
+      top: 2px; right: 2px;
+      width: 9px; height: 9px;
+      border-radius: 50%;
+      background: var(--cortex-danger);
+      border: 2px solid var(--cortex-bg);
+      box-sizing: content-box;
+    }
+    .menu-item.has-update .label {
+      color: var(--cortex-primary);
+      font-weight: 600;
+    }
     .avatar {
       width: 32px; height: 32px;
       border-radius: 50%;
@@ -290,6 +307,10 @@ export class AppBar extends LitElement {
   @state() private _backupDialogOpen = false;
   /** 关于对话框开关（用户菜单「关于」）：显示前后端构建版本 */
   @state() private _aboutOpen = false;
+  /** 后台静默检查新版本（utils/update-notifier）：有未看过的新版本 → 头像角标 + 菜单项文案。
+   *  不弹 toast、不出模态：用户想升就点「关于」。 */
+  @state() private _newVersion: UpdateNotifierState | null = null;
+  private _offUpdateNotifier?: () => void;
   /** 应用主题（ADR-0055）：app-bar 快捷钮循环切换；订阅外部变更（设置页色卡）同步图标。 */
   @state() private _appTheme: AppTheme = readAppTheme();
   private _offAppThemeChange?: () => void;
@@ -387,6 +408,11 @@ export class AppBar extends LitElement {
   private _onAboutMenuClick() {
     this._menuOpen = false;
     this._aboutOpen = true;
+    // 用户主动看了关于 → 该版本不再亮角标（弹窗里的「有新版本 + 升级」仍在）
+    if (this._newVersion) {
+      markSeen(this._newVersion.latest);
+      this._newVersion = null;
+    }
   }
 
   /** 菜单「重载页面」：整页 reload（解决 PWA 旧 bundle 不换新；
@@ -470,6 +496,21 @@ export class AppBar extends LitElement {
     this._syncFromStore();
     this._syncDocumentTitle();
     this._unsubStore = store.subscribe(() => { this._syncFromStore(); this._syncDocumentTitle(); });
+    // 后台静默检查新版本：延迟 60s、24h 一次、失败静默、开发态不查（不扰民）
+    void this._startUpdateNotifier();
+  }
+
+  /** 开发态判定走 /api/health（一次）；拿不到按开发态处理 = 不查（宁可漏提醒不骚扰）。
+   *  升级器把本页杀掉重启后新 app-bar 会重新挂：24h 节流由 localStorage 保证不重复打扰。 */
+  private async _startUpdateNotifier() {
+    let dev = true;
+    try {
+      const r = await fetch("/api/health", { cache: "no-store", signal: AbortSignal.timeout(5000) });
+      dev = !!((await r.json()) as { dev?: boolean }).dev;
+    } catch {
+      return;
+    }
+    this._offUpdateNotifier = startUpdateNotifier(dev, (info) => { this._newVersion = info; });
   }
 
   disconnectedCallback() {
@@ -482,6 +523,8 @@ export class AppBar extends LitElement {
     this._mqList = undefined;
     this._offAppThemeChange?.();
     this._offAppThemeChange = undefined;
+    this._offUpdateNotifier?.();
+    this._offUpdateNotifier = undefined;
     this._unsubStore?.();
     super.disconnectedCallback();
   }
@@ -614,8 +657,14 @@ export class AppBar extends LitElement {
         ` : nothing}
         ${this._renderSyncBadge(store.getState().syncStatus)}
         ${this._renderWatchBadge(store.getState().watcher)}
-        <button class="avatar-btn" @click=${this._onAvatarClick} aria-label="用户菜单">
+        <button
+          class="avatar-btn"
+          @click=${this._onAvatarClick}
+          aria-label=${this._newVersion ? `用户菜单（有新版本 ${this._newVersion.latest}）` : "用户菜单"}
+          title=${this._newVersion ? `有新版本 ${this._newVersion.latest}，点「关于」升级` : "用户菜单"}
+        >
           <span class="avatar"><doclens-icon name="user" style="font-size:18px"></doclens-icon></span>
+          ${this._newVersion ? html`<span class="avatar-dot" data-testid="update-dot" role="status"></span>` : nothing}
         </button>
         <div class="user-menu ${this._menuOpen ? "open" : ""}">
           <button class="menu-item" type="button" @click=${() => this._onScopeSelect("global")}>
@@ -650,10 +699,10 @@ export class AppBar extends LitElement {
               <span class="label">重载页面</span>
             </span>
           </button>
-          <button class="menu-item" type="button" data-testid="about-item" @click=${this._onAboutMenuClick}>
+          <button class="menu-item ${this._newVersion ? "has-update" : ""}" type="button" data-testid="about-item" @click=${this._onAboutMenuClick}>
             <doclens-icon class="icon" name="info"></doclens-icon>
             <span class="text">
-              <span class="label">关于</span>
+              <span class="label">关于${this._newVersion ? html` <span class="update-hint">· 有新版本 ${this._newVersion.latest}</span>` : ""}</span>
             </span>
           </button>
           ${this._showSaveAndRevert ? html`
