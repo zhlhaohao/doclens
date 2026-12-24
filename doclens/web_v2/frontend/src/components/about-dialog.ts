@@ -107,41 +107,35 @@ export class AboutDialog extends LitElement {
     .err {
       color: var(--cortex-danger);
     }
-    /* 检查更新（ADR-0139）：版本行下方一条独立分区 */
-    .update-box {
-      display: flex;
-      flex-direction: column;
-      gap: var(--cortex-space-2, 6px);
-      padding-top: var(--cortex-space-3);
-      border-top: 1px solid var(--cortex-border);
-    }
-    .update-line {
+    /* doclens 版本行：版本号 + 右侧更新状态/按钮 同一行 */
+    .version-line {
       display: flex;
       align-items: center;
-      justify-content: space-between;
       gap: var(--cortex-space-3);
-      font-family: var(--cortex-font);
-      font-size: var(--cortex-fs-sm);
+      min-width: 0;
+      flex-wrap: wrap;
     }
-    .update-line .hint {
-      font-family: var(--cortex-font);
-      font-size: var(--cortex-fs-xs);
-      color: var(--cortex-text-muted);
+    .version-line .value {
+      white-space: nowrap;
     }
-    .update-line .msg {
-      font-family: var(--cortex-font-mono);
+    .version-line .msg {
+      font-family: var(--cortex-font);
       font-size: var(--cortex-fs-sm);
       word-break: break-all;
     }
-    .update-line .msg.ok {
+    .version-line .msg.ok {
       color: var(--cortex-success);
     }
-    .update-line .msg.err {
+    .version-line .msg.err {
       color: var(--cortex-danger);
     }
-    .update-line .msg.new {
+    .version-line .msg.new {
       color: var(--cortex-text);
       font-weight: 600;
+    }
+    .upd-btn {
+      font-size: var(--cortex-fs-xs);
+      padding: 2px 10px;
     }
   `];
 
@@ -373,50 +367,40 @@ export class AboutDialog extends LitElement {
     }
   }
 
-  /** 版本行下方的更新分区。 */
+  /** doclens 版本号右侧的更新状态/按钮。 */
   private _updateBox() {
     if (!this._updateEnabled) return null;
     const info = this._updInfo;
     let msg: unknown = null;
-    let hint = "";
     switch (this._updState) {
       case "idle":
-        msg = html`<button class="plain" type="button" @click=${this._onCheckUpdate}>检查更新</button>`;
-        break;
+        return html`<button class="plain upd-btn" type="button" @click=${this._onCheckUpdate}>检查更新</button>`;
       case "checking":
         msg = html`<span class="msg">正在检查…</span>`;
         break;
       case "uptodate":
-        msg = html`<span class="msg ok">已是最新（${info?.channel === "dev" ? "dev 渠道" : "正式渠道"}）</span>`;
-        hint = "dev 版只跟 dev 更新，正式版只跟正式版";
+        msg = html`<span class="msg ok">已是最新</span>`;
         break;
       case "available":
         msg = html`
-          <span class="msg new">有新版本 ${info?.latest}</span>
-          <button class="primary" type="button" @click=${this._openConfirm}>升级</button>
+          <span class="msg new" title=${info ? `当前 ${info.current} · 渠道 ${info.channel}` : ""}>有新版本 ${info?.latest}</span>
+          <button class="primary upd-btn" type="button" @click=${this._openConfirm}>升级</button>
         `;
         break;
       case "error":
-        msg = html`<span class="msg err" title=${this._updError}>检查失败：${this._updError}</span>`;
+        msg = html`<span class="msg err" title=${this._updError}>检查失败</span>`;
         break;
       case "applying":
         msg = html`<span class="msg">正在启动更新器…</span>`;
         break;
       case "applyError":
         msg = html`
-          <span class="msg err" title=${this._updError}>无法升级：${this._updError}</span>
-          <button class="plain" type="button" @click=${this._onCheckUpdate}>重试</button>
+          <span class="msg err" title=${this._updError}>无法升级</span>
+          <button class="plain upd-btn" type="button" @click=${this._onCheckUpdate}>重试</button>
         `;
         break;
     }
-    return html`
-      <div class="update-box">
-        <div class="update-line">
-          <span class="hint">${hint || "在线更新（pip 安装版）"}</span>
-          ${msg}
-        </div>
-      </div>
-    `;
+    return html`${msg}`;
   }
 
   /** 升级确认框：不可中断操作，二次确认 + 多实例提醒。 */
@@ -467,9 +451,12 @@ export class AboutDialog extends LitElement {
     }
     const h = this._health;
     return html`
-      <div class="row">
+      <div class="row version-row">
         <span class="label">doclens 版本</span>
-        <span class="value">${h.version}</span>
+        <div class="version-line">
+          <span class="value">${h.version}</span>
+          ${this._updateBox()}
+        </div>
       </div>
       ${h.planify_version
         ? html`<div class="row">
@@ -497,7 +484,6 @@ export class AboutDialog extends LitElement {
         </div>
         <div class="body">
           ${this._versionRows()}
-          ${this._updateBox()}
           <div class="vitals" title="进程运行情况（每 5 秒刷新；错误数 = 本次运行累计）">
             <span class="vitals-label">运行情况</span>
             <div class="vitals-grid">

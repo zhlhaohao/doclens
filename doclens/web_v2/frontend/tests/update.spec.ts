@@ -105,7 +105,7 @@ describe("about-dialog 检查更新（ADR-0139）", () => {
     expect((started.mock.calls[0][0] as CustomEvent).detail.target).toBe("1.2.126.dev31");
   });
 
-  it("已是最新（dev 渠道）：不显示升级按钮，说明渠道", async () => {
+  it("已是最新：不显示升级按钮，也不写渠道/说明文字", async () => {
     stubFetch({
       "/api/health": HEALTH,
       "/api/update/check": { current: "1.2.126.dev30", latest: "1.2.126.dev30", channel: "dev", has_update: false },
@@ -114,7 +114,8 @@ describe("about-dialog 检查更新（ADR-0139）", () => {
     await elementUpdated(el);
     deepButtons(el.shadowRoot).find((b) => b.textContent?.includes("检查更新"))!.click();
     await vi.waitFor(() => expect(deepText(el.shadowRoot)).toContain("已是最新"));
-    expect(deepText(el.shadowRoot)).toContain("dev 渠道");
+    expect(deepText(el.shadowRoot)).not.toContain("渠道");
+    expect(deepText(el.shadowRoot)).not.toContain("在线更新");
     expect(deepButtons(el.shadowRoot).some((b) => b.textContent === "升级")).toBe(false);
   });
 
