@@ -30,10 +30,12 @@ export interface UpdateResult {
   channel?: string;
   started_at?: number;
   finished_at?: number;
-  /** ok: 实际装上的版本；failed: pip 输出尾部 */
+  /** ok: 实际装上的版本（supervisor/容器场景追加「未自动拉起」提示）；failed: pip 输出尾部 */
   message?: string;
   log_path?: string;
   instances?: { pid: number; port: number; workdir: string }[];
+  /** self = 已自动拉起 | supervisor = systemd 接管 | container = 不拉起 */
+  relaunch?: "self" | "supervisor" | "container" | "";
 }
 
 export class UpdateApiError extends Error {

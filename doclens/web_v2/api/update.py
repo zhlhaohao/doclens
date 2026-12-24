@@ -13,6 +13,7 @@
 import asyncio
 import logging
 import os
+import sys
 import threading
 import time
 from dataclasses import asdict
@@ -34,6 +35,10 @@ def _installed_only() -> None:
 
     if is_dev_mode() or not is_installed_mode():
         raise CortexAPIError(404, "UPDATE_NOT_AVAILABLE", "仅 pip 安装的发行版支持在线更新")
+    # 容器内 pip 升级无意义（重建镜像才是正解，ADR-0139 §7）
+    if os.path.exists("/.dockerenv") or os.environ.get("KUBERNETES_SERVICE_HOST"):
+        raise CortexAPIError(404, "UPDATE_NOT_AVAILABLE",
+                             "容器部署不支持在线更新，请重新拉取镜像")
 
 
 def _workdir() -> str:
@@ -74,12 +79,18 @@ class PrepareRequest(BaseModel):
 
 @router.get("/update/check")
 async def check_update() -> dict:
-    """查 PyPI 最新版。网络失败落 ``error``，HTTP 仍 200（「查不到」不是服务错误）。"""
+    """查 PyPI 最新版。网络失败落 ``error``，HTTP 仍 200（「查不到」不是服务错误）。
+
+    返回值必须是 dict 而非 dataclass：FastAPI 按返回注解做 response 校验，
+    dataclass 会被 ``ResponseValidationError`` 拒成 500（2026-12-24 dev31 真机踩坑——
+    单测直接 asyncio.run 调函数绕过了序列化层，没抓到）。
+    """
     _installed_only()
     from doclens import __version__
 
     # urlopen 是阻塞调用 → 线程池，别堵事件循环
-    return await asyncio.to_thread(updater.check_latest, __version__)
+    chk = await asyncio.to_thread(updater.check_latest, __version__)
+    return chk.to_dict()
 
 
 @router.post("/update/apply", status_code=202)
@@ -142,7 +153,8 @@ async def prepare_update(request: Request, body: PrepareRequest) -> dict:
             logger.error("update: no uvicorn_server on app.state; cannot self-exit")
 
     threading.Thread(target=_self_exit, daemon=True).start()
-    return {"ok": True, "pid": os.getpid(), "port": int(port or 0), "workdir": workdir, "busy": busy}
+    return {"ok": True, "pid": os.getpid(), "port": int(port or 0), "workdir": workdir,
+            "busy": busy, "argv": list(sys.argv)}
 
 
 @router.get("/update/result")
@@ -153,6 +165,8 @@ async def update_result() -> dict:
     if st is None:
         return {"status": "none"}
     d = asdict(st)
+    # 握手 token 只给更新器用，不对前端暴露（拿到它就能 POST prepare 让实例退出）
+    d.pop("token", None)
     if st.status == "pending" and time.time() - st.started_at > 15 * 60:
         d["status"] = "stale"
     return d

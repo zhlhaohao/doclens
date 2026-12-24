@@ -18,7 +18,7 @@ from doclens import updater
 from doclens import update_agent as ua
 from doclens.update_agent import acquire_lock, discover_instances, lock_path
 from doclens.web_v2.api import update as update_api
-from doclens.web_v2.api.errors import CortexAPIError
+from doclens.web_v2.api.errors import CortexAPIError, register_error_handlers
 
 
 # ---------------------------------------------------------------------------
@@ -245,6 +245,8 @@ def test_discover_filters_by_interpreter_and_kind(monkeypatch):
 
 
 def test_run_pip_command_only_doclens_with_pre_for_dev(monkeypatch):
+    monkeypatch.setattr(ua, "pip_writable", lambda: True)
+    monkeypatch.setattr(ua, "pip_target_flags", lambda: [])
     seen = {}
 
     class _R:
@@ -277,3 +279,184 @@ def test_agent_main_refuses_when_lock_held(tmp_path: Path):
     assert rc == 2
     st = json.loads((tmp_path / "update_state.json").read_text(encoding="utf-8"))
     assert st["status"] == "failed" and "in progress" in st["message"]
+
+
+# ---------------------------------------------------------------------------
+# Linux 分流（ADR-0139 §7）：pip 目标按安装位置判定 / 不可写不试 sudo /
+# relaunch 策略按运行环境 / 重启命令保留原始 argv
+# ---------------------------------------------------------------------------
+
+def test_pip_target_user_site_when_installed_there(monkeypatch, tmp_path):
+    """装在用户 site（pip install --user）→ 加 --user；否则不加（venv/系统原处）。"""
+    import types
+
+    user_site = str(tmp_path / ".local" / "lib" / "python3.12" / "site-packages")
+    fake_sysconfig = types.SimpleNamespace(get_path=lambda *a, **k: user_site)
+    fake_dist = types.SimpleNamespace(locate_file=lambda p: user_site)
+
+    class _MD:
+        @staticmethod
+        def distribution(name):
+            return fake_dist
+
+    monkeypatch.setitem(__import__("sys").modules, "importlib.metadata", _MD)
+    monkeypatch.setitem(__import__("sys").modules, "sysconfig", fake_sysconfig)
+    assert ua.pip_target_flags() == ["--user"]
+
+    fake_sysconfig.get_path = lambda *a, **k: str(tmp_path / "venv" / "site-packages")
+    assert ua.pip_target_flags() == []
+
+
+def test_run_pip_refuses_when_not_writable_without_sudo(monkeypatch):
+    """安装位置不可写 → 直接失败 + 平台化提示，绝不加 sudo 试（半升级更糟）。"""
+    called = []
+    monkeypatch.setattr(ua, "pip_writable", lambda: False)
+    monkeypatch.setattr(ua.subprocess, "run", lambda cmd, **k: called.append(cmd))
+    monkeypatch.setattr(ua.sys, "platform", "linux")
+    ok, msg = ua.run_pip("stable")
+    assert ok is False
+    assert "sudo" in msg and "venv" in msg
+    assert not called, "不可写时不得调用 pip"
+    monkeypatch.setattr(ua.sys, "platform", "win32")
+    _, msg = ua.run_pip("stable")
+    assert "管理员" in msg
+
+
+def test_run_pip_user_flag_replaces_no_user(monkeypatch):
+    """Linux --user 安装：旧 --no-user 让它必然失败，新实现按位置加 --user。"""
+    monkeypatch.setattr(ua, "pip_writable", lambda: True)
+    monkeypatch.setattr(ua, "pip_target_flags", lambda: ["--user"])
+    seen = {}
+
+    class _R:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(ua.subprocess, "run", lambda cmd, **k: seen.update(cmd=cmd) or _R())
+    ua.run_pip("stable")
+    assert "--user" in seen["cmd"]
+    assert "--no-user" not in seen["cmd"]
+
+
+@pytest.mark.parametrize("env,exists,plan", [
+    ({}, lambda p: False, "self"),
+    ({"INVOCATION_ID": "abc"}, lambda p: p == "/run/systemd/system", "supervisor"),
+    ({}, lambda p: p == "/.dockerenv", "container"),
+    ({"KUBERNETES_SERVICE_HOST": "10.0.0.1"}, lambda p: False, "container"),
+])
+def test_relaunch_plan_by_environment(monkeypatch, env, exists, plan):
+    for k in ("INVOCATION_ID", "KUBERNETES_SERVICE_HOST"):
+        monkeypatch.delenv(k, raising=False)
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.setattr(ua.os.path, "exists", exists)
+    assert ua.relaunch_plan() == plan
+
+
+def test_relaunch_skipped_under_supervisor_or_container(monkeypatch):
+    """systemd / 容器：不自拉起（否则双实例），只返回 plan。"""
+    monkeypatch.setattr(ua, "relaunch_plan", lambda: "supervisor")
+    popped = []
+    monkeypatch.setattr(ua.subprocess, "Popen", lambda *a, **k: popped.append(a))
+    assert ua.relaunch([{"pid": 1, "port": 7860, "workdir": "", "argv": []}]) == "supervisor"
+    assert not popped
+
+
+@pytest.mark.parametrize("argv,expected", [
+    # python -m doclens gui ... → 首项归一到 sys.executable，其余原样（含 --host）
+    (["C:\\py\\python.exe", "-m", "doclens", "gui", "--port", "8000", "--host", "0.0.0.0", "-C", "/kb"],
+     ["{py}", "-m", "doclens", "gui", "--port", "8000", "--host", "0.0.0.0", "-C", "/kb"]),
+    # doclens.exe 启动器 → 补 -m doclens
+    (["C:\\Scripts\\doclens.exe", "gui", "--port", "8000"],
+     ["{py}", "-m", "doclens", "gui", "--port", "8000"]),
+    # __main__.py 路径 → 补 -m doclens
+    (["/srv/doclens/__main__.py", "gui", "--port", "8000"],
+     ["{py}", "-m", "doclens", "gui", "--port", "8000"]),
+    # python3 名 → 原样
+    (["/usr/bin/python3", "-m", "doclens", "gui"], ["{py}", "-m", "doclens", "gui"]),
+])
+def test_launch_cmd_preserves_original_argv(argv, expected):
+    import sys
+    out = ua.launch_cmd_for({"argv": argv})
+    assert out == [sys.executable if e == "{py}" else e for e in expected]
+
+
+def test_launch_cmd_fallback_without_argv():
+    import sys
+    out = ua.launch_cmd_for({"port": 7861, "workdir": "D:/kb"})
+    assert out == [sys.executable, "-m", "doclens", "gui", "--port", "7861", "-C", "D:/kb"]
+
+
+def test_docker_disables_update_entry(monkeypatch):
+    """容器内整个入口 404（重建镜像才是正解）。"""
+    _force_installed(monkeypatch)
+    monkeypatch.setattr(ua.os.path, "exists", lambda p: p == "/.dockerenv")
+    with pytest.raises(CortexAPIError) as ei:
+        asyncio.run(update_api.check_update())
+    assert ei.value.status == 404
+    assert "容器" in ei.value.detail
+
+
+# ---------------------------------------------------------------------------
+# 经 FastAPI 序列化层的回归（dev31 真机 500 的根因：直接 asyncio.run 调函数
+# 绕过了 response 校验，dataclass 返回值没被抓到）
+# ---------------------------------------------------------------------------
+
+def _router_client():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(update_api.router, prefix="/api")
+    return TestClient(app, raise_server_exceptions=False)
+
+
+def test_check_endpoint_passes_fastapi_response_validation(monkeypatch):
+    """/update/check 返回必须是 dict——dataclass 会被 ResponseValidationError 拒成 500。"""
+    _force_installed(monkeypatch)
+    monkeypatch.setattr(
+        updater, "check_latest",
+        lambda v, **k: updater.UpdateCheck(current="1.2.126.dev31", latest="1.2.126.dev31",
+                                           channel="dev", has_update=False),
+    )
+    r = _router_client().get("/api/update/check")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body == {"current": "1.2.126.dev31", "latest": "1.2.126.dev31",
+                    "channel": "dev", "has_update": False, "error": None}
+
+
+def test_check_endpoint_network_error_is_200_with_error_field(monkeypatch):
+    _force_installed(monkeypatch)
+    monkeypatch.setattr(
+        updater, "check_latest",
+        lambda v, **k: updater.UpdateCheck(current="1.2.125", latest=None, channel="stable",
+                                           has_update=False, error="timeout"),
+    )
+    r = _router_client().get("/api/update/check")
+    assert r.status_code == 200
+    assert r.json()["error"] == "timeout"
+
+
+def test_check_endpoint_404_in_dev_mode(monkeypatch):
+    """开发态经 HTTP 层也是 404（不是 500）。"""
+    from doclens.web_v2 import app as app_mod
+    monkeypatch.setattr(app_mod, "_DEV_MODE", True)
+    r = _router_client().get("/api/update/check")
+    assert r.status_code == 404
+    assert r.json()["code"] == "UPDATE_NOT_AVAILABLE"
+
+
+def test_result_endpoint_none_and_pending(monkeypatch, tmp_path):
+    _force_installed(monkeypatch)
+    monkeypatch.setattr(updater, "state_dir", lambda: tmp_path)
+    r = _router_client().get("/api/update/result")
+    assert r.status_code == 200 and r.json() == {"status": "none"}
+    updater.write_state(updater.UpdateState(status="pending", target="1.2.127",
+                                            started_at=time.time(), token="t"))
+    body = _router_client().get("/api/update/result").json()
+    assert body["status"] == "pending" and body["target"] == "1.2.127"
+    # token 不该外泄给前端对账接口
+    assert "token" not in body or body["token"] == ""

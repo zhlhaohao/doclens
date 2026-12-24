@@ -194,7 +194,8 @@ def graceful_stop(instances: list[dict], *, token: str, known: dict[int, int]) -
         if info:
             _log(f"instance pid={pid} port={port} acknowledged prepare: {info}")
             collected.append({"pid": pid, "port": int(info.get("port") or port),
-                              "workdir": info.get("workdir", "")})
+                              "workdir": info.get("workdir", ""),
+                              "argv": info.get("argv") or []})
         else:
             _log(f"instance pid={pid} did not answer prepare (port={port}) — will force kill")
 
@@ -232,15 +233,65 @@ def graceful_stop(instances: list[dict], *, token: str, known: dict[int, int]) -
 # 阶段 2：pip
 # ---------------------------------------------------------------------------
 
+def pip_target_flags() -> list[str]:
+    """按 **doclens 当前实际安装位置** 决定 pip 目标，不按平台猜（ADR-0139 §7）。
+
+    - 用户目录（``~/.local/lib/pythonX/site-packages``，Linux ``pip install --user``
+      的常见落点）→ ``--user``：pip 默认在 venv 里禁 user、在系统 site 里默认走
+      系统目录；不显式加就可能装到另一处造成**双副本**。
+    - venv / 系统 site-packages → 不加：pip 默认写回原处。
+    - 之前 Windows 分支加的 ``--no-user`` 已删：它在 Linux 上让 ``--user`` 安装
+      **必然失败**（系统目录不可写又不许落用户目录）。
+    """
+    try:
+        from importlib.metadata import distribution
+
+        import sysconfig
+
+        loc = str(distribution("doclens").locate_file("")).strip()
+        user_site = sysconfig.get_path("purelib", scheme="user")
+        if user_site and os.path.normcase(os.path.abspath(loc)) == os.path.normcase(os.path.abspath(user_site)):
+            return ["--user"]
+    except Exception:  # noqa: BLE001 —— 探测失败按默认（原处）处理，让 pip 自己报错
+        pass
+    return []
+
+
+def pip_writable() -> bool:
+    """当前安装位置是否可写；不可写直接失败并给出平台化提示（不试 sudo）。"""
+    try:
+        from importlib.metadata import distribution
+
+        target = distribution("doclens").locate_file("")
+        probe = target / ".doclens-write-probe"
+        probe.write_bytes(b"")
+        probe.unlink()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def pip_unwritable_hint() -> str:
+    if sys.platform == "win32":
+        return "site-packages 不可写：请用管理员权限的终端执行 pip install -U doclens"
+    return ("site-packages 不可写：请改用 venv / pipx 安装，"
+            "或以 sudo 执行 pip install -U doclens（不推荐）")
+
+
 def run_pip(channel: str) -> tuple[bool, str]:
-    """``pip install -U [--pre] doclens``。返回 (成功, 输出尾部)。
+    """``pip install -U [--user] [--pre] doclens``。返回 (成功, 输出尾部)。
 
     只升 doclens 一个包：planify / treesearchlib 的配套版本由 doclens 的
     requires_dist 下限约束自动对齐；写死三个包名反而绕过依赖解析。
-    ``--no-user`` 防止 site 不可写时静默装到用户目录（造成双副本）。
+    目标位置按 ``pip_target_flags()`` 判定；不可写时**不试 sudo**，直接失败
+    并给平台化提示——半升级比失败更糟。
     """
-    cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--no-user",
-           "--disable-pip-version-check"]
+    if not pip_writable():
+        msg = pip_unwritable_hint()
+        _log("pip: " + msg)
+        return False, msg
+    cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check",
+           *pip_target_flags()]
     if channel == "dev":
         cmd.append("--pre")
     cmd.append("doclens")
@@ -267,14 +318,40 @@ def _installed_version_now() -> str:
 # 阶段 3：relaunch
 # ---------------------------------------------------------------------------
 
-def relaunch(collected: list[dict]) -> None:
-    """按收集到的 (port, workdir) 逐个拉起，脱离本进程，输出进 update.log。"""
+def relaunch_plan() -> str:
+    """谁来负责把实例拉回来（ADR-0139 §7，Linux 分流）：
+
+    - ``container``：容器内 pip 升级无意义（重建镜像才是正解）——不拉起，
+      只在日志/状态里提示。检测 ``/.dockerenv`` 或 ``KUBERNETES_SERVICE_HOST``。
+    - ``supervisor``：systemd 单元（``INVOCATION_ID`` 由 systemd 注入）会按
+      原单元 ``Restart=`` 自动重启——**不自拉起**，否则出现双实例（一个归 systemd、
+      一个是孤儿）。进程被杀即触发重启，argv 与单元一致，端口/工作目录都对。
+    - ``self``：前台终端 / nohup / tmux——自己拉起，脱离本进程。
+    """
+    if os.path.exists("/.dockerenv") or os.environ.get("KUBERNETES_SERVICE_HOST"):
+        return "container"
+    if os.environ.get("INVOCATION_ID") and os.path.exists("/run/systemd/system"):
+        return "supervisor"
+    return "self"
+
+
+def relaunch(collected: list[dict]) -> str:
+    """按收集到的实例逐个拉起（脱离本进程，输出进 update.log）。
+
+    每个实例用**它自己的**启动 argv（prepare 握手时由实例自报 ``sys.argv``）
+    原样重启——保留 ``--host``、入口方式、参数顺序；没拿到 argv 的（没应答
+    prepare 的）回退 ``python -m doclens gui --port N -C W``。
+    返回 relaunch_plan()——调用方据此写状态里的提示。
+    """
+    import shlex
     import subprocess
 
+    plan = relaunch_plan()
+    if plan != "self":
+        _log(f"relaunch skipped ({plan}): supervisor/container will bring instances back")
+        return plan
     for inst in collected:
-        cmd = [sys.executable, "-m", "doclens", "gui", "--port", str(inst["port"])]
-        if inst.get("workdir"):
-            cmd += ["-C", inst["workdir"]]
+        cmd = launch_cmd_for(inst)
         kwargs: dict = {}
         if sys.platform == "win32":
             kwargs["creationflags"] = (subprocess.DETACHED_PROCESS
@@ -282,12 +359,35 @@ def relaunch(collected: list[dict]) -> None:
                                        | subprocess.CREATE_NEW_CONSOLE)
             kwargs["close_fds"] = False
         else:
+            # Linux/macOS：新会话脱离本进程；SIGHUP 不再波及（等价 nohup）
             kwargs["start_new_session"] = True
-        _log("relaunch: " + " ".join(cmd))
+        _log("relaunch: " + " ".join(shlex.quote(c) for c in cmd))
         try:
             subprocess.Popen(cmd, stdin=subprocess.DEVNULL, **kwargs)
         except OSError as e:
-            _log(f"relaunch failed for port={inst['port']}: {e}")
+            _log(f"relaunch failed: {e}")
+    return plan
+
+
+def launch_cmd_for(inst: dict) -> list[str]:
+    """实例的重启命令：自报 argv 优先，否则按 port/workdir 重组。
+
+    自报 argv 首项归一化到 ``sys.executable``（启动器 ``doclens.exe`` /
+    ``__main__.py`` 路径在 agent 的 cwd 下可能解析不到）。首项是解释器时
+    其余参数原样保留（含 ``-m doclens``）；是入口脚本名时补 ``-m doclens``。
+    """
+    argv = inst.get("argv")
+    if isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv):
+        head = os.path.basename(argv[0]).lower()
+        if head in ("python", "python.exe", "python3") or head.startswith("python3."):
+            return [sys.executable, *argv[1:]]
+        if argv[1:2] == ["-m"]:
+            return [sys.executable, *argv[1:]]
+        return [sys.executable, "-m", "doclens", *argv[1:]]
+    cmd = [sys.executable, "-m", "doclens", "gui", "--port", str(inst.get("port") or 0)]
+    if inst.get("workdir"):
+        cmd += ["-C", inst["workdir"]]
+    return cmd
 
 
 # ---------------------------------------------------------------------------
@@ -304,8 +404,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--workdir", default="")
     ap.add_argument("--token", default="", help="prepare 握手 token（发起进程生成）")
+    ap.add_argument("--launch-argv", default="", help="发起实例的原始 sys.argv（JSON；relaunch 原样重启用）")
     ap.add_argument("--global-dir", default="", help="覆盖状态/锁目录（测试用）")
     args = ap.parse_args(argv)
+
+    try:
+        launch_argv: list = json.loads(args.launch_argv) if args.launch_argv else []
+    except ValueError:
+        launch_argv = []
+    fallback_inst = {"pid": args.pid, "port": args.port, "workdir": args.workdir, "argv": launch_argv}
 
     # 状态目录：默认 <数据目录>；不 import doclens.web_v2（宿主已死）
     if args.global_dir:
@@ -342,27 +449,30 @@ def main(argv: list[str] | None = None) -> int:
              + ", ".join(f"{i['pid']}:{i['kind']}" for i in instances))
         token = args.token or str(time.time_ns())
         collected = graceful_stop(instances, token=token, known={args.pid: args.port})
-        # 发起实例若没来得及应答 prepare 也保证被重启
+        # 发起实例若没来得及应答 prepare 也保证被重启（带它的原始 argv）
         if not any(c["pid"] == args.pid for c in collected):
-            collected.append({"pid": args.pid, "port": args.port, "workdir": args.workdir})
+            collected.append(fallback_inst)
         _write("pending", instances=collected, message="processes stopped; installing")
         # 确认全部退出再 pip（.pyd 锁）
         time.sleep(1.0)
         ok, tail = run_pip(args.channel)
         now = _installed_version_now()
+        plan = relaunch(collected)
+        hint = ("" if plan == "self"
+                else "；由 supervisor/容器负责重启（未自动拉起）" if plan == "supervisor"
+                else "；容器部署请重建镜像")
         if ok:
-            _write("ok", message=now, instances=collected)
-            _log(f"update ok: now {now}")
+            _write("ok", message=now + hint, instances=collected, relaunch=plan)
+            _log(f"update ok: now {now} (relaunch={plan})")
         else:
-            _write("failed", message=tail[-800:], instances=collected)
+            _write("failed", message=tail[-800:], instances=collected, relaunch=plan)
             _log(f"update failed (still {now})")
-        relaunch(collected)
         return 0 if ok else 1
     except Exception as e:  # noqa: BLE001 —— 任何异常都要落终态 + 尽量拉回实例
         _log(f"agent error: {e!r}")
         _write("failed", message=repr(e)[:800])
         try:
-            relaunch([{"pid": args.pid, "port": args.port, "workdir": args.workdir}])
+            relaunch([fallback_inst])
         except Exception:  # noqa: BLE001
             pass
         return 1

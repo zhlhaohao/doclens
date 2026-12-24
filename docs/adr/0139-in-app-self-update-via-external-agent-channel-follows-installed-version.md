@@ -47,7 +47,24 @@ doclens 以 `pip install doclens` 分发，升级方式此前只有 README 里�
 ### 6. 门禁
 
 - 四个端点都先过 `_installed_only()`：`is_dev_mode()`（源码树）或非 `is_installed_mode()` → 404 `UPDATE_NOT_AVAILABLE`。为此 `app.py` 公开 `is_dev_mode()`（规则 2：不跨文件 import `_DEV_MODE`）。
+- **容器**（`/.dockerenv` 或 `KUBERNETES_SERVICE_HOST`）同样 404「容器部署不支持在线更新，请重新拉取镜像」——容器内 pip 升级无意义，重建镜像才是正解。
 - `apply` 二次校验 `target`：重查 PyPI，与 latest 不一致 → 409 `UPDATE_TARGET_MISMATCH`（前端传来的不可信）。
+
+### 7. Linux 分流（2026-12-24 补，初版按 Windows 设计漏了跨平台）
+
+README 宣称 Windows / Linux / macOS 跨平台，初版有三处 Linux 上必然失败：
+
+- **pip 目标按安装位置判定，不按平台猜**（`pip_target_flags()`）：`importlib.metadata.distribution("doclens").locate_file("")` 落在用户 site（`sysconfig.get_path("purelib", scheme="user")`）→ 加 `--user`；venv / 系统 site-packages → 不加。初版的 `--no-user` 已删——它让 Linux 最常见的 `pip install --user` 安装**必然失败**。
+- **不可写直接失败，不试 sudo**（`pip_writable()` 探测写探针）：系统 site-packages 非 root 不可写 → 失败并给平台化提示（Windows：管理员终端；Linux：改用 venv / pipx）。半升级比失败更糟，sudo 提权不是 GUI 应用该做的事。
+- **relaunch 策略按运行环境分流**（`relaunch_plan()`）：`container` → 不拉起（提示重建镜像）；`supervisor`（systemd 注入 `INVOCATION_ID` 且 `/run/systemd/system` 存在）→ **不自拉起**，进程被杀即触发单元的 `Restart=`，argv 与单元一致；否则 `self` → `start_new_session=True` 拉起（等价 nohup，SIGHUP 不波及）。在 systemd 下自拉起会出现双实例（一个归 systemd、一个是孤儿）。
+- **重启命令保留原始 argv**：实例在 prepare 握手里自报 `sys.argv`，`launch_cmd_for()` 把首项归一到 `sys.executable`（启动器 `doclens.exe` / `__main__.py` 路径在 agent 的 cwd 下可能解析不到）、其余参数原样保留（含 `--host`）；没应答 prepare 的按 port/workdir 重组。初版重组 `gui --port -C` 丢掉了 `--host`。
+- 状态文件新增 `relaunch` 字段（`self` / `supervisor` / `container`），成功 message 追加「由 supervisor/容器负责重启」提示——前端对账时用户知道为什么没自动回来。
+
+### 8. dev31 真机首测的 500（2026-12-24）
+
+关于弹窗点「检查更新」→ `INTERNAL_ERROR`。根因：`check_update` 返回 `UpdateCheck` dataclass，FastAPI 按返回注解 `-> dict` 做 response 校验 → `ResponseValidationError`。**单测直接 `asyncio.run()` 调路由函数绕过了序列化层**，40 例全绿却漏了这个。修正：返回 `chk.to_dict()`；`tests/test_update.py` 补 4 例经 `TestClient` 的 HTTP 层回归（最小 app 只挂 update.router，无 lifespan 不建库）。顺手发现并修掉 `/update/result` 把握手 token 回给前端——拿到它就能 POST prepare 让实例退出，现在剔除。
+
+**教训**：路由函数的单元测试 ≠ 端点测试；返回类型契约只有经 FastAPI 序列化才能验证。新端点至少一例走 `TestClient`。
 
 ## 否决方案
 
@@ -63,5 +80,5 @@ doclens 以 `pip install doclens` 分发，升级方式此前只有 README 里�
 - 新增 `doclens/updater.py`、`doclens/update_agent.py`、`api/update.py`、前端 `api/update.ts` / `utils/update-pending.ts` / `components/update-overlay.ts`；`launch_app` 改显式 `uvicorn.Server`；`employee_runner.active_count()` 公开（prepare 自报 busy）。
 - 更新期间**本机所有发行版实例中断**（含进行中的对话与派活，prepare 自报 `busy` 留档供日志追溯）；确认框明示。
 - 升级失败（断网 / 依赖冲突）时 pip 不改 site-packages（pip 事务性），relaunch 旧版本 + 日志呈现；agent 自身被杀 → 锁随句柄消失、状态文件停在 `pending` → 下次对账判 `stale`。
-- **未真机验收**：pip 真实升级 + 多实例重启链路只做了单元级覆盖（锁 / 发现过滤 / pip 命令组成 / 端点门禁 / 前端状态机），需发一个 dev 版后在本机从关于弹窗走一遍。
+- **未真机验收**：pip 真实升级 + 多实例重启链路只做了单元级覆盖（锁 / 发现过滤 / pip 命令组成 / 端点门禁 / 前端状态机 / Linux 分流的 plan 判定与 argv 归一），Windows 需从关于弹窗走一遍；**Linux 侧连真机都没有**——`--user` 判定、systemd 分流、`start_new_session` 拉起全靠逻辑推演，首次 Linux 部署自更新前必须在真实发行版上验证。
 - 相关：ADR-0044（端口递增，relaunch 按原端口可能再递增——实例回来端口未必不变，前端 reload 后走同源无感）、ADR-0126（新 bundle 靠 SW 版本）、ADR-0127（遮罩轮询独立于既有轮询体系）、ADR-0069（`runtime_instances.json` 不作权威源）。

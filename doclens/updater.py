@@ -126,9 +126,11 @@ class UpdateState:
     finished_at: float = 0.0
     #: 失败原因（pip stderr 尾部）或成功后的实际版本
     message: str = ""
-    #: 更新器收集到的实例清单 [{pid, port, workdir}]（relaunch 依据，也供前端提示）
+    #: 更新器收集到的实例清单 [{pid, port, workdir, argv}]（relaunch 依据，也供前端提示）
     instances: list[dict] = field(default_factory=list)
     log_path: str = ""
+    #: relaunch 策略：self（自拉起）| supervisor（systemd 接管）| container（不拉起）
+    relaunch: str = ""
     #: prepare 握手 token：发起实例生成并写入这里；其他实例收到 prepare 时
     #: 对照**同一份**状态文件验证（同机同用户，文件系统即信任边界）——
     #: 防止局域网任意客户端 POST prepare 把实例骗退（prepare 走 /api/* 已过 auth，
@@ -195,7 +197,7 @@ def spawn_agent(*, target: str, channel: str, pid: int, port: int, workdir: str,
     st = UpdateState(
         status="pending", target=target, channel=channel,
         from_version=_installed_version(), started_at=time.time(),
-        instances=[{"pid": pid, "port": port, "workdir": workdir}],
+        instances=[{"pid": pid, "port": port, "workdir": workdir, "argv": list(sys.argv)}],
         log_path=str(log_path()), token=secrets.token_hex(16),
     )
     write_state(st)
@@ -216,7 +218,8 @@ def spawn_agent(*, target: str, channel: str, pid: int, port: int, workdir: str,
             [sys.executable, "-m", "doclens.update_agent",
              "--target", target, "--channel", channel,
              "--pid", str(pid), "--port", str(port),
-             "--host", host, "--workdir", workdir, "--token", st.token],
+             "--host", host, "--workdir", workdir, "--token", st.token,
+             "--launch-argv", json.dumps(list(sys.argv))],
             stdin=subprocess.DEVNULL, stdout=log_f, stderr=subprocess.STDOUT,
             cwd=str(state_dir()), **kwargs,
         )
