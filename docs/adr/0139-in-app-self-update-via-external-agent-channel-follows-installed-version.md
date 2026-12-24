@@ -1,0 +1,67 @@
+# 应用内自更新：外部更新器进程接管 pip 与重启，渠道跟随已装版本
+
+---
+status: accepted
+date: 2026-12-24
+---
+
+doclens 以 `pip install doclens` 分发，升级方式此前只有 README 里的一句「`pip install -U doclens` 然后关终端重开」。本决议增加**应用内更新**：关于弹窗「检查更新」→ 确认 → 独立更新器进程接管——杀全部同安装实例、pip、按原端口/工作目录全部拉回；页面跨重启对账后提示结果。两条用户明确的产品规则：**渠道由已装版本决定**（dev 跟 dev、正式跟正式，不提供手动切换）；**升级对象是「这份安装」而非进程**（多实例共享 site-packages，只杀自己必然半升级）。
+
+## 决策
+
+### 1. GUI 进程内绝不跑 pip
+
+- Windows 下运行中进程映射着依赖的 `.pyd`/`.dll`（onnxruntime、pymupdf、cryptography…），pip 覆盖抛 `PermissionError` 落成半升级（本机实证 `~oclens-1.2.95.dist-info` 残留）。
+- 进程模型是单进程阻塞 uvicorn（`launch_app`），没有 supervisor 父进程能负责「升级后重启」。
+- 因此拆成三块：`doclens/updater.py`（GUI 进程内：检测 / 状态文件 / 拉起更新器）、`doclens/update_agent.py`（**独立进程** `python -m doclens.update_agent`：锁 / 发现 / 停实例 / pip / relaunch）、`api/update.py`（四个端点）。更新器不 import `doclens.web_v2`。
+
+### 2. 渠道 = 已装版本是否预发布
+
+- `channel_for(v) = "dev" if Version(v).is_prerelease else "stable"`；dev 渠道在 PyPI 全量版本里取最大值并 pip 加 `--pre`，stable 渠道排除预发布、不加 `--pre`。
+- 不提供手动切换：pip 默认排除 pre-release，dev 版用户不加 `--pre` 会误报「已是最新」甚至被降级（2026-12-24 实测 `pip index versions doclens` 只见 `1.2.125`，`--pre` 才见 `1.2.126.dev30`）。想从 dev 切回正式版 = 用户手动 `pip install doclens==X`，不在界面内做。
+- PEP 440 `1.2.126.dev30 < 1.2.126 < 1.2.127`：dev 渠道取全量最大值不会漏掉更高的稳定版。
+- 检测走 PyPI JSON API（`https://pypi.org/pypi/doclens/json`）自行比较，不依赖 `pip index` 的默认行为。
+- **只升 doclens 一个包**：planify / treesearchlib 的配套版本由 doclens 每个版本的 `requires_dist` 下限自动对齐（实测 `1.2.126.dev30` 要求 `planify>=1.2.47.dev18`、`treesearchlib>=1.2.24.dev3`）。升级命令里写死三个包名反而绕过依赖解析。
+
+### 3. 升级对象是「这份安装」：安装级锁 + 全实例退出 + 全实例重启
+
+- **锁**按 `hash(sys.prefix)` 落 `<全局目录>/locks/install-<hash>.lock`，独占创建（句柄级：agent 死锁自动消失）；残留超 30 分钟视为陈旧可抢。两个实例同时点升级，第二个拿到 409 `UPDATE_IN_PROGRESS`。
+- **发现**用 psutil 按 `exe == sys.executable` 过滤（含 Windows venv trampoline 的同目录放宽），cmdline 匹配 `-m doclens` / `doclens.exe`（启动器）/ `-m doclens.<mcp>`。**不用 `runtime_instances.json`**——实测有陈旧条目（12 月初的 pid 早已不在）。开发版 venv 解释器不同，天然排除；同解释器下的无关 python（员工跑的 `tmp/fig.py`）也不动。
+- **优雅退出**：更新器对每个 GUI 实例的端口 `POST /api/update/prepare`（token 握手），实例自报 `{port, workdir, busy}` 后延迟 1s 自行 `server.should_exit = True`，uvicorn 走 lifespan 收尾（worker 停止、实例注销、会话落盘）。超时 20s 未退 → 按 PID 杀整树（含 MCP 子进程）。
+- 为此 `launch_app` 从 `uvicorn.run()` 改为显式 `uvicorn.Server(Config(...))` 并挂到 `app.state.uvicorn_server`——`uvicorn.run()` 内部构造后丢弃引用，拿不到 `should_exit`。
+- **relaunch 全部实例**，各带自己的 `--port / -C`；发起实例若没来得及应答 prepare 也保证被拉回。
+
+### 4. 状态文件是更新器与新进程之间的唯一契约
+
+- `<全局目录>/update_state.json`（机器级，与 workdir 无关）：`status ∈ pending | ok | failed`，附 `target / from_version / channel / instances / log_path / token`。新进程启动后前端经 `GET /api/update/result` 对账；`pending` 超 15 分钟判 `stale`。
+- **token** 由发起实例生成写进状态文件，其他实例收到 prepare 时对照**同一份**状态文件验证——同机同用户，文件系统即信任边界。prepare 走 `/api/*` 已过 auth，这是第二道；验证不通过什么都不做（防任意客户端把实例骗退）。
+- 读取时忽略未知字段（契约向前兼容）。
+
+### 5. 前端：围绕「本页面自己也会被杀」设计
+
+- 关于弹窗（`about-dialog.ts`）版本行下方：「检查更新」→ `idle / checking / uptodate / available / error / applying`；`available` 弹 `<c-dialog>` 二次确认（明示「本机所有实例都会重启」）。**`dev=true`（源码树）整块不渲染**。
+- `apply` 返回 202 即：写 `localStorage.cortex.update.pending{target, startedAt}`（**必须在页面被杀前落盘**）→ 派发 `cortex:update-started` → `app.ts` 挂 `<update-overlay>` 全屏遮罩。
+- 遮罩轮询 `/api/health`（3s，独立于 ADR-0127 体系的 status/watch 轮询——那些断连会弹 toast，升级期间必须静默）：旧实例活着 →「正在停止服务」；连续失败 >2.5s →「正在安装」；`version === target` →「重启完成」→ `location.reload()`（SW `CACHE_VERSION` 随构建变化，ADR-0126 保证新 bundle）。超 15 分钟 → 提示手动处理 + 日志路径。
+- 重启后 `app.ts` 启动读标记 → `GET /api/update/result`：`ok` toast「已更新到 X」；`failed/stale` toast 原因 + 日志路径；`pending`（页面比 agent 先回来）重挂遮罩继续等。任何终态清标记；端点 404（老后端/开发态）也清标记防死循环。
+
+### 6. 门禁
+
+- 四个端点都先过 `_installed_only()`：`is_dev_mode()`（源码树）或非 `is_installed_mode()` → 404 `UPDATE_NOT_AVAILABLE`。为此 `app.py` 公开 `is_dev_mode()`（规则 2：不跨文件 import `_DEV_MODE`）。
+- `apply` 二次校验 `target`：重查 PyPI，与 latest 不一致 → 409 `UPDATE_TARGET_MISMATCH`（前端传来的不可信）。
+
+## 否决方案
+
+- **GUI 进程内 `subprocess.run(pip)` 后 `os.execv` 自替换**：Windows 文件锁 → 半升级；`os.execv` 在 Windows 语义不完整；没有父进程负责重启。
+- **按端口杀进程**（复用 `_kill_port_process`）：发行版端口按 ADR-0044 递增，发起方端口 ≠ 其他实例端口，按端口杀既漏又可能误杀无关服务；改为 psutil 按解释器身份发现。
+- **信 `runtime_instances.json` 做实例清单**：实测有陈旧条目，且不登记 MCP 子进程。
+- **升级 planify / treesearchlib 三包写死**：绕过 doclens 的依赖解析；`>=` 下限已把配套版本锁好。
+- **手动渠道切换开关**：用户明确不要；渠道是已装版本的事实延伸。
+- **前端用 SSE 推 pip 进度**：推送方（本进程）在安装期间已死，没有进度事件可依赖；阶段文案改由 health 探测结果驱动。
+
+## 后果
+
+- 新增 `doclens/updater.py`、`doclens/update_agent.py`、`api/update.py`、前端 `api/update.ts` / `utils/update-pending.ts` / `components/update-overlay.ts`；`launch_app` 改显式 `uvicorn.Server`；`employee_runner.active_count()` 公开（prepare 自报 busy）。
+- 更新期间**本机所有发行版实例中断**（含进行中的对话与派活，prepare 自报 `busy` 留档供日志追溯）；确认框明示。
+- 升级失败（断网 / 依赖冲突）时 pip 不改 site-packages（pip 事务性），relaunch 旧版本 + 日志呈现；agent 自身被杀 → 锁随句柄消失、状态文件停在 `pending` → 下次对账判 `stale`。
+- **未真机验收**：pip 真实升级 + 多实例重启链路只做了单元级覆盖（锁 / 发现过滤 / pip 命令组成 / 端点门禁 / 前端状态机），需发一个 dev 版后在本机从关于弹窗走一遍。
+- 相关：ADR-0044（端口递增，relaunch 按原端口可能再递增——实例回来端口未必不变，前端 reload 后走同源无感）、ADR-0126（新 bundle 靠 SW 版本）、ADR-0127（遮罩轮询独立于既有轮询体系）、ADR-0069（`runtime_instances.json` 不作权威源）。

@@ -1,0 +1,378 @@
+"""独立更新器（ADR-0139）—— ``python -m doclens.update_agent``，**不在 GUI 进程里跑**。
+
+由 ``doclens.updater.spawn_agent`` 以脱离父进程的方式拉起，职责：
+
+1. **安装级互斥锁** ``~/.doclens/locks/<hash(sys.prefix)>.lock``：升级对象是
+   「这份安装」（site-packages）而非进程——两个实例同时点升级只有一个能进。
+2. **发现同安装的全部实例**：psutil 按 ``exe == sys.executable`` 过滤 +
+   cmdline 匹配 ``-m doclens`` / ``doclens.exe`` / ``-m doclens.<mcp>``。
+   **不用 runtime_instances.json**（它有陈旧条目，2026-12-24 实测）。
+   开发版 venv 解释器不同 → 天然排除。
+3. **优雅退出**：对每个 GUI 实例 ``POST /api/update/prepare``（带 token），
+   实例自报 ``{port, workdir}`` 并自行 ``should_exit``；超时未退再按 PID 杀树。
+4. **pip**：``pip install -U [--pre] doclens``——只升一个包，planify /
+   treesearchlib 由 doclens 的 requires_dist 下限自动对齐。
+5. **relaunch 全部实例**，各带自己的 ``--port / -C``。
+
+**绝不 import doclens.web_v2**：这里在 GUI 进程死后运行，不能带着 FastAPI。
+只允许 import 标准库 + psutil（已是 doclens 依赖）。
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+UPDATE_AGENT_VERSION = 1
+
+#: 实例收到 prepare 后自行退出的宽限（秒）；超时强杀
+GRACEFUL_TIMEOUT_SEC = 20.0
+#: pip 安装超时（秒）；大包 + 慢网
+PIP_TIMEOUT_SEC = 900.0
+#: 等旧实例端口释放（pip 前必须全部退出，否则 .pyd 锁 → 半升级）
+WAIT_EXIT_POLL_SEC = 0.5
+
+
+# ---------------------------------------------------------------------------
+# 日志：同时写 update.log 与 stderr（DETACHED 下 stderr 为日志文件句柄）
+# ---------------------------------------------------------------------------
+
+_LOG_PATH: Path | None = None
+
+
+def _log(msg: str) -> None:
+    line = f"[{time.strftime('%H:%M:%S')}] {msg}"
+    print(line, flush=True)
+    if _LOG_PATH is not None:
+        try:
+            with open(_LOG_PATH, "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------------------
+# 安装级互斥锁（句柄级：进程死锁自动消失，无需清理）
+# ---------------------------------------------------------------------------
+
+def lock_path(global_dir: Path) -> Path:
+    key = hashlib.sha256(os.path.normcase(sys.prefix).encode("utf-8")).hexdigest()[:16]
+    return global_dir / "locks" / f"install-{key}.lock"
+
+
+def acquire_lock(path: Path):
+    """非阻塞独占创建；已被占返回 None。返回打开的句柄（调用方持有到结束）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        return open(path, "x", encoding="utf-8")
+    except FileExistsError:
+        # 残留锁（上次 agent 被杀且未走 finally）：mtime 超 30 分钟视为陈旧
+        try:
+            if time.time() - path.stat().st_mtime > 1800:
+                path.unlink()
+                return open(path, "x", encoding="utf-8")
+        except OSError:
+            pass
+        return None
+
+
+# ---------------------------------------------------------------------------
+# 实例发现
+# ---------------------------------------------------------------------------
+
+_GUI_MARKERS = ("-m doclens", "doclens.exe")
+_MCP_MARKERS = ("-m doclens.",)
+_LAUNCHER_NAMES = ("doclens.exe",)
+
+
+def _same_install(exe: str | None) -> bool:
+    if not exe:
+        return False
+    a = os.path.normcase(os.path.realpath(exe))
+    b = os.path.normcase(os.path.realpath(sys.executable))
+    if a == b:
+        return True
+    # venv trampoline：Windows venv 的 python.exe 转发到 base 解释器，子进程
+    # exe 是 base；sys.prefix 相同即同安装
+    try:
+        return os.path.normcase(os.path.dirname(a)) == os.path.normcase(os.path.dirname(b))
+    except OSError:
+        return False
+
+
+def discover_instances() -> list[dict]:
+    """扫描同一安装下的 doclens 进程，分类为 gui / mcp / launcher。
+
+    返回 [{pid, ppid, kind, port?, workdir?}]；port/workdir 由 prepare 阶段回填。
+    """
+    import psutil
+
+    out: list[dict] = []
+    for p in psutil.process_iter(["pid", "ppid", "name", "exe", "cmdline"]):
+        try:
+            exe = p.info.get("exe")
+            name = (p.info.get("name") or "").lower()
+            # 启动器 doclens.exe 的 exe 不是 python.exe，按名 + Scripts 路径识别
+            is_launcher = name in _LAUNCHER_NAMES and "scripts" in (exe or "").lower()
+            if not is_launcher and not _same_install(exe):
+                continue
+            if p.pid == os.getpid() or p.pid == os.getppid():
+                continue
+            cmd = " ".join(p.info.get("cmdline") or [])
+            low = cmd.lower()
+            if is_launcher:
+                kind = "launcher"
+            elif any(m in low for m in _GUI_MARKERS) and not any(
+                m.replace("-m ", "-m ") in low for m in _MCP_MARKERS
+            ):
+                kind = "gui"
+            elif any(m in low for m in _MCP_MARKERS):
+                kind = "mcp"
+            else:
+                # 同解释器但不是 doclens 进程（如员工跑的 python tmp/fig.py）——不动
+                continue
+            out.append({"pid": p.pid, "ppid": p.info.get("ppid"), "kind": kind,
+                        "cmdline": cmd[:200]})
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 阶段 1：通知 GUI 实例优雅退出
+# ---------------------------------------------------------------------------
+
+def _probe_prepare(port: int, token: str, timeout: float = 3.0) -> dict | None:
+    """向实例发 prepare；返回其自报的 {port, workdir, busy}，无响应返回 None。"""
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/update/prepare",
+        data=json.dumps({"token": token}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.load(resp)
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
+def _list_ports_of_pid(pid: int) -> list[int]:
+    """该 pid 监听的 TCP 端口（发现未传 --port 的其他实例的入口）。"""
+    import psutil
+
+    try:
+        return sorted({c.laddr.port for c in psutil.Process(pid).net_connections(kind="inet")
+                       if c.status == psutil.CONN_LISTEN and c.laddr})
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return []
+
+
+def graceful_stop(instances: list[dict], *, token: str, known: dict[int, int]) -> list[dict]:
+    """对每个 GUI 实例：找到端口 → prepare → 等退出；超时强杀整树。
+
+    ``known``：{pid: port} 由发起方传入（至少发起实例自己）。
+    返回收集到的 ``[{pid, port, workdir}]``（relaunch 依据）。
+    """
+    import psutil
+
+    collected: list[dict] = []
+    guis = [i for i in instances if i["kind"] == "gui"]
+    for inst in guis:
+        pid = inst["pid"]
+        port = known.get(pid) or next(iter(_list_ports_of_pid(pid)), None)
+        info = None
+        if port:
+            info = _probe_prepare(int(port), token)
+        if info:
+            _log(f"instance pid={pid} port={port} acknowledged prepare: {info}")
+            collected.append({"pid": pid, "port": int(info.get("port") or port),
+                              "workdir": info.get("workdir", "")})
+        else:
+            _log(f"instance pid={pid} did not answer prepare (port={port}) — will force kill")
+
+    # 等全部 GUI 退出（prepare 后实例自行 should_exit → uvicorn 收尾）
+    deadline = time.time() + GRACEFUL_TIMEOUT_SEC
+    while time.time() < deadline:
+        alive = [i["pid"] for i in guis if psutil.pid_exists(i["pid"])]
+        if not alive:
+            break
+        time.sleep(WAIT_EXIT_POLL_SEC)
+
+    # 超时强杀：GUI + 启动器 + MCP 子进程，整树
+    for inst in instances:
+        try:
+            p = psutil.Process(inst["pid"])
+            if p.is_running():
+                children = p.children(recursive=True)
+                for c in children:
+                    try:
+                        c.kill()
+                    except psutil.Error:
+                        pass
+                p.kill()
+                _log(f"force killed pid={inst['pid']} ({inst['kind']}) + {len(children)} children")
+        except psutil.NoSuchProcess:
+            pass
+        except psutil.Error as e:
+            _log(f"kill pid={inst['pid']} failed: {e}")
+    psutil.wait_procs([psutil.Process(i["pid"]) for i in instances if psutil.pid_exists(i["pid"])],
+                      timeout=5)
+    return collected
+
+
+# ---------------------------------------------------------------------------
+# 阶段 2：pip
+# ---------------------------------------------------------------------------
+
+def run_pip(channel: str) -> tuple[bool, str]:
+    """``pip install -U [--pre] doclens``。返回 (成功, 输出尾部)。
+
+    只升 doclens 一个包：planify / treesearchlib 的配套版本由 doclens 的
+    requires_dist 下限约束自动对齐；写死三个包名反而绕过依赖解析。
+    ``--no-user`` 防止 site 不可写时静默装到用户目录（造成双副本）。
+    """
+    cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--no-user",
+           "--disable-pip-version-check"]
+    if channel == "dev":
+        cmd.append("--pre")
+    cmd.append("doclens")
+    _log("pip: " + " ".join(cmd))
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=PIP_TIMEOUT_SEC)
+    except subprocess.TimeoutExpired:
+        return False, "pip timed out"
+    tail = (r.stdout or "")[-1500:] + (r.stderr or "")[-1500:]
+    _log(f"pip exit={r.returncode}\n{tail}")
+    return r.returncode == 0, tail.strip()
+
+
+def _installed_version_now() -> str:
+    try:
+        from importlib.metadata import version
+
+        return version("doclens")
+    except Exception:  # noqa: BLE001
+        return "?"
+
+
+# ---------------------------------------------------------------------------
+# 阶段 3：relaunch
+# ---------------------------------------------------------------------------
+
+def relaunch(collected: list[dict]) -> None:
+    """按收集到的 (port, workdir) 逐个拉起，脱离本进程，输出进 update.log。"""
+    import subprocess
+
+    for inst in collected:
+        cmd = [sys.executable, "-m", "doclens", "gui", "--port", str(inst["port"])]
+        if inst.get("workdir"):
+            cmd += ["-C", inst["workdir"]]
+        kwargs: dict = {}
+        if sys.platform == "win32":
+            kwargs["creationflags"] = (subprocess.DETACHED_PROCESS
+                                       | subprocess.CREATE_NEW_PROCESS_GROUP
+                                       | subprocess.CREATE_NEW_CONSOLE)
+            kwargs["close_fds"] = False
+        else:
+            kwargs["start_new_session"] = True
+        _log("relaunch: " + " ".join(cmd))
+        try:
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, **kwargs)
+        except OSError as e:
+            _log(f"relaunch failed for port={inst['port']}: {e}")
+
+
+# ---------------------------------------------------------------------------
+# 主流程
+# ---------------------------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    global _LOG_PATH
+    ap = argparse.ArgumentParser(prog="doclens.update_agent")
+    ap.add_argument("--target", required=True)
+    ap.add_argument("--channel", default="stable", choices=("stable", "dev"))
+    ap.add_argument("--pid", type=int, required=True, help="发起升级的 GUI 进程 pid")
+    ap.add_argument("--port", type=int, required=True, help="发起实例的端口")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--workdir", default="")
+    ap.add_argument("--token", default="", help="prepare 握手 token（发起进程生成）")
+    ap.add_argument("--global-dir", default="", help="覆盖状态/锁目录（测试用）")
+    args = ap.parse_args(argv)
+
+    # 状态目录：默认 <数据目录>；不 import doclens.web_v2（宿主已死）
+    if args.global_dir:
+        gdir = Path(args.global_dir)
+    else:
+        from doclens.updater import state_dir as _sd  # 轻量：只 import config
+
+        gdir = _sd()
+    state_file = gdir / "update_state.json"
+    _LOG_PATH = gdir / "logs" / "update.log"
+    _LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+    def _write(status: str, **extra) -> None:
+        st = {}
+        try:
+            st = json.loads(state_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        st.update(status=status, **extra)
+        if status in ("ok", "failed"):
+            st["finished_at"] = time.time()
+        tmp = state_file.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(st, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, state_file)
+
+    lock = acquire_lock(lock_path(gdir))
+    if lock is None:
+        _log("another update agent holds the install lock — abort")
+        _write("failed", message="another update is in progress")
+        return 2
+    try:
+        instances = discover_instances()
+        _log(f"discovered {len(instances)} process(es): "
+             + ", ".join(f"{i['pid']}:{i['kind']}" for i in instances))
+        token = args.token or str(time.time_ns())
+        collected = graceful_stop(instances, token=token, known={args.pid: args.port})
+        # 发起实例若没来得及应答 prepare 也保证被重启
+        if not any(c["pid"] == args.pid for c in collected):
+            collected.append({"pid": args.pid, "port": args.port, "workdir": args.workdir})
+        _write("pending", instances=collected, message="processes stopped; installing")
+        # 确认全部退出再 pip（.pyd 锁）
+        time.sleep(1.0)
+        ok, tail = run_pip(args.channel)
+        now = _installed_version_now()
+        if ok:
+            _write("ok", message=now, instances=collected)
+            _log(f"update ok: now {now}")
+        else:
+            _write("failed", message=tail[-800:], instances=collected)
+            _log(f"update failed (still {now})")
+        relaunch(collected)
+        return 0 if ok else 1
+    except Exception as e:  # noqa: BLE001 —— 任何异常都要落终态 + 尽量拉回实例
+        _log(f"agent error: {e!r}")
+        _write("failed", message=repr(e)[:800])
+        try:
+            relaunch([{"pid": args.pid, "port": args.port, "workdir": args.workdir}])
+        except Exception:  # noqa: BLE001
+            pass
+        return 1
+    finally:
+        try:
+            lock.close()
+            lock_path(gdir).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -2,6 +2,9 @@ import { LitElement, html, css } from "lit";
 import { dialogHeadStyles } from "../styles/dialog-frame";
 import { buttonBaseStyles, buttonRowStyles } from "../styles/button-styles";
 import { customElement, property, state } from "lit/decorators.js";
+import { checkUpdate, applyUpdate, UpdateApiError } from "../api/update";
+import type { UpdateCheck } from "../api/update";
+import { savePendingUpdate } from "../utils/update-pending";
 import "./c-dialog";
 
 /** 运行情况快照（/api/health.runtime，ADR-0037；rss_mb psutil 缺席为 null） */
@@ -104,6 +107,42 @@ export class AboutDialog extends LitElement {
     .err {
       color: var(--cortex-danger);
     }
+    /* 检查更新（ADR-0139）：版本行下方一条独立分区 */
+    .update-box {
+      display: flex;
+      flex-direction: column;
+      gap: var(--cortex-space-2, 6px);
+      padding-top: var(--cortex-space-3);
+      border-top: 1px solid var(--cortex-border);
+    }
+    .update-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--cortex-space-3);
+      font-family: var(--cortex-font);
+      font-size: var(--cortex-fs-sm);
+    }
+    .update-line .hint {
+      font-family: var(--cortex-font);
+      font-size: var(--cortex-fs-xs);
+      color: var(--cortex-text-muted);
+    }
+    .update-line .msg {
+      font-family: var(--cortex-font-mono);
+      font-size: var(--cortex-fs-sm);
+      word-break: break-all;
+    }
+    .update-line .msg.ok {
+      color: var(--cortex-success);
+    }
+    .update-line .msg.err {
+      color: var(--cortex-danger);
+    }
+    .update-line .msg.new {
+      color: var(--cortex-text);
+      font-weight: 600;
+    }
   `];
 
   @property({ type: Boolean, reflect: true })
@@ -121,6 +160,19 @@ export class AboutDialog extends LitElement {
   @state() private _healthError = false;
   /** 运行情况轮询 timer（弹窗 open 期间 5s 一刷，ADR-0037） */
   private _pollTimer: number | null = null;
+
+  // ---- 检查更新（ADR-0139）：idle → checking → uptodate | available | error → applying
+  @state() private _updState:
+    | "idle"
+    | "checking"
+    | "uptodate"
+    | "available"
+    | "error"
+    | "applying"
+    | "applyError" = "idle";
+  @state() private _updInfo: UpdateCheck | null = null;
+  @state() private _updError = "";
+  @state() private _confirmOpen = false;
 
   /** 后端 runtime 快照（/api/health.runtime；rss_mb psutil 缺席时为 null） */
   private _runtime(): RuntimeVitals | null {
@@ -257,6 +309,151 @@ export class AboutDialog extends LitElement {
     return n.toLocaleString("zh-CN");
   }
 
+  // ---- 检查更新（ADR-0139）----
+
+  /** 发行版才有入口：dev=true（源码树）整块不渲染。 */
+  private get _updateEnabled(): boolean {
+    return !!this._health && !this._health.dev;
+  }
+
+  private async _onCheckUpdate(): Promise<void> {
+    if (this._updState === "checking" || this._updState === "applying") return;
+    this._updState = "checking";
+    this._updError = "";
+    try {
+      const info = await checkUpdate();
+      this._updInfo = info;
+      if (info.error) {
+        this._updState = "error";
+        this._updError = info.error;
+      } else if (info.has_update && info.latest) {
+        this._updState = "available";
+      } else {
+        this._updState = "uptodate";
+      }
+    } catch (e) {
+      this._updState = "error";
+      this._updError = e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  private _openConfirm(): void {
+    this._confirmOpen = true;
+  }
+
+  private _closeConfirm(): void {
+    if (this._updState === "applying") return; // 已拉起更新器，不许关
+    this._confirmOpen = false;
+  }
+
+  /** 用户确认升级：调 apply → 202 即写 localStorage 标记并广播给 app.ts
+   *  切遮罩。**之后本页面随时会被杀**，所以标记必须在广播前落盘。 */
+  private async _onApply(): Promise<void> {
+    const target = this._updInfo?.latest;
+    if (!target) return;
+    this._updState = "applying";
+    this._updError = "";
+    try {
+      const res = await applyUpdate(target);
+      savePendingUpdate(res.target);
+      // 关掉关于弹窗，遮罩由 app.ts 接管（modal 层）
+      this._confirmOpen = false;
+      this.dispatchEvent(
+        new CustomEvent("cortex:update-started", {
+          bubbles: true,
+          composed: true,
+          detail: { target: res.target, logPath: res.log_path },
+        }),
+      );
+      this._close();
+    } catch (e) {
+      this._updState = "applyError";
+      this._updError =
+        e instanceof UpdateApiError ? `${e.message}` : e instanceof Error ? e.message : String(e);
+    }
+  }
+
+  /** 版本行下方的更新分区。 */
+  private _updateBox() {
+    if (!this._updateEnabled) return null;
+    const info = this._updInfo;
+    let msg: unknown = null;
+    let hint = "";
+    switch (this._updState) {
+      case "idle":
+        msg = html`<button class="plain" type="button" @click=${this._onCheckUpdate}>检查更新</button>`;
+        break;
+      case "checking":
+        msg = html`<span class="msg">正在检查…</span>`;
+        break;
+      case "uptodate":
+        msg = html`<span class="msg ok">已是最新（${info?.channel === "dev" ? "dev 渠道" : "正式渠道"}）</span>`;
+        hint = "dev 版只跟 dev 更新，正式版只跟正式版";
+        break;
+      case "available":
+        msg = html`
+          <span class="msg new">有新版本 ${info?.latest}</span>
+          <button class="primary" type="button" @click=${this._openConfirm}>升级</button>
+        `;
+        break;
+      case "error":
+        msg = html`<span class="msg err" title=${this._updError}>检查失败：${this._updError}</span>`;
+        break;
+      case "applying":
+        msg = html`<span class="msg">正在启动更新器…</span>`;
+        break;
+      case "applyError":
+        msg = html`
+          <span class="msg err" title=${this._updError}>无法升级：${this._updError}</span>
+          <button class="plain" type="button" @click=${this._onCheckUpdate}>重试</button>
+        `;
+        break;
+    }
+    return html`
+      <div class="update-box">
+        <div class="update-line">
+          <span class="hint">${hint || "在线更新（pip 安装版）"}</span>
+          ${msg}
+        </div>
+      </div>
+    `;
+  }
+
+  /** 升级确认框：不可中断操作，二次确认 + 多实例提醒。 */
+  private _confirmDialog() {
+    if (!this._confirmOpen) return null;
+    const info = this._updInfo;
+    return html`
+      <c-dialog ?open=${true} @cancel=${this._closeConfirm}>
+        <div class="head">
+          <h3>升级到 ${info?.latest}</h3>
+          <button class="close-btn" aria-label="关闭" @click=${this._closeConfirm}>✕</button>
+        </div>
+        <div class="body">
+          <div class="row">
+            <span class="label">当前版本</span>
+            <span class="value">${info?.current}</span>
+          </div>
+          <div class="row">
+            <span class="label">更新渠道</span>
+            <span class="value">${info?.channel === "dev" ? "dev（预发布）" : "正式"}</span>
+          </div>
+          <div class="row">
+            <span class="label">影响</span>
+            <span class="value sub">
+              更新期间本机所有 doclens 实例都会重启（进行中的对话 / 派活会被中断），
+              通常 1–3 分钟。完成后各实例按原端口与工作目录自动恢复。
+            </span>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="plain" type="button" @click=${this._closeConfirm}>取消</button>
+          <button class="primary" type="button" @click=${this._onApply}>开始升级</button>
+        </div>
+      </c-dialog>
+    `;
+  }
+
   /** 三个包版本行：doclens / planify / treesearchlib。加载失败或进行中
    * 只在首行显示兜底；planify / treesearchlib 字段缺席（旧后端）不渲染。 */
   private _versionRows() {
@@ -300,6 +497,7 @@ export class AboutDialog extends LitElement {
         </div>
         <div class="body">
           ${this._versionRows()}
+          ${this._updateBox()}
           <div class="vitals" title="进程运行情况（每 5 秒刷新；错误数 = 本次运行累计）">
             <span class="vitals-label">运行情况</span>
             <div class="vitals-grid">
@@ -354,6 +552,7 @@ export class AboutDialog extends LitElement {
           <button class="primary" type="button" @click=${this._close}>关闭</button>
         </div>
       </c-dialog>
+      ${this._confirmDialog()}
     `;
   }
 }

@@ -1179,6 +1179,12 @@ def running_for(employee_id: str) -> Optional[AssignmentState]:
     return None
 
 
+def active_count() -> int:
+    """当前进行中的派活总数（ADR-0139 自更新 prepare 自报 busy 用；与 chat_runner.active_count 对称）。"""
+    with _lock:
+        return len(_active)
+
+
 def get_active(session_id: str) -> Optional[AssignmentState]:
     with _lock:
         return _active.get(session_id)

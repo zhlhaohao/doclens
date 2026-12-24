@@ -62,6 +62,14 @@ _SOURCE_DIRS = [
 _DEV_MODE = (_REPO_ROOT / "pyproject.toml").exists()
 
 
+def is_dev_mode() -> bool:
+    """源码树运行（仓库根有 pyproject.toml）= 开发模式；pip 安装 = 发行版。
+
+    公开访问器（规则 2）：api/update.py 据此禁用自更新入口，不得 import ``_DEV_MODE``。
+    """
+    return _DEV_MODE
+
+
 def _code_mtime() -> str:
     """后端 .py 源码的最后修改时间（doclens/treesearch/planify 全量扫描）。
 
@@ -309,6 +317,8 @@ def create_app() -> FastAPI:
     app.include_router(employees.router, prefix="/api")
     from doclens.web_v2.api import automation
     app.include_router(automation.router, prefix="/api")
+    from doclens.web_v2.api import update
+    app.include_router(update.router, prefix="/api")
 
     @app.get("/api/health")
     async def health():
@@ -620,7 +630,7 @@ def launch_app(port: int = 7860, host: str = "127.0.0.1", share: bool = False) -
 
     threading.Thread(target=_startup_index_then_open_browser, daemon=True).start()
     # INFO 日志带时间戳（uvicorn 默认无时间戳，百万语料启动窗口里无法对时序）
-    uvicorn.run(app, host=host, port=port, log_config={
+    log_config = {
         "version": 1,
         "disable_existing_loggers": False,
         "formatters": {
@@ -642,4 +652,11 @@ def launch_app(port: int = 7860, host: str = "127.0.0.1", share: bool = False) -
             "uvicorn.error": {"handlers": ["default"], "level": "INFO", "propagate": False},
             "uvicorn.access": {"handlers": ["access"], "level": "INFO", "propagate": False},
         },
-    })
+    }
+    # 显式 Server 而非 uvicorn.run()（ADR-0139 自更新）：/api/update/prepare 要让
+    # 进程**自行优雅退出**（lifespan 收尾、worker 停止、会话落盘），需要拿到
+    # server 实例置 should_exit；uvicorn.run() 内部构造后即丢弃引用。
+    config = uvicorn.Config(app, host=host, port=port, log_config=log_config)
+    server = uvicorn.Server(config)
+    app.state.uvicorn_server = server
+    server.run()

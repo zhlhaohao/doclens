@@ -37,8 +37,15 @@ import "./components/app-bar";
 import "./components/reindex-dialog";
 import "./components/pull-refresh-indicator";
 import "./components/spinner";
+import "./components/update-overlay";
 import { PullToRefreshController } from "./utils/pull-to-refresh";
 import { startWatchStream, stopWatchStream } from "./watch-stream";
+import {
+  loadPendingUpdate,
+  clearPendingUpdate,
+  PENDING_UPDATE_MAX_AGE_MS,
+} from "./utils/update-pending";
+import { getUpdateResult } from "./api/update";
 
 @customElement("cortex-app")
 export class CortexApp extends LitElement {
@@ -110,6 +117,9 @@ export class CortexApp extends LitElement {
   @state() private _mountedViews = new Set<ViewId>();
   /** ADR-0043 切换窗口遮罩：null = 未在切换；否则显示目标目录。 */
   @state() private _swapTarget: string | null = null;
+  /** ADR-0139 升级中遮罩：null = 未在升级；否则 {target, logPath}。
+   *  与 _swapTarget 并列而非复用：两者互斥（升级期间无切换），但语义不同。 */
+  @state() private _updateOv: { target: string; logPath: string } | null = null;
   /** 移动端下拉刷新：全局手势管理（指示器渲染在 .main 内）。
    *  构造时 addController 自注册；指示器 getter 惰性查询 renderRoot。 */
   private _ptr: PullToRefreshController = new PullToRefreshController(
@@ -156,8 +166,53 @@ export class CortexApp extends LitElement {
     window.addEventListener("cortex:workdir-swapped", this._onWorkdirSwapped as EventListener);
     window.addEventListener(WORKDIR_SWAP_FAILED_EVENT, this._onWorkdirSwapFailed as EventListener);
     window.addEventListener("cortex:workdir-swap-start", this._onWorkdirSwapStart as EventListener);
+    // ADR-0139：关于弹窗 apply 成功 → 挂升级遮罩（本页随后会被更新器杀掉）
+    window.addEventListener("cortex:update-started", this._onUpdateStarted as EventListener);
     // 启动时探测登录闸门：需要登录且未认证 → 只渲染登录页，不启动轮询
     void this._probeAuth();
+    // ADR-0139 跨重启对账：上一轮页面在升级中被杀，localStorage 留有标记 →
+    // 新实例起来后对账状态文件 → 弹结果 → 清标记。不依赖登录态（结果与本机相关）。
+    void this._reconcileUpdate();
+  }
+
+  private _onUpdateStarted = (e: Event) => {
+    const d = (e as CustomEvent).detail as { target: string; logPath: string };
+    this._updateOv = { target: d.target, logPath: d.logPath };
+  };
+
+  /** 升级后对账（启动一次）：标记存在且未过期 → 查 /api/update/result。
+   *  - ok：toast「已更新到 X」；failed/stale：toast 错误 + 日志路径；
+   *  - pending：更新器还在跑（极少：页面比 agent 先回来）→ 重挂遮罩继续等。
+   *  任何终态都清标记；请求失败（开发态 404 / 老后端）也清标记防死循环。 */
+  private async _reconcileUpdate(): Promise<void> {
+    const pending = loadPendingUpdate();
+    if (!pending) return;
+    if (Date.now() - pending.startedAt > PENDING_UPDATE_MAX_AGE_MS) {
+      clearPendingUpdate();
+      return;
+    }
+    try {
+      const r = await getUpdateResult();
+      if (r.status === "pending") {
+        this._updateOv = { target: pending.target, logPath: r.log_path ?? "" };
+        return;
+      }
+      if (r.status === "ok") {
+        this._toast(`已更新到 ${r.message || pending.target}`, "success", 8000);
+      } else if (r.status === "failed" || r.status === "stale") {
+        const why = r.status === "stale" ? "更新器未完成（可能被中断）" : (r.message ?? "").slice(0, 160);
+        this._toast(`更新失败（仍为旧版本）：${why}`, "error", 12000);
+      }
+    } catch {
+      /* 后端无此端点（老版本/开发态）：清标记即可 */
+    }
+    clearPendingUpdate();
+  }
+
+  private _toast(msg: string, level: "success" | "error", ms: number): void {
+    const stack = document.querySelector("app-bar")?.shadowRoot?.querySelector("toast-stack") as
+      (HTMLElement & { pushToast?: (m: string, l?: string, d?: number) => void }) | null | undefined;
+    stack?.pushToast?.(msg, level, ms);
   }
 
   private _onWorkdirSwapped = () => {
@@ -238,6 +293,7 @@ export class CortexApp extends LitElement {
     window.removeEventListener("cortex:workdir-swapped", this._onWorkdirSwapped as EventListener);
     window.removeEventListener(WORKDIR_SWAP_FAILED_EVENT, this._onWorkdirSwapFailed as EventListener);
     window.removeEventListener("cortex:workdir-swap-start", this._onWorkdirSwapStart as EventListener);
+    window.removeEventListener("cortex:update-started", this._onUpdateStarted as EventListener);
     this._unsubscribe?.();
     this._unsubAuth?.();
     this._unsubMemory?.();
@@ -306,6 +362,9 @@ export class CortexApp extends LitElement {
         <tab-bar .active=${view} .diaryEnabled=${diaryEnabled} @navigate=${this._navigate} ?hidden=${view === "settings" || view === "automation"}></tab-bar>
       </div>
       <reindex-dialog></reindex-dialog>
+      ${this._updateOv !== null
+        ? html`<update-overlay .target=${this._updateOv.target} .logPath=${this._updateOv.logPath}></update-overlay>`
+        : null}
       ${this._swapTarget !== null ? html`
         <div class="swap-overlay" role="alert" aria-live="assertive">
           <c-spinner size="32" border="3" duration="0.9"></c-spinner>

@@ -1,0 +1,145 @@
+/** 升级中全屏遮罩（ADR-0139）——跨重启对账的唯一前端载体。
+ *
+ * 为什么是独立组件而不是 app.ts 里的 div：它有自己的生命周期——
+ * ① 挂载即开始轮询 /api/health；② 本进程被杀期间请求全部失败，要**静默**
+ *    （不能走全局 401/SSE 错误 toast）；③ 新实例起来后比对 version 与
+ *    target → 整页 reload 让新 bundle 生效 → 由 app.ts 启动对账弹结果。
+ *
+ * 阶段文案由探测结果驱动，不靠进度事件（没有进度事件可依赖）：
+ *   旧实例还活着 → 「正在停止服务」；请求失败 → 「正在安装」；
+ *   新版本应答 → 「重启完成」→ reload。超 15 分钟无终态 → 提示手动处理。 */
+import { LitElement, html, css } from "lit";
+import { customElement, property, state } from "lit/decorators.js";
+import "./spinner";
+
+export type UpdateOverlayPhase = "stopping" | "installing" | "restarted" | "timeout";
+
+const POLL_MS = 3000;
+const MAX_WAIT_MS = 15 * 60 * 1000;
+
+@customElement("update-overlay")
+export class UpdateOverlay extends LitElement {
+  static styles = css`
+    :host {
+      position: fixed;
+      inset: 0;
+      z-index: var(--cortex-z-modal);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: var(--cortex-space-4);
+      background: var(--cortex-bg);
+      font-family: var(--cortex-font);
+      color: var(--cortex-text);
+    }
+    .msg {
+      font-size: var(--cortex-fs-md);
+      font-weight: 600;
+    }
+    .sub {
+      font-size: var(--cortex-fs-sm);
+      color: var(--cortex-text-muted);
+      font-family: var(--cortex-font-mono);
+      word-break: break-all;
+      max-width: 80vw;
+      text-align: center;
+    }
+    .err {
+      color: var(--cortex-danger);
+    }
+  `;
+
+  /** 目标版本（apply 返回的 target） */
+  @property() target = "";
+  /** 更新器日志路径（失败时展示给用户） */
+  @property() logPath = "";
+
+  @state() private _phase: UpdateOverlayPhase = "stopping";
+  @state() private _startedAt = Date.now();
+
+  private _timer: number | null = null;
+  private _firstFailureAt: number | null = null;
+
+  connectedCallback(): void {
+    super.connectedCallback();
+    this._startedAt = Date.now();
+    this._timer = window.setInterval(() => void this._poll(), POLL_MS);
+    void this._poll();
+  }
+
+  disconnectedCallback(): void {
+    if (this._timer !== null) window.clearInterval(this._timer);
+    super.disconnectedCallback();
+  }
+
+  private get _elapsed(): number {
+    return Date.now() - this._startedAt;
+  }
+
+  /** 轮询 health：失败 → 本进程已死（installing）；成功且 version==target →
+   *  restarted；成功但 version 仍是旧的 → 旧实例还活着（stopping）。 */
+  private async _poll(): Promise<void> {
+    if (this._phase === "timeout") return;
+    if (this._elapsed > MAX_WAIT_MS) {
+      this._phase = "timeout";
+      if (this._timer !== null) window.clearInterval(this._timer);
+      return;
+    }
+    let version: string | null = null;
+    try {
+      const res = await fetch("/api/health", { cache: "no-store", signal: AbortSignal.timeout(4000) });
+      if (res.ok) {
+        version = ((await res.json()) as { version?: string }).version ?? null;
+      }
+    } catch {
+      version = null;
+    }
+    if (version === null) {
+      // 第一波失败先别急着报「安装」：可能是旧实例正在优雅退出
+      if (this._firstFailureAt === null) this._firstFailureAt = Date.now();
+      if (Date.now() - this._firstFailureAt > 2500) this._phase = "installing";
+      return;
+    }
+    this._firstFailureAt = null;
+    if (this.target && version === this.target) {
+      this._phase = "restarted";
+      // 让新 bundle 生效（SW CACHE_VERSION 已随构建变化，reload 即新）
+      setTimeout(() => window.location.reload(), 600);
+      return;
+    }
+    this._phase = "stopping";
+  }
+
+  render() {
+    const p = this._phase;
+    const msg =
+      p === "stopping"
+        ? "正在停止服务…"
+        : p === "installing"
+          ? "正在安装新版本…"
+          : p === "restarted"
+            ? "重启完成，正在刷新…"
+            : "未能自动完成升级";
+    const sub =
+      p === "timeout"
+        ? html`<div class="sub err">
+            等待超过 15 分钟。请手动重启 doclens；若版本未变，查看日志：
+            <br />${this.logPath || "<数据目录>/logs/update.log"}
+          </div>`
+        : html`<div class="sub">${this.target ? `目标版本 ${this.target} · ` : ""}升级期间所有实例暂停服务</div>`;
+    return html`
+      ${p !== "restarted" && p !== "timeout"
+        ? html`<c-spinner size="32" border="3" duration="0.9"></c-spinner>`
+        : null}
+      <div class="msg" role="status" aria-live="polite">${msg}</div>
+      ${sub}
+    `;
+  }
+}
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "update-overlay": UpdateOverlay;
+  }
+}
