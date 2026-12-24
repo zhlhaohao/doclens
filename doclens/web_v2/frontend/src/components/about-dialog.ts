@@ -220,6 +220,14 @@ export class AboutDialog extends LitElement {
         );
       } else {
         this._stopPolling();
+        // 关闭即重置更新状态：下次打开回到「检查更新」，否则按钮消失、
+        // 只剩上次的「已是最新」（applying 中途关掉除外——更新器已拉起，由遮罩接管）
+        if (this._updState !== "applying") {
+          this._updState = "idle";
+          this._updInfo = null;
+          this._updError = "";
+        }
+        this._confirmOpen = false;
       }
     }
   }
@@ -379,7 +387,10 @@ export class AboutDialog extends LitElement {
         msg = html`<span class="msg">正在检查…</span>`;
         break;
       case "uptodate":
-        msg = html`<span class="msg ok">已是最新</span>`;
+        msg = html`
+          <span class="msg ok">已是最新</span>
+          <button class="plain upd-btn" type="button" @click=${this._onCheckUpdate}>重新检查</button>
+        `;
         break;
       case "available":
         msg = html`

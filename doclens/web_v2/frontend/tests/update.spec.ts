@@ -119,6 +119,28 @@ describe("about-dialog 检查更新（ADR-0139）", () => {
     expect(deepButtons(el.shadowRoot).some((b) => b.textContent === "升级")).toBe(false);
   });
 
+  it("关闭再打开：更新状态重置，按钮回到「检查更新」", async () => {
+    stubFetch({
+      "/api/health": HEALTH,
+      "/api/update/check": { current: "1.2.126.dev34", latest: "1.2.126.dev34", channel: "dev", has_update: false },
+    });
+    const el = await fixture<AboutDialog>(html`<about-dialog .open=${true}></about-dialog>`);
+    await elementUpdated(el);
+    deepButtons(el.shadowRoot).find((b) => b.textContent?.includes("检查更新"))!.click();
+    await vi.waitFor(() => expect(deepText(el.shadowRoot)).toContain("已是最新"));
+    // 不关弹窗也能再查
+    expect(deepButtons(el.shadowRoot).some((b) => b.textContent === "重新检查")).toBe(true);
+
+    el.open = false;
+    await elementUpdated(el);
+    el.open = true;
+    await elementUpdated(el);
+    await vi.waitFor(() =>
+      expect(deepButtons(el.shadowRoot).some((b) => b.textContent?.includes("检查更新"))).toBe(true),
+    );
+    expect(deepText(el.shadowRoot)).not.toContain("已是最新");
+  });
+
   it("PyPI 不可达：显示检查失败而非「已是最新」", async () => {
     stubFetch({
       "/api/health": HEALTH,
