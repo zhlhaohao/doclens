@@ -77,6 +77,16 @@ README 宣称 Windows / Linux / macOS 跨平台，初版有三处 Linux 上必�
 
 **教训**：「脱离父进程」在 Windows 上只是没有控制台，不是进程树意义上的孤儿；杀树逻辑永远要显式排除自身。
 
+### 10. dev35 真机：pip 空跑 + 发起实例没被发现 + relaunch 丢子命令（2026-12-24）
+
+dev34 的更新器（含 §9 修复）跑 dev34→dev35：**不再自杀了，但版本仍是 dev34**。日志：`pip exit=0` 后 2 秒 `update ok: now 1.2.126.dev34`，`relaunch: python -m doclens` → `[WinError 87]`。三个独立根因：
+
+1. **pip exit=0 ≠ 装上了**。dev35 上传时间 09:19:49Z，更新器 09:21:26Z 跑——**97 秒后**。检测走 PyPI JSON 端点（即时）看到 dev35，pip 走 simple 索引（CDN 晚几分钟）看到的「最新」仍是 dev34，`--upgrade` 直接 "Requirement already satisfied" 退出 0、什么都没装。修正：① 目标**钉死** `doclens==<target>`，让 pip 抓具体文件而不是「最新」；② 装完**比对 `_installed_version_now()` 与 target**，不等按「索引未就绪」重试（3 × 30s），仍不等才 failed；③ `_installed_version_now` 直读 `dist-info/METADATA`，避开同进程 metadata 路径缓存。pip 非 0 退出是真失败，不重试。
+2. **发起实例没被发现**。发行版 GUI 经 distlib 启动器启动，cmdline 是 `python.exe C:\…\Scripts\doclens`（**无 `.exe`**），`_GUI_MARKERS` 两条（`-m doclens` / `doclens.exe`）都匹配不上 → discover 列表里只有 mcp 和 launcher，没有 gui → prepare 从未被调用。修正：marker 加 `scripts\doclens` / `scripts/doclens`；discover 顺带把 cmdline 原样带回（取 `--port`、relaunch 用），`_port_from_argv` 让端口在 discover 阶段就到位，不必等 psutil 连接表。
+3. **relaunch 丢子命令 + WinError 87**。distlib 启动器形态下 `sys.argv` 只有 `["…Scripts\doclens"]` 一项（`gui --port -C` 在进程 cmdline 里但不在 `sys.argv`），`launch_cmd_for` 归一后成了裸 `python -m doclens`；且 `CREATE_NEW_CONSOLE` 叠在 DETACHED 父进程上在 Win 上报参数错误。修正：归一后的 argv **不含 `gui` 就整个丢掉**按 port/workdir 重组；去掉 `CREATE_NEW_CONSOLE`。没应答 prepare 的实例也入 collected（带 discover 时的 argv），不再只靠发起方兜底。
+
+**教训**：自更新的「检查」和「安装」走的是两条不同的 PyPI 通道（JSON vs simple），它们之间有几分钟窗口——任何「检测到就能装上」的假设都不成立，pip 之后必须验版本。
+
 ## 否决方案
 
 - **GUI 进程内 `subprocess.run(pip)` 后 `os.execv` 自替换**：Windows 文件锁 → 半升级；`os.execv` 在 Windows 语义不完整；没有父进程负责重启。

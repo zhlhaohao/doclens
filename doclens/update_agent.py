@@ -87,7 +87,7 @@ def acquire_lock(path: Path):
 # 实例发现
 # ---------------------------------------------------------------------------
 
-_GUI_MARKERS = ("-m doclens", "doclens.exe")
+_GUI_MARKERS = ("-m doclens", "doclens.exe", "scripts\\doclens", "scripts/doclens")
 _MCP_MARKERS = ("-m doclens.",)
 _LAUNCHER_NAMES = ("doclens.exe",)
 
@@ -165,8 +165,10 @@ def discover_instances() -> list[dict]:
             else:
                 # 同解释器但不是 doclens 进程（如员工跑的 python tmp/fig.py）——不动
                 continue
+            # GUI 进程的端口：从 cmdline 的 --port 取（启动器形态下 discover 之前
+            # 拿不到，prepare 握手需要它）
             out.append({"pid": p.pid, "ppid": p.info.get("ppid"), "kind": kind,
-                        "cmdline": cmd[:200]})
+                        "cmdline": cmd[:200], "argv": list(p.info.get("cmdline") or [])})
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
     return out
@@ -202,6 +204,18 @@ def _list_ports_of_pid(pid: int) -> list[int]:
         return []
 
 
+def _port_from_argv(argv) -> int | None:
+    """从进程 cmdline 里取 ``--port N``（discover 阶段就能拿到端口，不必等 psutil 连接表）。"""
+    if not isinstance(argv, list):
+        return None
+    for i, a in enumerate(argv):
+        if a == "--port" and i + 1 < len(argv) and str(argv[i + 1]).isdigit():
+            return int(argv[i + 1])
+        if isinstance(a, str) and a.startswith("--port=") and a[7:].isdigit():
+            return int(a[7:])
+    return None
+
+
 def graceful_stop(instances: list[dict], *, token: str, known: dict[int, int]) -> list[dict]:
     """对每个 GUI 实例：找到端口 → prepare → 等退出；超时强杀整树。
 
@@ -214,17 +228,22 @@ def graceful_stop(instances: list[dict], *, token: str, known: dict[int, int]) -
     guis = [i for i in instances if i["kind"] == "gui"]
     for inst in guis:
         pid = inst["pid"]
-        port = known.get(pid) or next(iter(_list_ports_of_pid(pid)), None)
+        port = known.get(pid) or _port_from_argv(inst.get("argv")) \
+            or next(iter(_list_ports_of_pid(pid)), None)
         info = None
         if port:
             info = _probe_prepare(int(port), token)
         if info:
-            _log(f"instance pid={pid} port={port} acknowledged prepare: {info}")
+            _log(f"instance pid={pid} port={port} acknowledged prepare: "
+                 f"workdir={info.get('workdir')} busy={info.get('busy')}")
             collected.append({"pid": pid, "port": int(info.get("port") or port),
                               "workdir": info.get("workdir", ""),
-                              "argv": info.get("argv") or []})
+                              "argv": info.get("argv") or inst.get("argv") or []})
         else:
             _log(f"instance pid={pid} did not answer prepare (port={port}) — will force kill")
+            # 没应答也要能重启：用 discover 时的 argv + 已知端口
+            collected.append({"pid": pid, "port": int(port or 0), "workdir": "",
+                              "argv": inst.get("argv") or []})
 
     # 等全部 GUI 退出（prepare 后实例自行 should_exit → uvicorn 收尾）
     deadline = time.time() + GRACEFUL_TIMEOUT_SEC
@@ -311,40 +330,67 @@ def pip_unwritable_hint() -> str:
             "或以 sudo 执行 pip install -U doclens（不推荐）")
 
 
-def run_pip(channel: str) -> tuple[bool, str]:
-    """``pip install -U [--user] [--pre] doclens``。返回 (成功, 输出尾部)。
+def run_pip(channel: str, target: str = "", *, retries: int = 3, retry_wait: float = 30.0
+            ) -> tuple[bool, str]:
+    """``pip install -U [--user] [--pre] doclens==<target>``，装完**校验版本**。
 
-    只升 doclens 一个包：planify / treesearchlib 的配套版本由 doclens 的
-    requires_dist 下限约束自动对齐；写死三个包名反而绕过依赖解析。
-    目标位置按 ``pip_target_flags()`` 判定；不可写时**不试 sudo**，直接失败
-    并给平台化提示——半升级比失败更糟。
+    两条硬教训（2026-12-24 dev35 真机）：
+    - **pip exit=0 ≠ 装上了**。PyPI 的 simple 索引比 JSON 端点晚几分钟同步，发布后
+      2 分钟内 pip 看到「最新」仍是旧版，``--upgrade`` 直接 "already satisfied"
+      退出 0、什么都没装。所以：① 目标**钉死** ``doclens==<target>``，让 pip 去抓
+      那个具体文件而不是「最新」；② 装完对 ``_installed_version_now()`` 与 target
+      逐字比对，不等则按「索引未就绪」重试（默认 3 次 × 30s），仍不等才 failed。
+    - 只升 doclens 一个包：planify / treesearchlib 由 requires_dist 下限自动对齐。
+    目标位置按 ``pip_target_flags()`` 判定；不可写不试 sudo。
     """
     if not pip_writable():
         msg = pip_unwritable_hint()
         _log("pip: " + msg)
         return False, msg
+    spec = f"doclens=={target}" if target else "doclens"
     cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check",
            *pip_target_flags()]
     if channel == "dev":
         cmd.append("--pre")
-    cmd.append("doclens")
-    _log("pip: " + " ".join(cmd))
-    try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=PIP_TIMEOUT_SEC)
-    except subprocess.TimeoutExpired:
-        return False, "pip timed out"
-    tail = (r.stdout or "")[-1500:] + (r.stderr or "")[-1500:]
-    _log(f"pip exit={r.returncode}\n{tail}")
-    return r.returncode == 0, tail.strip()
+    cmd.append(spec)
+    last_tail = ""
+    for attempt in range(1, retries + 1):
+        _log(f"pip (attempt {attempt}/{retries}): " + " ".join(cmd))
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=PIP_TIMEOUT_SEC)
+        except subprocess.TimeoutExpired:
+            return False, "pip timed out"
+        last_tail = ((r.stdout or "")[-1500:] + (r.stderr or "")[-1500:]).strip()
+        if r.returncode != 0:
+            _log(f"pip exit={r.returncode}\n{last_tail}")
+            return False, last_tail
+        now = _installed_version_now()
+        if not target or now == target:
+            _log(f"pip ok: installed {now}")
+            return True, now
+        # exit=0 但版本没变 = simple 索引还没同步到 target（或 pip 跳过了安装）
+        _log(f"pip exit=0 but version still {now} (target {target}) — "
+             f"{'index not synced yet, retry in %.0fs' % retry_wait if attempt < retries else 'giving up'}")
+        if attempt < retries:
+            time.sleep(retry_wait)
+    return False, (f"pip 退出 0 但版本仍为 {_installed_version_now()}（目标 {target}）："
+                   "PyPI 索引可能尚未同步，稍后重试\n" + last_tail)
 
 
 def _installed_version_now() -> str:
+    """已装版本：直读 dist-info/METADATA，不走 importlib.metadata 的路径缓存
+    （pip 刚替换过文件，同进程内的 finder 可能拿到旧值）。"""
     try:
-        from importlib.metadata import version
+        from importlib.metadata import distribution
 
-        return version("doclens")
+        dist = distribution("doclens")
+        meta = dist.read_text("METADATA") or ""
+        for line in meta.splitlines():
+            if line.startswith("Version:"):
+                return line.split(":", 1)[1].strip()
     except Exception:  # noqa: BLE001
-        return "?"
+        pass
+    return "?"
 
 
 # ---------------------------------------------------------------------------
@@ -387,9 +433,10 @@ def relaunch(collected: list[dict]) -> str:
         cmd = launch_cmd_for(inst)
         kwargs: dict = {}
         if sys.platform == "win32":
+            # 不加 CREATE_NEW_CONSOLE：更新器自己是 DETACHED（无控制台），再给子进程
+            # 要新控制台的 flag 组合在 Win 上报 [WinError 87] 参数错误（dev35 真机）
             kwargs["creationflags"] = (subprocess.DETACHED_PROCESS
-                                       | subprocess.CREATE_NEW_PROCESS_GROUP
-                                       | subprocess.CREATE_NEW_CONSOLE)
+                                       | subprocess.CREATE_NEW_PROCESS_GROUP)
             kwargs["close_fds"] = False
         else:
             # Linux/macOS：新会话脱离本进程；SIGHUP 不再波及（等价 nohup）
@@ -408,15 +455,22 @@ def launch_cmd_for(inst: dict) -> list[str]:
     自报 argv 首项归一化到 ``sys.executable``（启动器 ``doclens.exe`` /
     ``__main__.py`` 路径在 agent 的 cwd 下可能解析不到）。首项是解释器时
     其余参数原样保留（含 ``-m doclens``）；是入口脚本名时补 ``-m doclens``。
+    **永远保证含 ``gui`` 子命令**：dev35 真机 argv 只有启动器一项，裸
+    ``python -m doclens`` 没有子命令 → WinError 87。
     """
     argv = inst.get("argv")
     if isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv):
         head = os.path.basename(argv[0]).lower()
         if head in ("python", "python.exe", "python3") or head.startswith("python3."):
-            return [sys.executable, *argv[1:]]
-        if argv[1:2] == ["-m"]:
-            return [sys.executable, *argv[1:]]
-        return [sys.executable, "-m", "doclens", *argv[1:]]
+            cmd = [sys.executable, *argv[1:]]
+        elif argv[1:2] == ["-m"]:
+            cmd = [sys.executable, *argv[1:]]
+        else:
+            cmd = [sys.executable, "-m", "doclens", *argv[1:]]
+        if "gui" in cmd:
+            return cmd
+        # argv 里没有 gui 子命令（distlib 启动器形态 sys.argv 只有启动器一项）：
+        # 不可信，整个丢掉按 port/workdir 重组
     cmd = [sys.executable, "-m", "doclens", "gui", "--port", str(inst.get("port") or 0)]
     if inst.get("workdir"):
         cmd += ["-C", inst["workdir"]]
@@ -488,7 +542,7 @@ def main(argv: list[str] | None = None) -> int:
         _write("pending", instances=collected, message="processes stopped; installing")
         # 确认全部退出再 pip（.pyd 锁）
         time.sleep(1.0)
-        ok, tail = run_pip(args.channel)
+        ok, tail = run_pip(args.channel, args.target)
         now = _installed_version_now()
         plan = relaunch(collected)
         hint = ("" if plan == "self"

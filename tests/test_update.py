@@ -425,6 +425,103 @@ def test_run_pip_user_flag_replaces_no_user(monkeypatch):
     assert "--no-user" not in seen["cmd"]
 
 
+def test_run_pip_pins_target_and_verifies_installed_version(monkeypatch):
+    """dev35 真机：pip exit=0 但什么都没装（simple 索引未同步）。现在钉死
+    doclens==<target> 且装完比对版本；索引未就绪时重试，不等则 failed。"""
+    monkeypatch.setattr(ua, "pip_writable", lambda: True)
+    monkeypatch.setattr(ua, "pip_target_flags", lambda: [])
+    seen: list[list[str]] = []
+    versions = iter(["1.2.126.dev34", "1.2.126.dev34", "1.2.126.dev35"])
+    monkeypatch.setattr(ua, "_installed_version_now", lambda: next(versions))
+
+    class _R:
+        returncode = 0
+        stdout = "Requirement already satisfied"
+        stderr = ""
+
+    monkeypatch.setattr(ua.subprocess, "run", lambda cmd, **k: seen.append(cmd) or _R())
+    monkeypatch.setattr(ua.time, "sleep", lambda s: None)
+    ok, msg = ua.run_pip("dev", "1.2.126.dev35", retries=3, retry_wait=0)
+    assert ok is True, "第三次索引同步后装上即成功"
+    assert len(seen) == 3, "版本不符必须重试而不是 exit=0 就宣布成功"
+    assert all(c[-1] == "doclens==1.2.126.dev35" for c in seen), "目标必须钉死版本"
+
+
+def test_run_pip_fails_when_version_never_matches(monkeypatch):
+    monkeypatch.setattr(ua, "pip_writable", lambda: True)
+    monkeypatch.setattr(ua, "pip_target_flags", lambda: [])
+    monkeypatch.setattr(ua, "_installed_version_now", lambda: "1.2.126.dev34")
+
+    class _R:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    monkeypatch.setattr(ua.subprocess, "run", lambda cmd, **k: _R())
+    monkeypatch.setattr(ua.time, "sleep", lambda s: None)
+    ok, msg = ua.run_pip("dev", "1.2.126.dev35", retries=2, retry_wait=0)
+    assert ok is False and "索引" in msg
+
+
+def test_run_pip_pip_error_no_retry(monkeypatch):
+    """pip 非 0 退出是真失败，不重试（重试只针对索引未同步）。"""
+    monkeypatch.setattr(ua, "pip_writable", lambda: True)
+    monkeypatch.setattr(ua, "pip_target_flags", lambda: [])
+    calls = []
+
+    class _R:
+        returncode = 1
+        stdout = ""
+        stderr = "conflict"
+
+    monkeypatch.setattr(ua.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _R())
+    ok, msg = ua.run_pip("dev", "1.2.126.dev35", retries=3, retry_wait=0)
+    assert ok is False and len(calls) == 1 and "conflict" in msg
+
+
+def test_discover_finds_distlib_launcher_gui(monkeypatch):
+    """dev35 真机：发行版 GUI 的 cmdline 是 `python.exe ...Scripts\\doclens`（无 .exe），
+    旧 marker 匹配不上 → 发起实例没被发现、没 prepare、没重启。"""
+    import sys
+    me = r"C:\Python313\python.exe"
+    monkeypatch.setattr(sys, "executable", me)
+    procs = [{"pid": 101, "ppid": 1, "name": "python.exe", "exe": me,
+              "cmdline": [me, r"C:\Python313\Scripts\doclens"]}]
+    # 没有 --port：端口靠 psutil 连接表（此处不测）
+
+    class _FakePsutil:
+        NoSuchProcess = type("NoSuchProcess", (Exception,), {})
+        AccessDenied = type("AccessDenied", (Exception,), {})
+
+        @staticmethod
+        def process_iter(attrs=None):
+            for p in procs:
+                yield type("P", (), {"info": p, "pid": p["pid"]})()
+
+    monkeypatch.setitem(sys.modules, "psutil", _FakePsutil)
+    out = discover_instances()
+    assert [i["kind"] for i in out] == ["gui"]
+    assert out[0]["argv"] == procs[0]["cmdline"], "argv 要带回（relaunch / 取 --port 用）"
+
+
+def test_launch_cmd_discards_argv_without_gui(monkeypatch):
+    """dev35 真机：argv 只有启动器一项，归一后成裸 `python -m doclens`（无子命令 →
+    WinError 87）。没有 gui 的 argv 不可信，按 port/workdir 重组。"""
+    import sys
+    out = ua.launch_cmd_for({"argv": [r"C:\x\Scripts\doclens"], "port": 8000, "workdir": "D:/kb"})
+    assert out == [sys.executable, "-m", "doclens", "gui", "--port", "8000", "-C", "D:/kb"]
+    # 含 gui 的完整 argv 原样保留
+    out = ua.launch_cmd_for({"argv": [sys.executable, "-m", "doclens", "gui", "--host", "0.0.0.0"]})
+    assert out == [sys.executable, "-m", "doclens", "gui", "--host", "0.0.0.0"]
+
+
+def test_port_from_argv():
+    assert ua._port_from_argv(["py", "-m", "doclens", "gui", "--port", "7861", "-C", "x"]) == 7861
+    assert ua._port_from_argv(["py", "--port=8000"]) == 8000
+    assert ua._port_from_argv(["py", "gui"]) is None
+    assert ua._port_from_argv(None) is None
+
+
 @pytest.mark.parametrize("env,exists,plan", [
     ({}, lambda p: False, "self"),
     ({"INVOCATION_ID": "abc"}, lambda p: p == "/run/systemd/system", "supervisor"),
