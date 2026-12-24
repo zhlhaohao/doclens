@@ -216,7 +216,10 @@ def test_install_lock_exclusive_and_stale_recovery(tmp_path: Path):
 def test_discover_filters_by_interpreter_and_kind(monkeypatch):
     """同解释器 → gui/mcp；开发版 venv 解释器 → 排除；无关 python → 排除。"""
     import sys
-    me = sys.executable
+    # 测试跑在 venv 下；发行版更新器的 sys.executable 是 base 解释器——伪造之，
+    # 否则「排除 venv」规则会把所有候选（cmdline 含测试 venv 路径）一并排掉
+    me = r"C:\Python313\python.exe"
+    monkeypatch.setattr(sys, "executable", me)
     fake_procs = [
         {"pid": 101, "ppid": 1, "name": "python.exe", "exe": me,
          "cmdline": [me, "-m", "doclens", "gui", "--port", "7860"]},
@@ -226,6 +229,10 @@ def test_discover_filters_by_interpreter_and_kind(monkeypatch):
          "cmdline": [me, "tmp/fig1.py"]},
         {"pid": 104, "ppid": 1, "name": "python.exe", "exe": r"C:\dev\.venv\Scripts\python.exe",
          "cmdline": ["x", "-m", "doclens", "gui"]},
+        # dev33 真机事故形态：exe 是 base 解释器（venv trampoline 误报），
+        # 但 cmdline[0] 暴露 .venv —— 必须靠 cmdline 排除
+        {"pid": 106, "ppid": 1, "name": "python.exe", "exe": me,
+         "cmdline": [r"C:\Users\x\github\cortex\.venv\Scripts\python.exe", "-m", "doclens", "gui", "--port", "7861"]},
         {"pid": 105, "ppid": 1, "name": "doclens.exe",
          "exe": r"C:\Python313\Scripts\doclens.exe", "cmdline": ["doclens.exe"]},
     ]
@@ -241,7 +248,86 @@ def test_discover_filters_by_interpreter_and_kind(monkeypatch):
 
     monkeypatch.setitem(__import__("sys").modules, "psutil", _FakePsutil)
     out = {i["pid"]: i["kind"] for i in discover_instances()}
-    assert out == {101: "gui", 102: "mcp", 105: "launcher"}
+    assert out == {101: "gui", 102: "mcp", 105: "launcher"}, "venv 实例（含 exe 误报形态）必须被排除"
+
+
+def test_discover_never_lists_self_or_parent(monkeypatch):
+    """更新器自己是 GUI 的子进程——入列就会被杀树逻辑干掉（dev33 事故根因）。"""
+    import os
+    import sys
+    me = r"C:\Python313\python.exe"
+    monkeypatch.setattr(sys, "executable", me)
+    procs = [
+        {"pid": os.getpid(), "ppid": os.getppid(), "name": "python.exe", "exe": me,
+         "cmdline": [me, "-m", "doclens", "gui"]},
+        {"pid": os.getppid(), "ppid": 1, "name": "python.exe", "exe": me,
+         "cmdline": [me, "-m", "doclens", "gui"]},
+        {"pid": 999, "ppid": 1, "name": "python.exe", "exe": me,
+         "cmdline": [me, "-m", "doclens", "gui"]},
+    ]
+
+    class _FakePsutil:
+        NoSuchProcess = type("NoSuchProcess", (Exception,), {})
+        AccessDenied = type("AccessDenied", (Exception,), {})
+
+        @staticmethod
+        def process_iter(attrs=None):
+            for p in procs:
+                yield type("P", (), {"info": p, "pid": p["pid"]})()
+
+    monkeypatch.setitem(__import__("sys").modules, "psutil", _FakePsutil)
+    assert [i["pid"] for i in discover_instances()] == [999]
+
+
+def test_graceful_stop_kill_loop_skips_self_and_parent(monkeypatch):
+    """即使 self/parent 混进 instances，强杀循环也不动它们。"""
+    import os
+    import sys
+
+    me_pid, parent_pid = os.getpid(), os.getppid()
+    killed: list[int] = []
+
+    class _Proc:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def is_running(self):
+            return True
+
+        def children(self, recursive=False):
+            # 把 agent 自己伪装成 GUI 的子进程（真实父子关系）
+            return [_Proc(me_pid)] if self.pid == 9999 else []
+
+        def kill(self):
+            killed.append(self.pid)
+
+    class _FakePsutil:
+        NoSuchProcess = type("NoSuchProcess", (Exception,), {})
+        Error = Exception
+        CONN_LISTEN = "LISTEN"
+
+        @staticmethod
+        def Process(pid):
+            return _Proc(pid)
+
+        @staticmethod
+        def pid_exists(pid):
+            return True
+
+        @staticmethod
+        def wait_procs(procs, timeout=None):
+            return ([], [])
+
+    monkeypatch.setitem(sys.modules, "psutil", _FakePsutil)
+    monkeypatch.setattr(ua, "_list_ports_of_pid", lambda pid: [])
+    monkeypatch.setattr(ua, "_probe_prepare", lambda port, token: None)
+    monkeypatch.setattr(ua.time, "sleep", lambda s: None)
+    instances = [{"pid": me_pid, "ppid": 1, "kind": "gui", "cmdline": ""},
+                 {"pid": parent_pid, "ppid": 1, "kind": "launcher", "cmdline": ""},
+                 {"pid": 9999, "ppid": 1, "kind": "gui", "cmdline": ""}]
+    ua.graceful_stop(instances, token="t", known={})
+    assert me_pid not in killed and parent_pid not in killed
+    assert 9999 in killed
 
 
 def test_run_pip_command_only_doclens_with_pre_for_dev(monkeypatch):
@@ -460,3 +546,46 @@ def test_result_endpoint_none_and_pending(monkeypatch, tmp_path):
     assert body["status"] == "pending" and body["target"] == "1.2.127"
     # token 不该外泄给前端对账接口
     assert "token" not in body or body["token"] == ""
+
+
+def test_stale_pending_clears_orphan_lock(monkeypatch, tmp_path):
+    """agent 中途死（dev33 事故）：状态停 pending 超 15 分钟 → stale 且清残留锁。"""
+    _force_installed(monkeypatch)
+    monkeypatch.setattr(updater, "state_dir", lambda: tmp_path)
+    updater.write_state(updater.UpdateState(status="pending", target="1.2.127",
+                                            started_at=time.time() - 16 * 60, token="t"))
+    lp = lock_path(tmp_path)
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    lp.touch()
+    body = _router_client().get("/api/update/result").json()
+    assert body["status"] == "stale"
+    assert not lp.exists(), "stale 对账必须清掉残留锁，否则下次 apply 被挡 30 分钟"
+
+
+def test_apply_blocks_only_on_fresh_pending(monkeypatch, tmp_path):
+    """锁存在：状态 fresh pending → 409；状态 stale/none（agent 已死）→ 清锁放行。"""
+    _force_installed(monkeypatch)
+    monkeypatch.setattr(updater, "state_dir", lambda: tmp_path)
+    monkeypatch.setattr(updater, "_installed_version", lambda: "1.2.125")
+    monkeypatch.setattr(
+        updater, "check_latest",
+        lambda v, **k: updater.UpdateCheck(current="1.2.125", latest="1.2.127", channel="stable",
+                                           has_update=True),
+    )
+    spawned = []
+    monkeypatch.setattr(updater, "spawn_agent", lambda **k: spawned.append(k) or {"ok": True, "target": "1.2.127"})
+    lp = lock_path(tmp_path)
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    lp.touch()
+
+    # fresh pending → 409
+    updater.write_state(updater.UpdateState(status="pending", started_at=time.time()))
+    with pytest.raises(CortexAPIError) as ei:
+        asyncio.run(update_api.apply_update(_FakeRequest(), update_api.UpdateApplyRequest(target="1.2.127")))
+    assert ei.value.status == 409 and ei.value.code == "UPDATE_IN_PROGRESS"
+    assert not spawned
+
+    # stale pending → 清锁放行
+    updater.write_state(updater.UpdateState(status="pending", started_at=time.time() - 16 * 60))
+    asyncio.run(update_api.apply_update(_FakeRequest(), update_api.UpdateApplyRequest(target="1.2.127")))
+    assert spawned and not lp.exists()

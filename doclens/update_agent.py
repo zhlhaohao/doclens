@@ -92,17 +92,43 @@ _MCP_MARKERS = ("-m doclens.",)
 _LAUNCHER_NAMES = ("doclens.exe",)
 
 
-def _same_install(exe: str | None) -> bool:
+def _installed_site() -> str | None:
+    """本安装的 doclens 包所在目录（site-packages 里的那份）。
+
+    这是「同一份安装」的权威判据：开发版 venv 从仓库源码（editable）import
+    doclens，其路径**不在**任何 site-packages 下，天然与发行版不同——比比较
+    解释器 exe 路径稳（2026-12-24 dev33 真机事故：exe 比较把 venv 开发实例
+    当成同安装，升级时被误杀）。
+    """
+    try:
+        from importlib.metadata import distribution
+
+        return os.path.normcase(str(distribution("doclens").locate_file("")))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _same_install(exe: str | None, cmdline: str = "") -> bool:
+    """是否与本更新器属于同一份安装。
+
+    判据按可靠性排序：
+    1. **排除 venv**：exe 或 cmdline 含 ``\\.venv`` / ``/venv/`` → 一定不是发行版安装
+       （发行版装在 base 解释器的 site-packages）。先排除再匹配，不依赖 exe 路径相等。
+    2. 解释器相同（realpath 相等）→ 同安装。
+    3. 放宽：同一目录下的解释器（Windows venv trampoline 会把子进程 exe 报成
+       base；此时 cmdline[0] 仍是 venv 路径——已被第 1 条排除）。
+    """
     if not exe:
+        return False
+    hay = os.path.normcase(f"{exe} {cmdline}")
+    if "\\.venv" in hay or "/.venv" in hay or "\\venv\\" in hay or "/venv/" in hay:
         return False
     a = os.path.normcase(os.path.realpath(exe))
     b = os.path.normcase(os.path.realpath(sys.executable))
     if a == b:
         return True
-    # venv trampoline：Windows venv 的 python.exe 转发到 base 解释器，子进程
-    # exe 是 base；sys.prefix 相同即同安装
     try:
-        return os.path.normcase(os.path.dirname(a)) == os.path.normcase(os.path.dirname(b))
+        return os.path.dirname(a) == os.path.dirname(b)
     except OSError:
         return False
 
@@ -111,30 +137,31 @@ def discover_instances() -> list[dict]:
     """扫描同一安装下的 doclens 进程，分类为 gui / mcp / launcher。
 
     返回 [{pid, ppid, kind, port?, workdir?}]；port/workdir 由 prepare 阶段回填。
+    **本进程与父进程永不入列**（更新器自己是 GUI 的子进程——DETACHED 不改变
+    父子关系，杀树时若不排除会把自己杀掉，2026-12-24 dev33 真机事故根因）。
     """
     import psutil
 
+    me, parent = os.getpid(), os.getppid()
     out: list[dict] = []
     for p in psutil.process_iter(["pid", "ppid", "name", "exe", "cmdline"]):
         try:
+            if p.pid in (me, parent):
+                continue
             exe = p.info.get("exe")
             name = (p.info.get("name") or "").lower()
-            # 启动器 doclens.exe 的 exe 不是 python.exe，按名 + Scripts 路径识别
-            is_launcher = name in _LAUNCHER_NAMES and "scripts" in (exe or "").lower()
-            if not is_launcher and not _same_install(exe):
-                continue
-            if p.pid == os.getpid() or p.pid == os.getppid():
-                continue
             cmd = " ".join(p.info.get("cmdline") or [])
             low = cmd.lower()
+            # 启动器 doclens.exe 的 exe 不是 python.exe，按名 + Scripts 路径识别
+            is_launcher = name in _LAUNCHER_NAMES and "scripts" in (exe or "").lower()
+            if not is_launcher and not _same_install(exe, cmd):
+                continue
             if is_launcher:
                 kind = "launcher"
-            elif any(m in low for m in _GUI_MARKERS) and not any(
-                m.replace("-m ", "-m ") in low for m in _MCP_MARKERS
-            ):
-                kind = "gui"
             elif any(m in low for m in _MCP_MARKERS):
                 kind = "mcp"
+            elif any(m in low for m in _GUI_MARKERS):
+                kind = "gui"
             else:
                 # 同解释器但不是 doclens 进程（如员工跑的 python tmp/fig.py）——不动
                 continue
@@ -208,11 +235,16 @@ def graceful_stop(instances: list[dict], *, token: str, known: dict[int, int]) -
         time.sleep(WAIT_EXIT_POLL_SEC)
 
     # 超时强杀：GUI + 启动器 + MCP 子进程，整树
+    me, parent = os.getpid(), os.getppid()
     for inst in instances:
+        # 双保险：更新器自己是 GUI 的子进程（DETACHED 不改父子关系），
+        # children(recursive) 会把它列进去——绝不能杀自己或父进程
+        if inst["pid"] in (me, parent):
+            continue
         try:
             p = psutil.Process(inst["pid"])
             if p.is_running():
-                children = p.children(recursive=True)
+                children = [c for c in p.children(recursive=True) if c.pid not in (me, parent)]
                 for c in children:
                     try:
                         c.kill()
@@ -224,7 +256,8 @@ def graceful_stop(instances: list[dict], *, token: str, known: dict[int, int]) -
             pass
         except psutil.Error as e:
             _log(f"kill pid={inst['pid']} failed: {e}")
-    psutil.wait_procs([psutil.Process(i["pid"]) for i in instances if psutil.pid_exists(i["pid"])],
+    psutil.wait_procs([psutil.Process(i["pid"]) for i in instances
+                       if i["pid"] not in (me, parent) and psutil.pid_exists(i["pid"])],
                       timeout=5)
     return collected
 

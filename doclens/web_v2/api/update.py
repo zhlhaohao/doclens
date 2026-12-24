@@ -104,12 +104,22 @@ async def apply_update(request: Request, body: UpdateApplyRequest) -> JSONRespon
     if not chk.has_update or chk.latest != body.target:
         raise CortexAPIError(409, "UPDATE_TARGET_MISMATCH",
                              f"目标版本与 PyPI 不一致（当前 {chk.current}，最新 {chk.latest}）")
-    # 安装级锁 fresh（<30 分钟）→ 另一实例正在升级
+    # 安装级互斥：锁文件 + 状态文件双判——锁 fresh 且状态也是 fresh pending 才算
+    # 「另一实例正在升级」；锁残留但状态 stale/none = 上次 agent 中途死了，清锁放行
     from doclens.update_agent import lock_path
 
     lp = lock_path(updater.state_dir())
-    if lp.exists() and time.time() - lp.stat().st_mtime < 1800:
-        raise CortexAPIError(409, "UPDATE_IN_PROGRESS", "另一个实例正在升级，请稍候")
+    if lp.exists():
+        st = updater.read_state()
+        fresh_pending = (st is not None and st.status == "pending"
+                         and time.time() - st.started_at < 15 * 60)
+        if fresh_pending:
+            raise CortexAPIError(409, "UPDATE_IN_PROGRESS", "另一个实例正在升级，请稍候")
+        try:
+            lp.unlink()
+            logger.info("update: removed orphan install lock (state=%s)", st.status if st else "none")
+        except OSError:
+            pass
 
     port = getattr(request.app.state, "runtime_port", None)
     host = getattr(request.app.state, "runtime_host", "127.0.0.1")
@@ -159,7 +169,11 @@ async def prepare_update(request: Request, body: PrepareRequest) -> dict:
 
 @router.get("/update/result")
 async def update_result() -> dict:
-    """重启后的对账：读状态文件。``pending`` 且 started_at 超过 15 分钟 → stale。"""
+    """重启后的对账：读状态文件。``pending`` 且 started_at 超过 15 分钟 → stale。
+
+    stale 同时清掉残留锁（更新器中途死了锁不会走 finally），否则下次点升级被
+    ``UPDATE_IN_PROGRESS`` 挡 30 分钟（2026-12-24 dev33 真机：agent 自杀后锁残留）。
+    """
     _installed_only()
     st = updater.read_state()
     if st is None:
@@ -169,4 +183,10 @@ async def update_result() -> dict:
     d.pop("token", None)
     if st.status == "pending" and time.time() - st.started_at > 15 * 60:
         d["status"] = "stale"
+        try:
+            from doclens.update_agent import lock_path
+
+            lock_path(updater.state_dir()).unlink(missing_ok=True)
+        except OSError:
+            pass
     return d

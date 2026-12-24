@@ -66,6 +66,17 @@ README 宣称 Windows / Linux / macOS 跨平台，初版有三处 Linux 上必�
 
 **教训**：路由函数的单元测试 ≠ 端点测试；返回类型契约只有经 FastAPI 序列化才能验证。新端点至少一例走 `TestClient`。
 
+### 9. dev33 真机：agent 自杀 + 误杀开发版实例（2026-12-24）
+
+点升级后遮罩停在「正在停止服务」，进程确实被杀，但版本仍是 dev32。证据链：`update_state.json` 停在 `pending`、`update.log` 中断在 `force killed`、pip 从未运行、锁文件残留。两个根因：
+
+1. **更新器杀了自己**。`spawn_agent` 用 `DETACHED_PROCESS` 拉起更新器，但 **DETACHED 不改变父子关系**（实测：detached 子进程仍出现在父进程 `psutil.children(recursive=True)` 里，ppid 仍是 GUI）。`graceful_stop` 对 GUI 进程杀整树时把更新器自己列进去了——`discover` 阶段排除了 self/parent，杀树阶段没有。修正：`graceful_stop` 强杀循环与 `children()` 列表**双重排除** `os.getpid()` / `os.getppid()`。
+2. **误杀了开发版 venv 实例**（7861）。`_same_install` 按解释器 exe 路径比较，Windows venv trampoline 场景下 psutil 的 `exe` 可能报成 base 解释器（`config.py` 的 docstring 早有警告），venv 实例被当成同安装。修正：先**按 cmdline/exe 含 `.venv`/`venv/` 一票排除**（发行版装在 base 解释器，cmdline[0] 必不含 venv 路径），再比解释器；判据顺序从「先匹配再放宽」改为「先排除再匹配」。顺手修掉 `_MCP_MARKERS` 判断里一处无效的 `replace` 死代码。
+
+顺带修掉事故暴露的第三个问题：更新器中途死 → 锁不走 finally 残留 → 下次点升级被 `UPDATE_IN_PROGRESS` 挡 30 分钟。修正：`apply` 改为锁 + 状态文件双判（状态 fresh pending 才算真在升级，否则清孤儿锁放行）；`/update/result` 判 stale 时同时清锁。
+
+**教训**：「脱离父进程」在 Windows 上只是没有控制台，不是进程树意义上的孤儿；杀树逻辑永远要显式排除自身。
+
 ## 否决方案
 
 - **GUI 进程内 `subprocess.run(pip)` 后 `os.execv` 自替换**：Windows 文件锁 → 半升级；`os.execv` 在 Windows 语义不完整；没有父进程负责重启。
