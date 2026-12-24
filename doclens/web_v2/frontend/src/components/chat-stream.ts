@@ -146,11 +146,74 @@ export class ChatStream extends LitElement {
       }
       /* 会话导航三钮组（回顶 / 展开-收起思考过程 / 回底，2026-10-21）：
          仅桌面渲染——移动端上划就是看历史，悬浮钮更占视线且易误触；
-         移动端把三个动作收进顶栏「更多」菜单（2026-11-06）。 */
+         移动端「展开思考」收进顶栏「更多」菜单（2026-11-06），回顶/回底
+         改为快滑唤出的方向单钮（2026-12-24，见 .flick-jump-fabs）。 */
       @media (max-width: 1023px) {
         .scroll-jump-anchor {
           display: none;
         }
+      }
+      /* 手机端快滑单钮（2026-12-24）：用户快速翻屏时出现在**屏幕中下部中央**
+         （距消息区底边 72px，不贴输入框），停手 1.2s 隐去；按方向只出一钮
+         （下滑→回到底 / 上滑→回到顶）。
+         布局恒定：锚点**常驻 DOM**（挂/卸会改变 :host flex gap，整条消息流
+         上下跳 16px——点钮后文字「重影抖动」的根因），显隐只切 opacity +
+         visibility，不参与布局。sticky 锚点放内容末尾 + sticky bottom 钉下缘，
+         height:0 不占高度，translateY(-100%) 把钮抬到锚点线之上。 */
+      .flick-jump-anchor {
+        position: sticky;
+        /* 中下部但不贴输入框：距消息区底边留 72px（输入栏在其外，视觉上
+           与输入栏之间保持约一个按钮高度的呼吸位） */
+        bottom: 72px;
+        height: 0;
+        display: flex;
+        justify-content: center;
+        z-index: var(--cortex-z-raised);
+        pointer-events: none;
+        transform: translateY(-100%);
+      }
+      .flick-jump-anchor[data-show="0"] {
+        visibility: hidden;
+        opacity: 0;
+      }
+      .flick-jump-anchor[data-show="1"] {
+        visibility: visible;
+        opacity: 1;
+        animation: flick-fab-in 0.15s ease-out;
+      }
+      .flick-jump-fabs .scroll-jump-fab {
+        pointer-events: auto;
+        width: 44px;
+        height: 44px;
+        font-size: 20px;
+        background: var(--cortex-surface);
+        border-color: var(--cortex-border);
+        color: var(--cortex-text-muted);
+        box-shadow: var(--cortex-shadow-md);
+        /* 移动端反馈：去 300ms 点击延迟 + 按压态过渡 */
+        touch-action: manipulation;
+        -webkit-tap-highlight-color: transparent;
+        transition: transform 0.12s ease-out, background 0.12s, color 0.12s,
+          border-color 0.12s, box-shadow 0.12s;
+      }
+      /* 按压反馈：缩 0.88 + 主色描边/底色——手机端无 hover，这是唯一的
+         「按下了」视觉信号（瞬跳后按钮立刻隐藏，没有按压态会显得没反应） */
+      .flick-jump-fabs .scroll-jump-fab:active {
+        transform: scale(0.88);
+        background: var(--cortex-primary-soft);
+        border-color: var(--cortex-primary);
+        color: var(--cortex-primary);
+        box-shadow: var(--cortex-shadow-sm);
+      }
+      /* hidden 属性须显式落为 display:none——公共块 .scroll-jump-fab 的
+         display:inline-flex 特异性高于 UA 的 [hidden]{display:none}，
+         两钮常驻 DOM 时会同时可见。 */
+      .flick-jump-fabs .scroll-jump-fab[hidden] {
+        display: none;
+      }
+      @keyframes flick-fab-in {
+        from { opacity: 0; }
+        to { opacity: 1; }
       }
       /* 垂直居中（2026-10-21）：按钮组钉在视口高度 50% 处，而非贴底。
          sticky bottom 只能把视口下方的元素钉在下缘，故锚点改放内容**开头**
@@ -261,6 +324,29 @@ export class ChatStream extends LitElement {
     onJumpBottom: () => this.scrollToBottom(),
   });
 
+  /** 手机端快滑单钮（回顶 / 回底，2026-12-24）：用户快速翻屏时唤出，
+   *  停手 1.2s 隐去；「展开思考」仍在顶栏菜单，不进此组。仅移动视口渲染。 */
+  private _flickJump = new ScrollJumpController(this, {
+    flick: true,
+    // 回顶：瞬跳（auto）——手机端会话动辄数万 px，smooth 要滚数秒，用户以为
+    // 没反应会再点一次（「连点两下才生效」）。与回底 scrollToBottom 的瞬跳一致。
+    onJumpTop: (scroller) => {
+      this._pinned = false;
+      this._cancelForceBottom();
+      scroller.scrollTo({ top: 0, behavior: "auto" });
+    },
+    onJumpBottom: () => this.scrollToBottom(),
+  });
+  @state() private _isMobileViewport = ChatStream._probeMobileViewport();
+  private _mqMobile?: MediaQueryList;
+  private _onMobileChange = (): void => {
+    this._isMobileViewport = ChatStream._probeMobileViewport();
+  };
+  private static _probeMobileViewport(): boolean {
+    return typeof window.matchMedia === "function"
+      && window.matchMedia("(max-width: 1023px)").matches;
+  }
+
   /** 全局展开指令（三钮组中间钮）：null = 各 trace 自动管理（运行中展开、
    *  结束收起）；true/false = 强制全部展开/收起，压过自动行为。
    *  失效条件：用户单点某条 trace（手动即接管）、发新消息/切换会话（宿主重置）。 */
@@ -291,6 +377,13 @@ export class ChatStream extends LitElement {
     }
     this.addEventListener("keydown", this._onScrollKey);
     this._scrollJump.attach(this);
+    this._flickJump.attach(this);
+    // 视口跨断点切换（桌面 ↔ 移动）：决定是否渲染快滑两钮组。
+    // MQL 可能是仅含 matches 的最小 stub（测试环境）——事件方法按能力判定。
+    this._mqMobile = typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 1023px)")
+      : undefined;
+    this._mqMobile?.addEventListener?.("change", this._onMobileChange);
     // 回合跳转：两指手势监听（移动端闸门在 controller 内）
     this.addController(new ChatTurnHopController(this, (dir) => this.hopTurn(dir)));
   }
@@ -303,6 +396,7 @@ export class ChatStream extends LitElement {
       this.removeEventListener(ev, this._cancelForceBottom);
     }
     this.removeEventListener("keydown", this._onScrollKey);
+    this._mqMobile?.removeEventListener?.("change", this._onMobileChange);
     this._cancelForceBottom();
   }
 
@@ -535,6 +629,7 @@ export class ChatStream extends LitElement {
     // 三钮组显隐跟随内容变化：内容变高只改 scrollHeight、视口尺寸不变，
     // ResizeObserver 不触发，须在此显式重算
     this._scrollJump.refresh();
+    this._flickJump.refresh();
     this._emitNavState();
     // 贴底粘滞：仅 pinned 或强制回底窗口内跟随滚底。延迟到下一帧，等子组件
     // （chat-message → chat-tool-trace）渲染/展开后再算 scrollHeight；
@@ -615,6 +710,51 @@ export class ChatStream extends LitElement {
     `;
   }
 
+  /** 手机端快滑唤出的方向单钮（下滑→回到底 / 上滑→回到顶）：仅移动视口
+   *  渲染；controller 保证同一时刻最多一钮为真。锚点**常驻 DOM**，显隐只切
+   *  data-show（挂卸会改变 :host flex gap → 消息流跳动）。
+   *  触发用 pointerdown 而非 click：真机上「滑→抬手→立刻点」时按钮刚从
+   *  hidden 切到 visible，iOS 在 touch 序列中遇到 DOM/visibility 变化会取消
+   *  合成 click——第一下落空、第二下才生效。pointerdown 在手指落下瞬间派发，
+   *  不经合成；click 仅作键盘/辅助技术兜底（pointerdown 已处理则忽略）。 */
+  private _flickJumped = false;
+  private _onFlickPointerDown = (e: PointerEvent, dir: "top" | "bottom"): void => {
+    if (e.button !== 0) return;
+    this._flickJumped = true;
+    // 阻止冒泡到 :host 的 pointerdown→_cancelForceBottom：回底要开强制窗口，
+    // 冒泡过去会把它立刻清掉（跳转被当成用户滚动作废）
+    e.stopPropagation();
+    if (dir === "top") this._flickJump.jumpTop();
+    else this._flickJump.jumpBottom();
+  };
+  private _onFlickClick = (dir: "top" | "bottom"): void => {
+    if (this._flickJumped) {
+      this._flickJumped = false;
+      return;
+    }
+    if (dir === "top") this._flickJump.jumpTop();
+    else this._flickJump.jumpBottom();
+  };
+  private _renderFlickFabs() {
+    if (!this._isMobileViewport) return null;
+    const jump = this._flickJump;
+    const show = jump.showTop || jump.showBottom;
+    return html`
+      <div class="flick-jump-anchor" data-show=${show ? "1" : "0"} aria-hidden=${show ? "false" : "true"}>
+        <div class="flick-jump-fabs" role="group" aria-label="会话导航">
+          <button class="scroll-jump-fab" type="button" aria-label="回到顶部" title="回到顶部"
+                  ?hidden=${!jump.showTop}
+                  @pointerdown=${(e: PointerEvent) => this._onFlickPointerDown(e, "top")}
+                  @click=${() => this._onFlickClick("top")}><doclens-icon name="arrow-up-to-line"></doclens-icon></button>
+          <button class="scroll-jump-fab" type="button" aria-label="回到底部" title="回到底部"
+                  ?hidden=${!jump.showBottom}
+                  @pointerdown=${(e: PointerEvent) => this._onFlickPointerDown(e, "bottom")}
+                  @click=${() => this._onFlickClick("bottom")}><doclens-icon name="arrow-down-to-line"></doclens-icon></button>
+        </div>
+      </div>
+    `;
+  }
+
   /** 错误卡「重试」：回填上一条用户消息到输入框（复用 reask 通道）。 */
   private _onErrorRetry(): void {
     const lastUser = [...this.nodes]
@@ -658,8 +798,9 @@ export class ChatStream extends LitElement {
       return html`<div class="empty fill">向助手提出你的第一个问题</div>`;
     }
     // 三钮组放在内容**开头**：sticky top:50% 需要静态位置在内容顶部才能
-    // 被钳制到视口中央（放末尾只能配 sticky bottom 钉住下缘）
-    return html`${this._renderFabs()}${this.nodes.map((n) => this._renderNode(n))}${this._renderErrorCard()}`;
+    // 被钳制到视口中央（放末尾只能配 sticky bottom 钉住下缘）。
+    // 手机端快滑两钮组反之放**末尾**（sticky bottom 钉下缘，见 .flick-jump-fabs）
+    return html`${this._renderFabs()}${this.nodes.map((n) => this._renderNode(n))}${this._renderErrorCard()}${this._renderFlickFabs()}`;
   }
 }
 

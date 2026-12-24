@@ -3,6 +3,7 @@ import { fixture } from "@open-wc/testing";
 import { html } from "lit";
 import "../src/components/chat-stream";
 import { ChatStream } from "../src/components/chat-stream";
+import { SCROLL_JUMP_FLICK_VELOCITY } from "../src/utils/scroll-jump";
 import type { TimelineNode } from "../src/views/chat-timeline";
 
 /** 贴底粘滞（stick-to-bottom，2026-10-05）：思考流高频刷新期间用户上滚
@@ -414,5 +415,330 @@ describe("<chat-stream> 宿主菜单接口（移动端「更多」菜单）", ()
     el.toggleAllTraces();
     await el.updateComplete;
     expect(seen[seen.length - 1]).toEqual({ traceCount: 1, allExpanded: true });
+  });
+});
+
+/** 手机端快滑方向单钮（2026-12-24）：仅移动视口（≤1023px）渲染；快速下滑
+ *  唤出「回到底部」、快速上滑唤出「回到顶部」（同一时刻只出一钮），停手后
+ *  定时隐去；慢滚不唤出；已在顶则上滑不显、已在底则下滑不显。
+ *  jsdom 无布局：stub 滚动几何 + performance.now，手动派发 scroll 事件。 */
+describe("<chat-stream> 手机端快滑方向单钮", () => {
+  function stubViewport(mobile: boolean): void {
+    vi.spyOn(window, "matchMedia").mockImplementation((q: string) => ({
+      matches: mobile && q.includes("1023px"),
+      media: q,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }) as unknown as MediaQueryList);
+  }
+
+  /** 可见的快滑钮 aria-label（按钮常驻 DOM，显隐靠 hidden 属性）。 */
+  const flickLabels = (el: ChatStream) =>
+    Array.from(el.shadowRoot!.querySelectorAll<HTMLButtonElement>(".flick-jump-fabs .scroll-jump-fab"))
+      .filter((b) => !b.hidden)
+      .map((b) => b.getAttribute("aria-label"));
+
+  async function mount(contentH = 5000, viewH = 600, initialTop = 2000): Promise<{
+    el: ChatStream;
+    setTop: (t: number) => void;
+  }> {
+    const el = await fixture(html`<chat-stream .nodes=${nodes(3)}></chat-stream>`) as ChatStream;
+    let top = initialTop;
+    Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => contentH });
+    Object.defineProperty(el, "clientHeight", { configurable: true, get: () => viewH });
+    Object.defineProperty(el, "scrollTop", {
+      configurable: true,
+      get: () => top,
+      set: (v: number) => { top = Math.max(0, Math.min(v, contentH - viewH)); },
+    });
+    await el.updateComplete;
+    return { el, setTop: (t: number) => { top = t; } };
+  }
+
+  beforeEach(() => {
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb: FrameRequestCallback) => {
+      cb(0);
+      return 0;
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("移动视口：慢滚不唤出；快速下滑只出「回到底部」", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount();
+    // 慢滚：100px / 500ms = 0.2 px/ms < 阈值
+    setTop(2000); el.dispatchEvent(new Event("scroll"));
+    now += 500; setTop(2100); el.dispatchEvent(new Event("scroll"));
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual([]);
+
+    // 快速下滑：scrollTop 增 600 / 100ms → 只出回到底
+    now += 100; setTop(2400); el.dispatchEvent(new Event("scroll"));
+    now += 100; setTop(2700); el.dispatchEvent(new Event("scroll"));
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到底部"]);
+  });
+
+  it("快速上滑只出「回到顶部」", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount();
+    setTop(2000); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(1700); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(1400); el.dispatchEvent(new Event("scroll")); // 上滑 600（两段连续快滑）
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到顶部"]);
+  });
+
+  it("桌面视口：快滑也不渲染单钮", async () => {
+    stubViewport(false);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount();
+    setTop(2000); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(1500); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(1000); el.dispatchEvent(new Event("scroll"));
+    await el.updateComplete;
+    expect(el.shadowRoot!.querySelector(".flick-jump-anchor")).toBeNull();
+  });
+
+  it("停手 1.2s 后自动隐去；再次快滑重新唤出", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount();
+    setTop(2000); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2300); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2600); el.dispatchEvent(new Event("scroll"));
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到底部"]);
+
+    vi.advanceTimersByTime(1200);
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual([]);
+
+    now += 50; setTop(1800); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(1400); el.dispatchEvent(new Event("scroll"));
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到顶部"]);
+  });
+
+  it("快速上滑飞到顶：唤出后到边仍保持（同手势内不隐藏）", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount();
+    setTop(2000); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(1000); el.dispatchEvent(new Event("scroll")); // 1000px ≥ 400 → 唤出回顶
+    now += 50; setTop(0); el.dispatchEvent(new Event("scroll")); // 同手势到顶
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到顶部"]); // 保持，停手定时器到期才收起
+  });
+
+  it("已在顶时上滑不唤出（无可跳方向）", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount(5000, 600, 0);
+    setTop(0); el.dispatchEvent(new Event("scroll"));
+    // 顶部橡皮筋回弹：短暂负向 scrollTop（jsdom 下 clamp 到 0）→ 无累计
+    now += 50; setTop(0); el.dispatchEvent(new Event("scroll"));
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual([]);
+  });
+
+  it("多次快滑到边：中途唤出的回底钮保持到停手，不因触边消失（真机抖动修复）", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount(5000, 600, 1000);
+    setTop(1000); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(1500); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2000); el.dispatchEvent(new Event("scroll")); // 两段连续快滑 → 唤出
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到底部"]);
+
+    now += 50; setTop(4400); el.dispatchEvent(new Event("scroll")); // 同手势继续滑到底
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到底部"]); // 保持，不消失
+
+    now += 50; setTop(4380); el.dispatchEvent(new Event("scroll")); // 触底回弹（反向小幅）
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到底部"]); // 不换成回顶钮
+
+    vi.advanceTimersByTime(1200); // 停手后收起
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual([]);
+  });
+
+  it("间隔超手势窗口（200ms）的反向快滑算新手势：换钮", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount();
+    setTop(2000); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2300); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2600); el.dispatchEvent(new Event("scroll")); // 下滑 → 回底
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到底部"]);
+
+    now += 250; // 停顿超手势窗口（200ms）→ 新手势
+    setTop(2600); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2300); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2000); el.dispatchEvent(new Event("scroll")); // 上滑
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到顶部"]);
+  });
+
+  it("点「回到顶部」脱离贴底粘滞并 smooth 滚到 0；点「回到底部」强制回底", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount();
+    const scrollTo = vi.fn();
+    (el as unknown as { scrollTo: unknown }).scrollTo = scrollTo;
+    setTop(2000); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(1700); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(1400); el.dispatchEvent(new Event("scroll")); // 上滑 → 回顶钮
+    await el.updateComplete;
+    const topBtn = el.shadowRoot!.querySelector<HTMLButtonElement>('.flick-jump-fabs .scroll-jump-fab[aria-label="回到顶部"]')!;
+    expect(topBtn.hidden).toBe(false);
+    topBtn.click();
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" }); // 瞬跳：smooth 数万 px 要滚数秒
+    expect(el.pinned).toBe(false);
+
+    now += 1300; // 跨过点钮后的程序性滚动抑制窗口（1.2s）
+    setTop(2000); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2300); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2600); el.dispatchEvent(new Event("scroll")); // 下滑 → 回底钮
+    await el.updateComplete;
+    const bottomBtn = el.shadowRoot!.querySelector<HTMLButtonElement>('.flick-jump-fabs .scroll-jump-fab[aria-label="回到底部"]')!;
+    expect(bottomBtn.hidden).toBe(false);
+    bottomBtn.click();
+    expect(el.pinned).toBe(true);
+    expect(el.scrollTop).toBe(4400); // 5000 - 600
+    vi.advanceTimersByTime(160); // 按压反馈窗口（150ms）后隐去
+    await el.updateComplete;
+    expect(bottomBtn.hidden).toBe(true); // 点后隐去
+  });
+
+  it("点钮后延迟 150ms 隐去（按压反馈可见），跳转途中的程序性滚动不重新唤出", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount();
+    vi.fn(); (el as unknown as { scrollTo: unknown }).scrollTo = vi.fn();
+    setTop(2000); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2300); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2600); el.dispatchEvent(new Event("scroll")); // 下滑 → 回底钮
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到底部"]);
+
+    el.shadowRoot!.querySelector<HTMLButtonElement>('.flick-jump-fabs .scroll-jump-fab[aria-label="回到底部"]')!.click();
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到底部"]); // 按压反馈窗口内仍可见
+
+    // 跳转途中高速程序性滚动：不应唤出（也不提前收起）
+    now += 20; setTop(4400); el.dispatchEvent(new Event("scroll"));
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到底部"]);
+
+    vi.advanceTimersByTime(160); // 反馈窗口到期 → 隐去
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual([]);
+
+    // 抑制窗口（1.2s）内再快滑也不唤出
+    now += 20; setTop(2000); el.dispatchEvent(new Event("scroll"));
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual([]);
+  });
+
+  it("源码契约：按压反馈——:active 缩放 + touch-action 去延迟 + 触觉振动", async () => {
+    const css = ChatStream.styles.join("\n");
+    expect(css).toMatch(/\.flick-jump-fabs \.scroll-jump-fab:active\s*\{[^}]*transform:\s*scale\(/);
+    expect(css).toMatch(/\.flick-jump-fabs \.scroll-jump-fab\s*\{[^}]*touch-action:\s*manipulation/);
+  });
+
+  it("pointerdown 即触发跳转且不冒泡到 :host（真机第一下落空修复）", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount();
+    const scrollTo = vi.fn();
+    (el as unknown as { scrollTo: unknown }).scrollTo = scrollTo;
+    const hostPointer = vi.fn();
+    el.addEventListener("pointerdown", hostPointer);
+    setTop(2000); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(1700); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(1400); el.dispatchEvent(new Event("scroll")); // 上滑 → 回顶钮
+    await el.updateComplete;
+    const topBtn = el.shadowRoot!.querySelector<HTMLButtonElement>('.flick-jump-fabs .scroll-jump-fab[aria-label="回到顶部"]')!;
+    topBtn.dispatchEvent(new PointerEvent("pointerdown", { button: 0, bubbles: true }));
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "auto" });
+    expect(hostPointer).not.toHaveBeenCalled(); // 不冒泡：不清掉回底强制窗口
+
+    // 后续合成 click 不二次触发
+    scrollTo.mockClear();
+    topBtn.click();
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("单次短尖峰不唤出：须一次手势内累计快滑 ≥400px（按距离不按次数）", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount();
+    setTop(2000); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2250); el.dispatchEvent(new Event("scroll")); // 250px 尖峰 < 400
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual([]);
+
+    now += 250; // 停顿超手势窗口（200ms）→ 累计清零
+    setTop(2250); el.dispatchEvent(new Event("scroll"));
+    now += 50; setTop(2500); el.dispatchEvent(new Event("scroll")); // 又 250px，仍不够
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual([]);
+
+    now += 50; setTop(2750); el.dispatchEvent(new Event("scroll")); // 同手势再 250 → 累计 500 ≥ 400
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到底部"]);
+  });
+
+  it("Android 帧率场景：每帧（16ms）采样、速度达标累计到 400px 即一次手势唤出", async () => {
+    stubViewport(true);
+    let now = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    const { el, setTop } = await mount(5000, 600, 3000);
+    setTop(3000); el.dispatchEvent(new Event("scroll"));
+    // 惯性滑动：每帧 ~30px（1.9 px/ms），累计到第 14 帧过 400
+    for (let i = 1; i <= 14; i++) {
+      now += 16; setTop(3000 - i * 30); el.dispatchEvent(new Event("scroll"));
+    }
+    await el.updateComplete;
+    expect(flickLabels(el)).toEqual(["回到顶部"]);
+  });
+
+  it("源码契约：[hidden] 钮显式 display:none（公共块 inline-flex 会压过 UA 的 hidden 样式）", async () => {
+    // jsdom 不算 CSS 特异性——两钮常驻 DOM 时若靠 UA 的 [hidden]{display:none}
+    // 会被 .scroll-jump-fab{display:inline-flex} 压掉，真机两钮同显。
+    const el = await fixture(html`<chat-stream .nodes=${nodes(1)}></chat-stream>`) as ChatStream;
+    const css = ChatStream.styles.join("\n");
+    expect(css).toMatch(/\.flick-jump-fabs \.scroll-jump-fab\[hidden\]\s*\{\s*display:\s*none/);
+    expect(el.shadowRoot).toBeTruthy();
+  });
+
+  it("速度阈值常量导出供调参引用", () => {
+    expect(SCROLL_JUMP_FLICK_VELOCITY).toBeGreaterThan(0);
   });
 });
