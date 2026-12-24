@@ -72,11 +72,6 @@ export class AboutDialog extends LitElement {
       flex-direction: column;
       gap: var(--cortex-space-2, 6px);
     }
-    .vitals-label {
-      font-family: var(--cortex-font);
-      font-size: var(--cortex-fs-xs);
-      color: var(--cortex-text-muted);
-    }
     .vitals-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -496,7 +491,6 @@ export class AboutDialog extends LitElement {
         <div class="body">
           ${this._versionRows()}
           <div class="vitals" title="进程运行情况（每 5 秒刷新；错误数 = 本次运行累计）">
-            <span class="vitals-label">运行情况</span>
             <div class="vitals-grid">
               <div class="vital">
                 <span class="vital-k">运行时长</span>
