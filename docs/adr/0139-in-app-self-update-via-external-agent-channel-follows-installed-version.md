@@ -87,6 +87,21 @@ dev34 的更新器（含 §9 修复）跑 dev34→dev35：**不再自杀了，�
 
 **教训**：自更新的「检查」和「安装」走的是两条不同的 PyPI 通道（JSON vs simple），它们之间有几分钟窗口——任何「检测到就能装上」的假设都不成立，pip 之后必须验版本。
 
+### 11. dev37 真机成功，但升级后「原来的窗口退出了」（2026-12-24）
+
+dev36→dev37 是**第一跳完整走通**的链路（12 秒：发现→杀→pip 钉版本→验版本→relaunch→对账），Windows 单实例自更新至此验收通过。但用户立刻发现新代价：服务跑在**没有窗口的后台孤儿进程**里（pid 24016，父进程已不存在）——旧启动器被杀，原终端窗口随之关闭；`relaunch` 用 `DETACHED_PROCESS` 裸拉，新实例不依附任何终端，用户看不到进度、无法 Ctrl+C、甚至不知道它在哪（本机的 AI 助手就跑在这个孤儿进程里，杀它等于杀死对话）。
+
+修正：Windows `self` 场景的 relaunch 改为 **`CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP`**（不再给 `DETACHED_PROCESS`）——新进程自带控制台窗口，和手动启动一样。两个 Windows 子进程 flag 的互斥是此前一串事故的共同根源，本次一并澄清：
+
+| flag 组合 | 结果 | 来源 |
+|---|---|---|
+| `DETACHED_PROCESS \| CREATE_NEW_PROCESS_GROUP` | 正常执行，但**无窗口孤儿**；`children(recursive)` 里仍是自己（§9） | dev37 |
+| `DETACHED_PROCESS \| CREATE_NEW_CONSOLE` | **WinError 87**（一个要无控制台、一个要新控制台） | dev35 |
+| `CREATE_NEW_CONSOLE \| CREATE_NEW_PROCESS_GROUP` | **正常执行 + 有窗口**（2026-12-24 探针 G 实测） | dev38 采用 |
+| `cmd /c start "<title>" <cmd>`（替代方案） | 本机 Win11 上**无论父进程有无控制台都静默不执行**（探针 D/E）——放弃 | 2026-12-24 |
+
+注意 §9 的「detached 子进程仍在父进程树里」结论不变：`CREATE_NEW_CONSOLE` 同样不改父子关系——`graceful_stop` 的 self/ppid 排除仍然必需。
+
 ## 否决方案
 
 - **GUI 进程内 `subprocess.run(pip)` 后 `os.execv` 自替换**：Windows 文件锁 → 半升级；`os.execv` 在 Windows 语义不完整；没有父进程负责重启。

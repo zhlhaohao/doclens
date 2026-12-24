@@ -546,6 +546,38 @@ def test_relaunch_skipped_under_supervisor_or_container(monkeypatch):
     assert not popped
 
 
+def test_relaunch_windows_new_console_not_detached(monkeypatch):
+    """Windows relaunch 用 CREATE_NEW_CONSOLE（有窗口、可 Ctrl+C），**不得**叠 DETACHED
+    ——两者互斥，叠加即 WinError 87（dev35）；只 DETACHED 则是无窗口孤儿（dev37）。"""
+    import subprocess
+    import sys
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ua, "relaunch_plan", lambda: "self")
+    seen = {}
+
+    def fake_popen(cmd, **kw):
+        seen["cmd"] = cmd
+        seen["kw"] = kw
+
+    monkeypatch.setattr(ua.subprocess, "Popen", fake_popen)
+    ua.relaunch([{"pid": 1, "port": 8000, "workdir": "D:/kb", "argv": []}])
+    flags = seen["kw"]["creationflags"]
+    assert flags & subprocess.CREATE_NEW_CONSOLE, "必须有新控制台（否则升级后窗口消失）"
+    assert not flags & subprocess.DETACHED_PROCESS, "DETACHED 与 NEW_CONSOLE 互斥"
+    assert seen["cmd"][-4:] == ["gui", "--port", "8000", "-C"] or "gui" in seen["cmd"]
+
+
+def test_relaunch_posix_new_session(monkeypatch):
+    import sys
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(ua, "relaunch_plan", lambda: "self")
+    seen = {}
+    monkeypatch.setattr(ua.subprocess, "Popen", lambda cmd, **kw: seen.update(kw=kw))
+    ua.relaunch([{"pid": 1, "port": 8000, "workdir": "", "argv": []}])
+    assert seen["kw"]["start_new_session"] is True
+    assert "creationflags" not in seen["kw"]
+
+
 @pytest.mark.parametrize("argv,expected", [
     # python -m doclens gui ... → 首项归一到 sys.executable，其余原样（含 --host）
     (["C:\\py\\python.exe", "-m", "doclens", "gui", "--port", "8000", "--host", "0.0.0.0", "-C", "/kb"],

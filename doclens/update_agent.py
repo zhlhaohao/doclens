@@ -406,6 +406,13 @@ def relaunch_plan() -> str:
       原单元 ``Restart=`` 自动重启——**不自拉起**，否则出现双实例（一个归 systemd、
       一个是孤儿）。进程被杀即触发重启，argv 与单元一致，端口/工作目录都对。
     - ``self``：前台终端 / nohup / tmux——自己拉起，脱离本进程。
+      **Windows 开新控制台窗口**（``CREATE_NEW_CONSOLE``）：更新器杀掉了旧启动器，原终端
+      窗口随之关闭；若仍用 DETACHED 裸拉，新实例就是**没有窗口的孤儿**——用户找不到
+      它、看不到进度、无法 Ctrl+C（2026-12-24 dev36→dev37 真机：升级后「原来的窗口
+      退出了」，服务变成 pid 24016 的后台孤儿）。dev35 的 WinError 87 根因是
+      ``DETACHED_PROCESS | CREATE_NEW_CONSOLE`` **两个 flag 互斥**（一个要无控制台、一个
+      要新控制台）；只给 CREATE_NEW_CONSOLE 实测在新窗口里正常执行（2026-12-24 探针 G）。
+      ``cmd /c start`` 在本机 Win11 上无论父进程有无控制台都静默不执行（探针 D/E）——不用。
     """
     if os.path.exists("/.dockerenv") or os.environ.get("KUBERNETES_SERVICE_HOST"):
         return "container"
@@ -415,11 +422,12 @@ def relaunch_plan() -> str:
 
 
 def relaunch(collected: list[dict]) -> str:
-    """按收集到的实例逐个拉起（脱离本进程，输出进 update.log）。
+    """按收集到的实例逐个拉起，输出进 update.log。
 
     每个实例用**它自己的**启动 argv（prepare 握手时由实例自报 ``sys.argv``）
     原样重启——保留 ``--host``、入口方式、参数顺序；没拿到 argv 的（没应答
     prepare 的）回退 ``python -m doclens gui --port N -C W``。
+    Windows 在新控制台窗口里拉起（见 relaunch_plan）；POSIX 脱离本进程。
     返回 relaunch_plan()——调用方据此写状态里的提示。
     """
     import shlex
@@ -431,19 +439,17 @@ def relaunch(collected: list[dict]) -> str:
         return plan
     for inst in collected:
         cmd = launch_cmd_for(inst)
-        kwargs: dict = {}
         if sys.platform == "win32":
-            # 不加 CREATE_NEW_CONSOLE：更新器自己是 DETACHED（无控制台），再给子进程
-            # 要新控制台的 flag 组合在 Win 上报 [WinError 87] 参数错误（dev35 真机）
-            kwargs["creationflags"] = (subprocess.DETACHED_PROCESS
-                                       | subprocess.CREATE_NEW_PROCESS_GROUP)
-            kwargs["close_fds"] = False
+            # 新控制台窗口：只给 CREATE_NEW_CONSOLE（与 DETACHED_PROCESS 互斥，叠加报
+            # WinError 87——dev35 真机）。新进程自带控制台 → 有窗口、可 Ctrl+C。
+            kwargs: dict = {"stdin": subprocess.DEVNULL,
+                            "creationflags": subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_NEW_PROCESS_GROUP}
         else:
             # Linux/macOS：新会话脱离本进程；SIGHUP 不再波及（等价 nohup）
-            kwargs["start_new_session"] = True
+            kwargs = {"stdin": subprocess.DEVNULL, "start_new_session": True}
         _log("relaunch: " + " ".join(shlex.quote(c) for c in cmd))
         try:
-            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, **kwargs)
+            subprocess.Popen(cmd, **kwargs)
         except OSError as e:
             _log(f"relaunch failed: {e}")
     return plan
