@@ -385,3 +385,195 @@ def test_handler_reads_live_connection_not_closure():
     out = handler(query="x")
     assert "连接已断开" in out   # 读的是新连接状态，不是旧闭包的 ok
 
+
+# ---------- 会话失效自动重连（2026-12-24 weixin 401 事故） ----------
+
+
+def test_is_transport_failure_classifies_correctly():
+    """传输层异常 → True；JSON-RPC 业务错误 / 普通异常 → False。"""
+    import anyio
+    import httpx2
+    from mcp.shared.exceptions import MCPError
+
+    from doclens.mcp_client import is_transport_failure
+
+    # 直接
+    assert is_transport_failure(httpx2.ReadError("reset")) is True
+    assert is_transport_failure(anyio.ClosedResourceError()) is True
+    # ExceptionGroup 嵌套（SDK 常见形态）
+    grp = ExceptionGroup("tg", [httpx2.ConnectError("refused")])
+    assert is_transport_failure(grp) is True
+    # __cause__ 链式
+    try:
+        raise httpx2.ReadError("x")
+    except httpx2.ReadError as inner:
+        wrapped = RuntimeError("wrapped")
+        wrapped.__cause__ = inner
+    assert is_transport_failure(wrapped) is True
+    # 业务错误：不重连
+    assert is_transport_failure(MCPError(-32602, "Invalid params")) is False
+    assert is_transport_failure(MCPError(-32601, "Unknown tool")) is False
+    assert is_transport_failure(ValueError("bug")) is False
+    # 循环引用不炸（ExceptionGroup 的 exceptions 列表可被塞回自身）
+    a = ExceptionGroup("a", [ValueError("leaf")])
+    b = ExceptionGroup("b", [a])
+    a.exceptions  # noqa: B018
+    outer = ExceptionGroup("c", [b, a])
+    assert is_transport_failure(outer) is False
+    assert is_transport_failure(ExceptionGroup("d", [a, outer])) is False
+
+
+def test_handler_transport_failure_zaps_ok_connection():
+    """ok 连接 + 传输层异常 → 置 failed + invalidated + 取消协程（投递到 loop）。
+
+    handler 经 ``run_coroutine_threadsafe`` 投递到专属 loop，这里用真 loop
+    跑一个挂起的 _run_connection 占位协程当 conn.task。
+    """
+    import asyncio
+    import httpx2
+
+    from doclens.mcp_client import McpClientManager, _ServerConnection
+
+    async def scenario():
+        mgr = McpClientManager()
+        cfg = {"id": "srv1", "name": "weixin", "transport": "http",
+               "url": "http://x/mcp", "timeout": 30}
+        conn = _ServerConnection(cfg)
+        conn.status = "ok"
+
+        async def _hang():
+            await asyncio.Event().wait()
+
+        conn.task = asyncio.get_running_loop().create_task(_hang())
+
+        class _Session:
+            async def call_tool(self, *_a, **_k):
+                raise ExceptionGroup("tg", [httpx2.ReadError("401 invalid token")])
+
+        conn.session = _Session()  # type: ignore[assignment]
+        mgr._loop = asyncio.get_running_loop()
+        mgr._connections["srv1"] = conn  # noqa: SLF001
+        handler = mgr._make_handler(conn, "notify")
+        # handler 同步阻塞，放到线程里跑，避免堵住本 loop
+        out = await asyncio.to_thread(handler, text="x")
+        await asyncio.sleep(0.05)   # 让 call_soon_threadsafe 投递的 cancel 生效
+        try:
+            await conn.task
+        except asyncio.CancelledError:
+            pass
+        return conn, out
+
+    conn, out = asyncio.run(scenario())
+    assert conn.invalidated is True
+    assert conn.status == "failed"
+    assert conn.task.done() is True
+    # 走不可用短路文案（含「别重试」语义）
+    assert "重试" in out
+
+
+def test_handler_mcp_business_error_keeps_connection():
+    """JSON-RPC 业务错误（Invalid params）不触发 zap——服务端健康，重连无意义。"""
+    import asyncio
+
+    from mcp.shared.exceptions import MCPError
+
+    from doclens.mcp_client import McpClientManager, _ServerConnection
+
+    async def scenario():
+        mgr = McpClientManager()
+        cfg = {"id": "srv1", "name": "weixin", "transport": "http",
+               "url": "http://x/mcp", "timeout": 30}
+        conn = _ServerConnection(cfg)
+        conn.status = "ok"
+        conn.task = None   # 任务缺失也不该崩
+
+        class _Session:
+            async def call_tool(self, *_a, **_k):
+                raise MCPError(-32602, "Invalid params")
+
+        conn.session = _Session()  # type: ignore[assignment]
+        mgr._loop = asyncio.get_running_loop()
+        mgr._connections["srv1"] = conn  # noqa: SLF001
+        handler = mgr._make_handler(conn, "notify")
+        out = await asyncio.to_thread(handler, text="x")
+        return conn, out
+
+    conn, out = asyncio.run(scenario())
+    assert conn.invalidated is False
+    assert conn.status == "ok"
+    assert "调用失败" in out
+
+
+async def _run_connection_cancelled(monkeypatch, *, invalidated: bool):
+    """跑 _run_connection 到挂起后取消，观察 CancelledError 分支落的状态。"""
+    import asyncio
+
+    from doclens import mcp_client as mc
+
+    monkeypatch.setattr(mc, "HANDSHAKE_TIMEOUT", 1.0)
+    mgr = mc.McpClientManager()
+    synced = []
+    monkeypatch.setattr(mgr, "_sync_runtime_tools", lambda: synced.append(1))
+
+    class _Session:
+        async def initialize(self):
+            return None
+
+        async def list_tools(self):
+            return type("R", (), {"tools": []})()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return None
+
+    class _Transport:
+        async def __aenter__(self):
+            return (None, None)
+
+        async def __aexit__(self, *a):
+            return None
+
+    monkeypatch.setattr(mgr, "_open_transport", lambda cfg: _Transport())
+    monkeypatch.setattr(mc, "ClientSession", lambda r, w: _Session())
+    cfg = {"id": "srv1", "name": "weixin", "transport": "http", "url": "http://x/mcp"}
+    conn = mc._ServerConnection(cfg)
+    mgr._connections["srv1"] = conn  # noqa: SLF001
+    conn.invalidated = invalidated
+    task = asyncio.get_running_loop().create_task(
+        mgr._run_connection("srv1", conn))
+    await asyncio.sleep(0.05)
+    assert conn.status == "ok"
+    synced.clear()   # 握手成功后的那次同步不算，只看取消分支
+    task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        pass
+    return conn, synced
+
+
+def test_run_connection_cancelled_invalidated_marks_failed(monkeypatch):
+    """zap 路径：CancelledError 分支落 failed + failed_at + retry_count，并摘工具。"""
+    import asyncio
+
+    conn, synced = asyncio.run(_run_connection_cancelled(monkeypatch, invalidated=True))
+    assert conn.status == "failed"
+    assert conn.failed_at is not None
+    assert conn.retry_count == 1
+    assert conn.session is None
+    assert conn.tools == []
+    assert synced == [1]
+
+
+def test_run_connection_cancelled_by_reap_stays_silent(monkeypatch):
+    """_reap 收割路径：不落 failed、不计数、不同步（避免误导日志与重复同步）。"""
+    import asyncio
+
+    conn, synced = asyncio.run(_run_connection_cancelled(monkeypatch, invalidated=False))
+    assert conn.status == "ok"       # 未被 zap 分支改写
+    assert conn.failed_at is None
+    assert conn.retry_count == 0
+    assert synced == []
+

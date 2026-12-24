@@ -28,11 +28,14 @@ import traceback
 from typing import Any, Dict, List, Optional, Tuple
 
 from doclens.worker_lifecycle import WorkerStopState, join_thread
+import anyio
+import httpx2
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
-from mcp.client.streamable_http import streamable_http_client
+from mcp.client.streamable_http import StreamableHTTPError, streamable_http_client
 from mcp.shared._httpx_utils import create_mcp_http_client
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, TextContent
 
 from doclens.web_v2.models.mcp_server import MCP_MAX_TOOLS_PER_SERVER
@@ -116,6 +119,39 @@ def _describe_error(exc: BaseException) -> str:
 
     _walk(exc, 0)
     return " ← ".join(parts)
+
+
+# 传输层异常：会话/流已不可用，服务端多半已丢会话或重启——连接必须重建。
+# 与之相对，MCPError（JSON-RPC 业务错误：Invalid params / Unknown tool 等）
+# 是服务端健康时的正常应答，重连无意义。
+_TRANSPORT_ERRORS: tuple = (
+    httpx2.TransportError,           # 超时之外的连接/读/协议错误
+    StreamableHTTPError,             # 4xx/5xx（含会话失效的 401/404）
+    anyio.ClosedResourceError,
+    anyio.BrokenResourceError,
+    anyio.EndOfStream,
+)
+
+
+def is_transport_failure(exc: BaseException) -> bool:
+    """异常（含 ExceptionGroup 嵌套）是否为传输层失败——handler 据此决定是否 zap 连接。"""
+    seen: set = set()
+
+    def _walk(e: BaseException) -> bool:
+        if id(e) in seen:
+            return False
+        seen.add(id(e))
+        if isinstance(e, MCPError):
+            return False
+        if isinstance(e, _TRANSPORT_ERRORS):
+            return True
+        subs = getattr(e, "exceptions", None)
+        if subs:
+            return any(_walk(s) for s in subs)
+        # 链式 cause 也看：SDK 常把 httpx 异常包在 ClientError.__cause__
+        return _walk(e.__cause__) if e.__cause__ is not None else False
+
+    return _walk(exc)
 
 
 # 触发重连的配置指纹字段（这些变了才重连；name/notes 等变动不需要）
@@ -279,6 +315,9 @@ class _ServerConnection:
         # 自动重连退避：最近一次失败的单调时钟时间戳 + 连续失败次数
         self.failed_at: Optional[float] = None
         self.retry_count: int = 0
+        # handler 判定会话失效（传输层异常 + 协程仍在）后置位：_run_connection
+        # 的 CancelledError 分支据此区分「客户端主动 zap」与「_reap 收割」
+        self.invalidated: bool = False
 
     def fingerprint(self) -> tuple:
         """连接相关字段的指纹（变更 → 需要重连）。"""
@@ -497,6 +536,32 @@ class McpClientManager:
             return True
         return (time.monotonic() - conn.failed_at) >= _retry_backoff(conn.retry_count)
 
+    def _invalidate(self, server_id: str, conn: _ServerConnection,
+                    tool_name: str, exc: BaseException) -> None:
+        """handler 线程调用：把 ok 但会话已死的连接转 failed 并取消其协程。
+
+        不等协程退出（handler 是同步阻塞路径，收割在 reconcile 侧兜底）；
+        状态先置 failed，让进行中的其他调用立刻走不可用短路而非再撞一次。
+        协程侧 CancelledError 分支据 ``conn.invalidated`` 补 failed_at /
+        retry_count 并同步摘工具。
+        """
+        loop = self._loop
+        task = conn.task
+        if loop is None or task is None or task.done():
+            return
+        conn.invalidated = True
+        conn.status = STATUS_FAILED
+        conn.error = f"transport failure on call_tool({tool_name}): {_describe_error(exc)}"
+        logger.warning(
+            "[mcp-client] %s/%s 传输层失败且连接仍在，判定会话失效，转 failed 等待自动重连",
+            conn.cfg.get("name"), tool_name,
+        )
+        try:
+            loop.call_soon_threadsafe(task.cancel)
+        except RuntimeError:
+            # loop 已关闭（停机中）：协程将随 loop 终止，无需处理
+            pass
+
     async def _reap(self, server_id: str, conn: _ServerConnection) -> None:
         """收割单个连接：取消协程 + 等待退出（宽限 REAP_GRACE）。
 
@@ -583,6 +648,21 @@ class McpClientManager:
                     # 挂起等关闭（被 cancel 即退出上下文链，触发优雅关闭）
                     await conn._closed.wait()
         except asyncio.CancelledError:
+            if conn.invalidated:
+                # handler 判定会话失效后主动 zap（非 _reap 收割）：必须落
+                # failed 状态，否则 reconcile 看不到 failed_at / retry_count，
+                # 连接永久下线（2026-12-24 weixin 会话失效 401 事故）。
+                conn.status = STATUS_FAILED
+                conn.error = "session invalidated by client (transport error on call)"
+                conn.session = None
+                conn.tools = []
+                conn.failed_at = time.monotonic()
+                conn.retry_count += 1
+                logger.warning(
+                    "[mcp-client] 连接 %s 被客户端判定失效并取消（%ds 后自动重连）",
+                    name, int(_retry_backoff(conn.retry_count)),
+                )
+                self._sync_runtime_tools()
             raise
         except Exception as e:  # noqa: BLE001
             conn.status = STATUS_FAILED
@@ -721,7 +801,8 @@ class McpClientManager:
                 result = future.result(timeout=timeout + 5.0)
             except Exception as e:  # noqa: BLE001
                 logger.warning(
-                    "[mcp-client] 调用 %s/%s 失败: %s", server_name, tool_name, e
+                    "[mcp-client] 调用 %s/%s 失败: %s", server_name, tool_name,
+                    _describe_error(e),
                 )
                 if isinstance(e, TimeoutError):
                     return (
@@ -729,6 +810,11 @@ class McpClientManager:
                         f"（{timeout:g}s 未返回）。请勿原样重试："
                         "缩小请求规模，或改用其他工具。"
                     )
+                # 传输层失败 + 连接协程仍在 = 僵尸会话（服务端重启丢会话 /
+                # 反代空闲切流 / token 轮换）：status 还是 ok，reconcile 永远
+                # 不会重连。主动 zap，让退避重连接管（2026-12-24 weixin 401 事故）。
+                if cur.status == STATUS_OK and is_transport_failure(e):
+                    self._invalidate(server_name, cur, tool_name, e)
                 if cur.status != STATUS_OK:
                     # 连接已掉线（协程侧已转 failed 并摘工具）——按不可用文案短路
                     return _unavailable_text(server_name, cur.status)
