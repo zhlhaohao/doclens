@@ -465,8 +465,11 @@ def relaunch(collected: list[dict]) -> str:
         if sys.platform == "win32":
             # 新控制台窗口：只给 CREATE_NEW_CONSOLE（与 DETACHED_PROCESS 互斥，叠加报
             # WinError 87——dev35 真机）。新进程自带控制台 → 有窗口、可 Ctrl+C。
-            kwargs: dict = {"stdin": subprocess.DEVNULL,
-                            "creationflags": subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_NEW_PROCESS_GROUP}
+            # **不传 stdin/stdout/stderr 任何一个**：传了 stdin=DEVNULL 会让 subprocess 置
+            # STARTF_USESTDHANDLES，把 stdout/stderr 一并绑成父进程（更新器）的句柄——
+            # 而更新器的输出被重定向到 update.log，结果新窗口是黑窗、doclens 输出全落进
+            # 日志文件（2026-12-24 dev41 探针实测：不传 std 参数 → isatty()=True）。
+            kwargs: dict = {"creationflags": subprocess.CREATE_NEW_CONSOLE | subprocess.CREATE_NEW_PROCESS_GROUP}
         else:
             # Linux/macOS：新会话脱离本进程；SIGHUP 不再波及（等价 nohup）
             kwargs = {"stdin": subprocess.DEVNULL, "start_new_session": True}

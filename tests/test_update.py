@@ -600,7 +600,11 @@ def test_relaunch_windows_new_console_not_detached(monkeypatch):
     flags = seen["kw"]["creationflags"]
     assert flags & subprocess.CREATE_NEW_CONSOLE, "必须有新控制台（否则升级后窗口消失）"
     assert not flags & subprocess.DETACHED_PROCESS, "DETACHED 与 NEW_CONSOLE 互斥"
-    assert seen["cmd"][-4:] == ["gui", "--port", "8000", "-C"] or "gui" in seen["cmd"]
+    assert "stdin" not in seen["kw"] and "stdout" not in seen["kw"], (
+        "传 stdin=DEVNULL 会把 stdout/stderr 一并绑成父进程的句柄（重定向到 update.log），"
+        "导致新窗口是黑窗——dev41 真机探针实证"
+    )
+    assert "gui" in seen["cmd"]
 
 
 def test_relaunch_posix_new_session(monkeypatch):

@@ -110,6 +110,16 @@ dev38→dev39：新 pwsh 窗口正常弹出、服务正常起来，但版本仍�
 
 **教训**：给「临时性失败」分类时要穷举同一根因的全部表现形态。simple 索引未同步在 pip 上至少有三种形态：already satisfied（不钉版本）、版本没变（exit=0）、找不到目标版本（exit=1）——按 exit code 分对错是错判，要按错误语义分类。而「索引未同步」本身也有两层：服务端 CDN 传播 + **本地 HTTP 缓存**，只处理一层不够。
 
+### 13. dev41 真机：新窗口是黑窗、没有 doclens 输出（2026-12-24）
+
+dev40→dev41 自更新成功（51 秒装上、relaunch 正确），但新开的控制台窗口**全黑**，pip 和 doclens 的输出都看不到。日志里却发现 doclens 的输出（`[变更检测中]`、`Uvicorn running on ...`）写进了 `update.log`。
+
+原因：`relaunch` 给 Popen 传了 `stdin=subprocess.DEVNULL`。只要传了任意 std 句柄，subprocess 就置 `STARTF_USESTDHANDLES`，把 **stdout/stderr 一并绑成父进程（更新器）的句柄**——而更新器的输出在拉起时被重定向到了 `update.log` 文件。于是新进程有了控制台窗口，三流却仍指向日志文件。探针实测（DETACHED 父进程 + `CREATE_NEW_CONSOLE`）：传 `stdin=DEVNULL` → `stdout.isatty()=False` 且 print 落进父进程日志；**不传任何 std 参数 → `isatty()=True`**，输出进新窗口。
+
+修正：Windows relaunch **完全不传** `stdin`/`stdout`/`stderr`，只传 `creationflags=CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP`；测试断言 `"stdin" not in kwargs`。
+
+补充说明：**pip 的输出看不到是正常的**——pip 跑在所有旧实例退出之后、新窗口打开之前，那几十秒本来就没有窗口。它的完整输出记 `update.log`（装后 3 秒尾部也进了状态文件的 `message`）。能看到窗口的应该是 doclens 自己的启动与索引输出。
+
 ## 否决方案
 
 - **GUI 进程内 `subprocess.run(pip)` 后 `os.execv` 自替换**：Windows 文件锁 → 半升级；`os.execv` 在 Windows 语义不完整；没有父进程负责重启。
