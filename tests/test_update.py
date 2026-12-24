@@ -445,6 +445,7 @@ def test_run_pip_pins_target_and_verifies_installed_version(monkeypatch):
     assert ok is True, "第三次索引同步后装上即成功"
     assert len(seen) == 3, "版本不符必须重试而不是 exit=0 就宣布成功"
     assert all(c[-1] == "doclens==1.2.126.dev35" for c in seen), "目标必须钉死版本"
+    assert all("--no-cache-dir" in c for c in seen), "必须绕开 pip HTTP 缓存（本地缓存层）"
 
 
 def test_run_pip_fails_when_version_never_matches(monkeypatch):
@@ -464,7 +465,7 @@ def test_run_pip_fails_when_version_never_matches(monkeypatch):
 
 
 def test_run_pip_pip_error_no_retry(monkeypatch):
-    """pip 非 0 退出是真失败，不重试（重试只针对索引未同步）。"""
+    """真失败（依赖冲突等）不重试——只有「目标版本不在索引里」才重试。"""
     monkeypatch.setattr(ua, "pip_writable", lambda: True)
     monkeypatch.setattr(ua, "pip_target_flags", lambda: [])
     calls = []
@@ -472,11 +473,46 @@ def test_run_pip_pip_error_no_retry(monkeypatch):
     class _R:
         returncode = 1
         stdout = ""
-        stderr = "conflict"
+        stderr = "ResolutionImpossible: dependency conflict"
 
     monkeypatch.setattr(ua.subprocess, "run", lambda cmd, **k: calls.append(cmd) or _R())
     ok, msg = ua.run_pip("dev", "1.2.126.dev35", retries=3, retry_wait=0)
     assert ok is False and len(calls) == 1 and "conflict" in msg
+
+
+def test_index_not_synced_classifier():
+    assert ua._index_not_synced("ERROR: No matching distribution found for doclens==1.2.126.dev39", "1.2.126.dev39")
+    assert ua._index_not_synced("Could not find a version that satisfies the requirement doclens==1.2.126.dev39", "1.2.126.dev39")
+    # 报的是别的版本（不是目标）→ 不是「目标未同步」，不重试
+    assert not ua._index_not_synced("No matching distribution found for other==1.0", "1.2.126.dev39")
+    assert not ua._index_not_synced("PermissionError", "1.2.126.dev39")
+    assert not ua._index_not_synced("", "1.2.126.dev39")
+    assert not ua._index_not_synced("No matching distribution found for doclens==1.2.126.dev39", "")
+
+
+def test_run_pip_retries_when_target_not_in_index(monkeypatch):
+    """dev39 真机：pip exit=1 + No matching distribution found for doclens==target
+    = simple 索引未同步，**必须重试**——原来被当成真失败，直接 failed + relaunch 旧版本。"""
+    monkeypatch.setattr(ua, "pip_writable", lambda: True)
+    monkeypatch.setattr(ua, "pip_target_flags", lambda: [])
+    monkeypatch.setattr(ua.time, "sleep", lambda s: None)
+    calls = []
+
+    class _R:
+        def __init__(self, i):
+            self.returncode = 1 if i < 2 else 0
+            self.stdout = ""
+            self.stderr = ("ERROR: No matching distribution found for doclens==1.2.126.dev39"
+                           if i < 2 else "")
+
+    def fake_run(cmd, **k):
+        calls.append(cmd)
+        return _R(len(calls) - 1)
+
+    monkeypatch.setattr(ua.subprocess, "run", fake_run)
+    monkeypatch.setattr(ua, "_installed_version_now", lambda: "1.2.126.dev39")
+    ok, _ = ua.run_pip("dev", "1.2.126.dev39", retries=3, retry_wait=0)
+    assert ok is True and len(calls) == 3, "前两次索引未同步应重试，第三次装上即成功"
 
 
 def test_discover_finds_distlib_launcher_gui(monkeypatch):

@@ -330,18 +330,33 @@ def pip_unwritable_hint() -> str:
             "或以 sudo 执行 pip install -U doclens（不推荐）")
 
 
-def run_pip(channel: str, target: str = "", *, retries: int = 3, retry_wait: float = 30.0
+def _index_not_synced(stderr: str, target: str) -> bool:
+    """pip 非 0 里唯一值得重试的形态：**目标版本在索引里不存在**。
+
+    两种文案（pip 版本不同）：``No matching distribution found for doclens==X``
+    与 ``Could not find a version that satisfies the requirement doclens==X``。
+    这是 simple 索引还没同步到 target 的确定性信号（dev39 真机：exit=1 + 这个错误，
+    重试即可装到）；其余非 0（依赖冲突 / 权限 / 网络中断）重试也无意义。
+    """
+    low = (stderr or "").lower()
+    if not target:
+        return False
+    if "no matching distribution found" not in low and "could not find a version" not in low:
+        return False
+    return target.lower() in low
+
+
+def run_pip(channel: str, target: str = "", *, retries: int = 5, retry_wait: float = 45.0
             ) -> tuple[bool, str]:
     """``pip install -U [--user] [--pre] doclens==<target>``，装完**校验版本**。
 
-    两条硬教训（2026-12-24 dev35 真机）：
-    - **pip exit=0 ≠ 装上了**。PyPI 的 simple 索引比 JSON 端点晚几分钟同步，发布后
-      2 分钟内 pip 看到「最新」仍是旧版，``--upgrade`` 直接 "already satisfied"
-      退出 0、什么都没装。所以：① 目标**钉死** ``doclens==<target>``，让 pip 去抓
-      那个具体文件而不是「最新」；② 装完对 ``_installed_version_now()`` 与 target
-      逐字比对，不等则按「索引未就绪」重试（默认 3 次 × 30s），仍不等才 failed。
-    - 只升 doclens 一个包：planify / treesearchlib 由 requires_dist 下限自动对齐。
-    目标位置按 ``pip_target_flags()`` 判定；不可写不试 sudo。
+    硬教训（dev35 / dev39 两次真机）：PyPI simple 索引比 JSON 端点晚几分钟同步，
+    「检测到新版本」≠「pip 装得到」。两种失败形态**都要重试**：
+    - exit=0 但版本没变（不钉版本时 pip 看到旧「最新」，already satisfied）——dev35；
+    - exit=1 + ``No matching distribution found for doclens==target``（钉版本时目标
+      还没出现在索引里）——dev39。
+    其余非 0（依赖冲突 / 权限 / 网络中断）是真失败，不重试。
+    只升 doclens 一个包：planify / treesearchlib 由 requires_dist 下限自动对齐。
     """
     if not pip_writable():
         msg = pip_unwritable_hint()
@@ -349,7 +364,10 @@ def run_pip(channel: str, target: str = "", *, retries: int = 3, retry_wait: flo
         return False, msg
     spec = f"doclens=={target}" if target else "doclens"
     cmd = [sys.executable, "-m", "pip", "install", "--upgrade", "--disable-pip-version-check",
-           *pip_target_flags()]
+           # --no-cache-dir：自更新必须绕开 pip 的 HTTP 缓存。simple 索引页会被缓存，
+           # 即使服务端已同步，本地 pip 仍可能拿到旧索引响应（2026-12-24 用户提醒的盲点）。
+           # 代价只是每次重新下载索引页，自更新场景完全值得。
+           "--no-cache-dir", *pip_target_flags()]
     if channel == "dev":
         cmd.append("--pre")
     cmd.append(spec)
@@ -360,9 +378,14 @@ def run_pip(channel: str, target: str = "", *, retries: int = 3, retry_wait: flo
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=PIP_TIMEOUT_SEC)
         except subprocess.TimeoutExpired:
             return False, "pip timed out"
-        last_tail = ((r.stdout or "")[-1500:] + (r.stderr or "")[-1500:]).strip()
+        out = (r.stdout or "") + (r.stderr or "")
+        last_tail = out[-3000:].strip()
         if r.returncode != 0:
-            _log(f"pip exit={r.returncode}\n{last_tail}")
+            _log(f"pip exit={r.returncode}\n{last_tail[-800:]}")
+            if attempt < retries and _index_not_synced(out, target):
+                _log(f"index not synced yet ({target} not listed), retry in {retry_wait}s")
+                time.sleep(retry_wait)
+                continue
             return False, last_tail
         now = _installed_version_now()
         if not target or now == target:
@@ -373,7 +396,7 @@ def run_pip(channel: str, target: str = "", *, retries: int = 3, retry_wait: flo
              f"{'index not synced yet, retry in %.0fs' % retry_wait if attempt < retries else 'giving up'}")
         if attempt < retries:
             time.sleep(retry_wait)
-    return False, (f"pip 退出 0 但版本仍为 {_installed_version_now()}（目标 {target}）："
+    return False, (f"pip 未能装上 {target}（当前仍为 {_installed_version_now()}）："
                    "PyPI 索引可能尚未同步，稍后重试\n" + last_tail)
 
 

@@ -102,6 +102,14 @@ dev36→dev37 是**第一跳完整走通**的链路（12 秒：发现→杀→pi
 
 注意 §9 的「detached 子进程仍在父进程树里」结论不变：`CREATE_NEW_CONSOLE` 同样不改父子关系——`graceful_stop` 的 self/ppid 排除仍然必需。
 
+### 12. dev39 真机：pip exit=1 的「索引未同步」没进重试分支（2026-12-24）
+
+dev38→dev39：新 pwsh 窗口正常弹出、服务正常起来，但版本仍是 dev38。日志：`pip exit=1` + `ERROR: No matching distribution found for doclens==1.2.126.dev39 (available: …, 1.2.126.dev38)`。原因：用户点升级时 simple 索引还没同步到 dev39，钉死版本后 pip **找不到目标发行版、退出 1**——而 §10 写的重试只覆盖「exit=0 但版本没变」（dev35 的形态），并明确规定「pip 非 0 是真失败，不重试」，于是典型的索引未同步被误判为不可重试，直接 failed + relaunch 旧版本。
+
+修正：新增 `_index_not_synced(stderr, target)`——`No matching distribution found for doclens==<target>` 或 `Could not find a version … ==<target>`（且 target 出现在错误文本里）= 索引未就绪，重试；其余非 0（依赖冲突 / 权限 / 网络中断）仍是真失败不重试。重试窗口从 3×30s 放宽到 5×45s。同时 pip 加 **`--no-cache-dir`**（用户提醒的盲点）：pip 默认 HTTP 缓存会缓存 simple 索引页，即使服务端已同步，本地 pip 仍可能拿到旧索引响应——此前重试逻辑全建立在「服务端未同步」的假设上，没考虑本地缓存这一层。
+
+**教训**：给「临时性失败」分类时要穷举同一根因的全部表现形态。simple 索引未同步在 pip 上至少有三种形态：already satisfied（不钉版本）、版本没变（exit=0）、找不到目标版本（exit=1）——按 exit code 分对错是错判，要按错误语义分类。而「索引未同步」本身也有两层：服务端 CDN 传播 + **本地 HTTP 缓存**，只处理一层不够。
+
 ## 否决方案
 
 - **GUI 进程内 `subprocess.run(pip)` 后 `os.execv` 自替换**：Windows 文件锁 → 半升级；`os.execv` 在 Windows 语义不完整；没有父进程负责重启。
