@@ -276,8 +276,10 @@ export interface FileEntry {
   has_child_dirs: boolean;
 }
 
+/** GET /files/attrs 响应；路径不存在时 exists=false、其余字段为默认值（不 404，2026-12-25）。 */
 export interface FileAttrs extends FileEntry {
-  created_at: string;
+  exists: boolean;
+  created_at: string | null;
   extension: string | null;
   is_protected: boolean;
 }

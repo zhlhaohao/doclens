@@ -33,8 +33,22 @@ class DirStatsResponse(BaseModel):
     total_size_bytes: int
 
 
-class AttrsResponse(Entry):
-    created_at: datetime
+class AttrsResponse(BaseModel):
+    """GET /files/attrs。路径不存在时 **不 404**，返回 exists=False + 其余字段省略
+    （2026-12-25）：该端点的消费方是前端行内代码跳转钮的存在性探测（fileExists），
+    每条聊天消息可能探测多条不存在的路径，404 会让浏览器控制台刷满「Failed to load
+    resource」红字。存在性语义用 200 + exists 表达。"""
+    exists: bool = True
+    name: str = ""
+    path: str = ""
+    is_dir: bool = False
+    size: int = 0
+    modified_at: Optional[datetime] = None
+    indexed: bool = False
+    registered: bool = False
+    writable: bool = False
+    has_child_dirs: bool = False
+    created_at: Optional[datetime] = None
     extension: Optional[str] = None
     is_protected: bool = False
 

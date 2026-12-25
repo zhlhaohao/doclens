@@ -392,6 +392,8 @@ async def stats(
 
 
 # --- GET /files/attrs ---
+# 路径不存在 → 200 + exists=False（不是 404）：消费方是前端 fileExists 存在性探测，
+# 一条消息可能探测多个不存在的路径，404 会把浏览器控制台刷成红字（2026-12-25）。
 
 @router.get("/files/attrs", response_model=AttrsResponse)
 async def attrs(
@@ -404,14 +406,15 @@ async def attrs(
     if outside:
         full = Path(normalize_browse_path(path))
         if not full.exists():
-            raise CortexAPIError(404, "FILE_NOT_FOUND", f"路径不存在: {path}")
+            return AttrsResponse(exists=False, path=normalize_browse_path(path))
     else:
         full = safe_resolve(base, path)
         if not full.exists():
-            raise CortexAPIError(404, "FILE_NOT_FOUND", f"路径不存在: {path}")
+            return AttrsResponse(exists=False, path=path)
     stat = full.stat()
     is_dir = full.is_dir()
     return AttrsResponse(
+        exists=True,
         name=full.name,
         path=(normalize_browse_path(path) if outside else posix_rel(full, base)),
         is_dir=is_dir,

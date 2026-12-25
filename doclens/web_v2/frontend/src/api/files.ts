@@ -1,15 +1,16 @@
 import { request, ApiError } from "./client";
 
-/** 路径在知识库内是否真实存在（GET /files/attrs 200/404）。
+/** 路径在知识库内是否真实存在（GET /files/attrs 的 exists 字段）。
  *  供 chat-message 行内代码「跳转预览」钮做存在性校验——启发式只判「像路径」，
- *  不查文件系统；这里确认后再放行显示，避免出现打不开的跳转钮（2026-12-16）。 */
+ *  不查文件系统；这里确认后再放行显示，避免出现打不开的跳转钮（2026-12-16）。
+ *  不存在时后端返回 200 + exists=false 而非 404（2026-12-25：404 会在浏览器控制台
+ *  刷「Failed to load resource」红字，探测失败是正常结果不是资源加载失败）。 */
 export async function fileExists(path: string): Promise<boolean> {
   try {
-    await request<FileAttrs>(`/api/files/attrs?path=${encodeURIComponent(path)}`);
-    return true;
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 404) return false;
-    throw e;
+    const attrs = await request<FileAttrs>(`/api/files/attrs?path=${encodeURIComponent(path)}`);
+    return attrs.exists;
+  } catch {
+    return false;
   }
 }
 
@@ -26,8 +27,11 @@ export interface FileEntry {
   has_child_dirs: boolean;
 }
 
+/** GET /files/attrs 的响应。路径不存在时后端返回 200 + exists=false、其余字段为
+ *  默认值（不 404——该端点用于存在性探测，404 会刷红浏览器控制台，2026-12-25）。 */
 export interface FileAttrs extends FileEntry {
-  created_at: string;
+  exists: boolean;
+  created_at: string | null;
   extension: string | null;
   is_protected: boolean;
 }

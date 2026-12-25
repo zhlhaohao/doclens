@@ -6,7 +6,7 @@ tests/test_web_search_api_matrix.py 同模式）。覆盖：
 - /files/list 绝对路径：条目 path 为绝对规范形、indexed/writable 恒 False、
   点文件可见（2026-10-26 修订：物理视图全放开）；
 - /files/drives：返回盘符清单（X:/ 形态）；
-- /files/attrs 绝对路径：外部只读语义；
+- /files/attrs 绝对路径：外部只读语义；路径不存在 → 200 + exists=False（不是 404）；
 - /preview 绝对路径：文本直读（writable=False）、二进制 422
   OUTSIDE_WORKDIR_PREVIEW、PDF 轻量标记、不存在 404；
 - /preview/download 绝对路径：字节直读 + hash6 文件名；
@@ -141,11 +141,54 @@ def test_attrs_outside_file(idx, tmp_path: Path):
     f.parent.mkdir()
     f.write_text("hello", encoding="utf-8")
     resp = asyncio.run(files_api.attrs(path=str(f).replace("\\", "/"), idx=idx))
+    assert resp.exists is True
     assert resp.name == "note.md"
     assert resp.writable is False
     assert resp.indexed is False
     assert resp.registered is False
     assert resp.path == str(f).replace("\\", "/")
+
+
+# ---------------------------------------------------------------------------
+# /files/attrs 路径不存在 → 200 + exists=False（不是 404）
+# 2026-12-25：该端点是前端行内代码跳转钮的存在性探测（fileExists），404 会把浏览器
+# 控制台刷满「Failed to load resource」红字。走 TestClient 守 HTTP 层契约
+# （路由函数直接调会绕过 FastAPI response 校验）。
+# ---------------------------------------------------------------------------
+
+def _attrs_client(idx):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from doclens.web_v2.api.errors import register_error_handlers
+
+    app = FastAPI()
+    register_error_handlers(app)
+    app.include_router(files_api.router, prefix="/api")
+    # fixture 已把 files_api.get_index_manager 换成 lambda；但 router 的 Depends() 在
+    # 导入期绑的是**原函数对象**——override 的键必须是原函数，否则会落到真·单例去建库
+    from doclens.web_v2 import deps
+    app.dependency_overrides[deps.get_index_manager] = lambda: idx
+    return TestClient(app)
+
+
+def test_attrs_missing_path_returns_200_exists_false(idx):
+    r = _attrs_client(idx).get("/api/files/attrs", params={"path": "nope/update.ts"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["exists"] is False
+    assert body["path"] == "nope/update.ts"
+    assert body["name"] == "" and body["is_dir"] is False and body["size"] == 0
+
+
+def test_attrs_existing_path_returns_200_exists_true(idx):
+    r = _attrs_client(idx).get("/api/files/attrs", params={"path": "inside.md"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["exists"] is True
+    assert body["name"] == "inside.md"
+    assert body["is_dir"] is False
+    assert body["modified_at"]  # 存在时完整字段照旧
 
 
 # ---------------------------------------------------------------------------
