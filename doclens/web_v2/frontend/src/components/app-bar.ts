@@ -31,9 +31,13 @@ export class AppBar extends LitElement {
   static styles = css`
     :host {
       /* 三列：左（X/品牌）｜中（宿主标题）｜右（徽标+头像）——中列 1fr 使标题
-       * 光学居中且被截断时不挤两侧；toast-stack 与对话框为 fixed 脱流不占格。 */
+       * 光学居中且被截断时不挤两侧；toast-stack 与对话框为 fixed 脱流不占格。
+       * 显式单行（2026-12-25）：隐式 grid item（toast-stack / 四个 dialog）会把
+       * 行模板撑成 3 行，align-items:center 落在首行而非整栏——brand 实测偏上
+       * 4.7px。声明 rows 后所有 item 共占一行，fixed 元素脱流不受影响。 */
       display: grid;
       grid-template-columns: auto 1fr auto;
+      grid-template-rows: 1fr;
       align-items: center;
       height: 56px;
       padding: 0 calc(var(--cortex-space-2) + 4px);
@@ -48,9 +52,22 @@ export class AppBar extends LitElement {
       grid-column: 1;
       display: flex;
       align-items: center;
-      gap: var(--cortex-space-2);
+      gap: 10px;
       font-weight: 600;
       font-size: var(--cortex-fs-md);
+    }
+    /* 品牌字标（2026-12-25）：与拱门 mark 同色（--cortex-brand 随主题）、同风格
+       （几何无衬线 Montserrat 600 ≈ mark 的均匀实心笔画），字距略收呼应 mark
+       的紧凑比例；字号 16 介于 fs-md/fs-lg，与 22px mark 光学等重。 */
+    .brand .wordmark {
+      color: var(--cortex-brand);
+      font-family: "Optimistic VF", "Montserrat", "Helvetica Neue", Helvetica, Arial, "Noto Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      font-weight: 600;
+      font-size: 16px;
+      letter-spacing: -0.01em;
+      line-height: 1;
+      white-space: nowrap;
+      user-select: none;
     }
     /* 宿主标题（CONTEXT.md）：webview 内中央单行展示，超长省略号截断。
        桌面浏览器态复用本格展示「工作目录名@端口」（2026-10-26 用户决议：
@@ -100,10 +117,12 @@ export class AppBar extends LitElement {
       color: var(--cortex-fb-blue);
       margin: 0 0.3em;
     }
+    /* 品牌 mark：拱门（2026-12-25 换标，单色 1:1）。旧 app_icon 是带渐变的方形
+       插画，需要圆角裁切；新 mark 四周自带留白、无底板，不再裁切，尺寸略收
+       （24 → 22）与 fs-md 文字基线光学对齐。 */
     .brand .logo {
-      width: 28px; height: 28px;
-      border-radius: var(--cortex-radius-md);
-      overflow: hidden;
+      width: 22px; height: 22px;
+      color: var(--cortex-brand);
       display: inline-flex;
       align-items: center;
       justify-content: center;
@@ -200,6 +219,9 @@ export class AppBar extends LitElement {
          此规则作 SSR/竞态兜底。 */
       .watch-badge { display: none; }
       .theme-btn { display: none; }
+      /* 品牌字标在窄屏与绝对居中的工作目录标题相撞（56px 高顶栏容不下
+         左字标 + 中标题 + 右簇三件），只留 mark。 */
+      .brand .wordmark { display: none; }
     }
     .avatar-btn {
       display: inline-flex;
@@ -637,7 +659,7 @@ export class AppBar extends LitElement {
     return html`
       ${this._inWebview ? this._renderWebviewClose() : html`
         <div class="brand">
-          <span class="logo">${unsafeSVG(appLogoSvg)}</span>
+          <span class="logo">${unsafeSVG(appLogoSvg)}</span><span class="wordmark">Doclens</span>
         </div>
       `}
       ${this._inWebview && this._hostTitle

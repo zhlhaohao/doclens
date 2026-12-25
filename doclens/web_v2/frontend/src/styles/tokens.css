@@ -109,6 +109,7 @@
 
   /* ── 品牌与强调色 · 钴蓝（Cobalt）── */
   --cortex-primary: #0064e0;          /* 钴蓝：hero 提交按钮 + 强调色 */
+  --cortex-brand: #2f6150;            /* 品牌 mark（拱门）色：深松绿（2026-12-25 定），与 primary 钴蓝并列、互不替代 */
   --cortex-primary-hover: #0457cb;    /* primary-deep：按下/链接 active */
   --cortex-primary-2: #0091ff;        /* primary-soft 钴蓝 */
   --cortex-primary-soft: #e8f0fe;     /* 钴蓝浅底（~12% tint） */
@@ -197,6 +198,7 @@
   color-scheme: dark;
 
   --cortex-primary: #3c94f7;          /* 钴蓝浅阶（primary-400），深底对比优先 */
+  --cortex-brand: #8cc0a8;            /* 品牌 mark 深底反白阶（#2f6150 在 #161b22 上仅 ~2.3:1） */
   --cortex-primary-hover: #6daef9;    /* hover 反向提亮（深底上 hover 更亮） */
   --cortex-primary-2: #58a6ff;
   --cortex-primary-soft: #12233a;     /* 钴蓝暗底（浅 tint 的深底版） */
@@ -268,6 +270,7 @@
   color-scheme: light;
 
   --cortex-primary: #0064e0;          /* 原钴蓝（暖纸底上对比度足够） */
+  --cortex-brand: #2f6150;            /* 品牌 mark：原深松绿（米黄底上对比度足够） */
   --cortex-primary-hover: #0457cb;
   --cortex-primary-2: #0091ff;
   --cortex-primary-soft: #e7ecdf;
