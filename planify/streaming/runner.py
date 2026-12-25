@@ -75,6 +75,26 @@ _IDENTICAL_ROUNDS_LIMIT = 3
 # StreamingConfig.parallel_safe_tools 注入；主循环不得按具体业务工具名特判。
 _PARALLEL_SAFE_TOOLS = frozenset({"read_file", "grep", "glob"})
 
+
+def find_named_file(directory: Path, name: str):
+    """在目录里按大小写不敏感定位文件名，返回路径或 None。
+
+    精确大小写命中优先；否则取第一个 casefold 相同的常规文件。目录不存在
+    /不可读返回 None。目的：Windows 下 NTFS 天然不区分大小写，Linux/APFS
+    区分——不这样做同一份配置在 Linux 上会被静默忽略。
+    """
+    try:
+        exact = directory / name
+        if exact.is_file():
+            return exact
+        lowered = name.casefold()
+        for child in directory.iterdir():
+            if child.name.casefold() == lowered and child.is_file():
+                return child
+    except OSError:
+        return None
+    return None
+
 # 画图指引（2026-12-07）：头部注入，紧跟临时文件指引。两条出图路线——
 # 结构/关系图走 mermaid 围栏（宿主前端渲染成图，不落盘）；数据/统计图走
 # 脚本出 PNG 到会话临时目录，回答里用相对路径引用（宿主前端内联显示）。
@@ -577,12 +597,12 @@ class StreamingAgent:
         elif self.runtime and self.runtime.config.assets_dir:
             # 框架 legacy REPL 装配（RuntimeManager）显式指定 assets 目录时，
             # 只读该目录下的 AGENTS.md（doclens 官方装配根不传 assets_dir，不走此支）
-            agents_md_path = self.runtime.config.assets_dir / "AGENTS.md"
-            if agents_md_path.exists():
+            agents_md_path = find_named_file(self.runtime.config.assets_dir, "AGENTS.md")
+            if agents_md_path is not None:
                 agents_md_content = agents_md_path.read_text(encoding="utf-8")
         else:
-            global_agents_md = Path.home() / data_dirname() / "AGENTS.md"
-            if global_agents_md.exists():
+            global_agents_md = find_named_file(Path.home() / data_dirname(), "AGENTS.md")
+            if global_agents_md is not None:
                 agents_md_content = global_agents_md.read_text(encoding="utf-8")
 
         if agents_md_content:

@@ -5,6 +5,7 @@ StreamingAgent/Agent 的 system_prompt_extra 参数注入（宿主扩展点）�
 历史：这些内容曾硬编码在 planify/prompts.py 的 base prompt 中（边界入侵，
 见 docs/adr/0053-framework-host-injection.md），2026-09-02 迁回 doclens。
 """
+import os
 from pathlib import Path
 
 # 知识库根的用户指导文件（按序第一个命中即注入；CLAUDE.md 是 Claude Code
@@ -12,6 +13,28 @@ from pathlib import Path
 GUIDE_FILENAMES = ("CLAUDE.md", "AGENTS.md")
 # 防御性上限：防误放大文件灌爆 system prompt（8KB 常见，32KB 已很宽裕）
 GUIDE_MAX_CHARS = 32_000
+
+
+def find_guide_file(workdir, name: str):
+    """在目录里按大小写不敏感定位文件名（跨平台一致）。
+
+    Windows/NTFS 本身不区分大小写，但 Linux/APFS 区分——同一份知识库在
+    Linux 上 ``claude.md`` 会被 ``Path(name).is_file()`` 静默忽略。这里列
+    一次目录、按 ``casefold()`` 比对：精确大小写命中优先；否则取第一个
+    大小写变体。找不到返回 None。目录不可读视为不存在。
+    """
+    workdir = Path(workdir) if isinstance(workdir, (str, os.PathLike)) else workdir
+    try:
+        exact = workdir / name
+        if exact.is_file():
+            return exact
+        lowered = name.casefold()
+        for child in workdir.iterdir():
+            if child.name.casefold() == lowered and child.is_file():
+                return child
+    except OSError:
+        return None
+    return None
 
 KB_SYSTEM_PROMPT_EXTRA = """\
 # Knowledge base first
@@ -32,14 +55,15 @@ def kb_root_guidance(workdir) -> str:
     """知识库根用户指导文件 → system prompt 追加段（无文件返回空串）。
 
     按序读 {workdir}/CLAUDE.md → AGENTS.md，第一个存在且非空的注入全文
-    （超 32k 字符截断）。每次构造 agent 时重读——文件改动对下一轮对话
-    生效；文件不变则注入内容不变，不破坏 system 前缀缓存。
+    （超 32k 字符截断）。文件名大小写不敏感（见 find_guide_file）。每次
+    构造 agent 时重读——文件改动对下一轮对话生效；文件不变则注入内容
+    不变，不破坏 system 前缀缓存。
     """
     for name in GUIDE_FILENAMES:
-        path = Path(workdir) / name
+        path = find_guide_file(workdir, name)
+        if path is None:
+            continue
         try:
-            if not path.is_file():
-                continue
             text = path.read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
             continue
@@ -48,7 +72,7 @@ def kb_root_guidance(workdir) -> str:
         if len(text) > GUIDE_MAX_CHARS:
             text = text[:GUIDE_MAX_CHARS] + "\n\n…（超长已截断，完整内容可 read_file 读取）"
         return (
-            f"# Knowledge base guidance（来自知识库根的 {name}，自动注入）\n\n"
+            f"# Knowledge base guidance（来自知识库根的 {path.name}，自动注入）\n\n"
             f"{text}"
         )
     return ""

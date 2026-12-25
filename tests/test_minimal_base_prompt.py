@@ -204,3 +204,29 @@ def test_minimal_head_context_is_stable_across_rounds(tmp_path: Path):
     ctx_msgs = [m for m in history if CONTEXT_MARKER in str(m.get("content", ""))]
     assert len(ctx_msgs) == 1, "头部上下文被重复插入"
     assert n_after_r1 < len(history)
+
+
+# ---------- 4. 全局 AGENTS.md 定位：文件名大小写不敏感 ----------
+
+from planify.streaming.runner import find_named_file
+
+
+def testfind_named_file_exact_case_preferred(tmp_path: Path):
+    (tmp_path / "AGENTS.md").write_text("a", encoding="utf-8")
+    assert find_named_file(tmp_path, "AGENTS.md") == tmp_path / "AGENTS.md"
+
+
+def testfind_named_file_missing_dir_returns_none(tmp_path: Path):
+    assert find_named_file(tmp_path / "nope", "AGENTS.md") is None
+
+
+def testfind_named_file_lowercase_variant(tmp_path: Path):
+    """区分大小写的 FS 上 agents.md 也能命中；NTFS 上精确路径本就命中，同样通过。"""
+    (tmp_path / "agents.md").write_text("a", encoding="utf-8")
+    hit = find_named_file(tmp_path, "AGENTS.md")
+    assert hit is not None and hit.name.casefold() == "agents.md"
+
+
+def testfind_named_file_ignores_similar_names(tmp_path: Path):
+    (tmp_path / "AGENTS.md.bak").write_text("a", encoding="utf-8")
+    assert find_named_file(tmp_path, "AGENTS.md") is None
