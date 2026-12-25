@@ -24,6 +24,7 @@ _FIELDS = (
     "name", "kind",
     # 模型连接（llm|vision）
     "protocol", "base_url", "model_id", "api_key", "context_window", "max_tokens", "vision",
+    "thinking_depth",
     # 搜索调优（search）
     "max_results", "min_score_threshold", "max_span",
     "search_context_before", "search_context_after",
@@ -198,6 +199,11 @@ def update_preset(preset_id: str, updates: dict) -> dict:
 
         effective: dict = {}
         for k, v in updates.items():
+            if k == "thinking_depth" and v == "":
+                # 空串 = 清除档位（回到「未声明」）：显式删键，激活时不再覆盖全局。
+                # 必须先于 None 跳过判断——空串是真实意图而非「未改动」。
+                effective[k] = None
+                continue
             if v is None:
                 continue
             if k == "api_key" and v == PRESET_SECRET_MASK:
@@ -224,6 +230,8 @@ def update_preset(preset_id: str, updates: dict) -> dict:
         for p in data["presets"]:
             if p.get("id") == preset_id:
                 merged = {**p, **effective}
+                # None 值 = 清除字段（不落盘，避免 JSON 里残留 null）
+                merged = {k: v for k, v in merged.items() if v is not None}
                 new_presets.append(merged)
                 result = _mask(_project(merged))
             else:

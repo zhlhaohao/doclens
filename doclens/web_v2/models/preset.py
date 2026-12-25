@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 
 PresetKind = Literal["llm", "vision", "search", "translate"]
 PresetProtocol = Literal["anthropic", "openai_compat"]
+PresetThinkingDepth = Literal["auto", "off", "low", "medium", "high"]
 
 # 密钥脱敏占位（与 config_store.SECRET_MASK 同义，独立声明避免循环依赖）
 PRESET_SECRET_MASK = "***"
@@ -45,6 +46,12 @@ class PresetCreate(BaseModel):
         default=None,
         ge=1,
         description="LLM 单次输出最大 tokens（仅 kind=llm；可用探测接口二分实测）",
+    )
+    thinking_depth: Optional[PresetThinkingDepth] = Field(
+        default=None,
+        description="思考深度档位（仅 kind=llm）：auto/off/low/medium/high；"
+        "None = 预设未声明，激活时不覆盖全局 PLANIFY_THINKING_DEPTH；"
+        "有值则激活时物化覆盖全局（预设优先）",
     )
     # 搜索调优字段（kind=search）
     max_results: Optional[int] = Field(default=None, ge=1, le=500)
@@ -92,6 +99,8 @@ class PresetUpdate(BaseModel):
     context_window: Optional[int] = Field(default=None, ge=1)
     vision: Optional[bool] = None
     max_tokens: Optional[int] = Field(default=None, ge=1)
+    # 清除档位（回到「未声明」）由前端传空串 "" 表达；store 归一为删键
+    thinking_depth: Optional[PresetThinkingDepth | Literal[""]] = None
     # 搜索调优字段
     max_results: Optional[int] = Field(default=None, ge=1, le=500)
     min_score_threshold: Optional[float] = Field(default=None, ge=0, le=1)
@@ -132,6 +141,7 @@ class Preset(BaseModel):
     context_window: Optional[int] = None
     vision: Optional[bool] = None
     max_tokens: Optional[int] = None
+    thinking_depth: Optional[PresetThinkingDepth] = None
     # 搜索调优字段（search 有值；llm|vision 为 None）
     max_results: Optional[int] = None
     min_score_threshold: Optional[float] = None

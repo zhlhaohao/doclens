@@ -18,6 +18,7 @@ import {
   type Preset,
   type PresetKind,
   type PresetProtocol,
+  type PresetThinkingDepth,
   type QuotaResult,
 } from "../api/presets";
 import { ToastFlashMixin, apiErrMsg } from "../utils/section-mixins";
@@ -35,6 +36,7 @@ function emptyForm(kind: PresetKind): FormState {
     context_window: "",
     max_tokens: "",
     vision: "",
+    thinking_depth: "",
     translate_service: "google",
     translateEnvRows: [],
     lang_default_out: "zh",
@@ -52,6 +54,8 @@ interface FormState {
   max_tokens: string;
   /** 支持视觉（ADR-0034，仅 kind=llm）："" = 未声明（默认 false） */
   vision: "" | "true" | "false";
+  /** 思考深度（仅 kind=llm）："" = 未声明（激活时不覆盖全局设置） */
+  thinking_depth: "" | PresetThinkingDepth;
   /** 翻译服务（仅 kind=translate，ADR-0039）：vendor 引擎服务类 name */
   translate_service: string;
   /** 翻译服务环境变量（键值行，密钥编辑时脱敏为 ""） */
@@ -100,6 +104,15 @@ interface EditingState {
 const PROTOCOL_OPTIONS: { value: PresetProtocol; label: string }[] = [
   { value: "openai_compat", label: "OpenAI 兼容" },
   { value: "anthropic", label: "Anthropic" },
+];
+
+/** 思考深度档位（仅 kind=llm）："" = 未声明 = 激活时不覆盖全局设置。 */
+const THINKING_DEPTH_OPTIONS: { value: PresetThinkingDepth; label: string }[] = [
+  { value: "auto", label: "模型默认（不传参）" },
+  { value: "off", label: "不思考" },
+  { value: "low", label: "低" },
+  { value: "medium", label: "中" },
+  { value: "high", label: "高" },
 ];
 
 /**
@@ -391,6 +404,7 @@ export class ModelPresetsSection extends ToastFlashMixin(LitElement) {
         context_window: p.context_window ? String(p.context_window) : "",
         max_tokens: p.max_tokens ? String(p.max_tokens) : "",
         vision: p.vision === true ? "true" : p.vision === false ? "false" : "",
+        thinking_depth: p.thinking_depth ?? "",
         translate_service: p.translate_service ?? "google",
         translateEnvRows: Object.entries(p.translate_envs ?? {}).map(([key, value]) => ({
           key,
@@ -475,6 +489,8 @@ export class ModelPresetsSection extends ToastFlashMixin(LitElement) {
           api_key: f.api_key,
           context_window: f.kind === "llm" && f.context_window ? Number(f.context_window) : null,
           max_tokens: f.kind === "llm" && f.max_tokens ? Number(f.max_tokens) : null,
+          // 思考深度（仅 llm）：未声明 = null（后端存 None，激活时不覆盖全局）
+          thinking_depth: f.kind === "llm" && f.thinking_depth ? f.thinking_depth : null,
           // 视觉能力位（ADR-0034，仅 llm）：未声明 = null（后端默认 false 语义）
           vision: f.kind === "llm" ? (f.vision === "true" ? true : f.vision === "false" ? false : null) : null,
           translate_service: f.kind === "translate" ? f.translate_service : undefined,
@@ -493,6 +509,9 @@ export class ModelPresetsSection extends ToastFlashMixin(LitElement) {
           model_id: f.model_id.trim(),
           context_window: cw,
           max_tokens: mt,
+          // 思考深度（仅 llm）：有值 = 设档位；"" = 清除（回「未声明」，后端删键）。
+          // 非 llm 预设不传（vision/search 预设本就不该有该字段）。
+          ...(f.kind === "llm" ? { thinking_depth: f.thinking_depth } : {}),
           // 视觉能力位（ADR-0034，仅 llm）：显式传布尔（含 false）；未声明不传
           ...(f.kind === "llm" && f.vision !== ""
             ? { vision: f.vision === "true" }
@@ -722,6 +741,13 @@ export class ModelPresetsSection extends ToastFlashMixin(LitElement) {
             </div>
             ${this._probingVision ? html`<div class="probe-msg">发送合成图片实测中，约一次请求…</div>` : nothing}
           </div>
+          <div>
+            <div class="field-label">思考深度（留空=跟随全局设置；优先级高于设置页的思考深度）</div>
+            <select class="select" .value=${f.thinking_depth} @change=${(e: Event) => this._setField("thinking_depth", (e.target as HTMLSelectElement).value as "" | PresetThinkingDepth)}>
+              <option value="" ?selected=${f.thinking_depth === ""}>未声明（沿用全局设置）</option>
+              ${THINKING_DEPTH_OPTIONS.map((o) => html`<option value=${o.value} ?selected=${o.value === f.thinking_depth}>${o.label}</option>`)}
+            </select>
+          </div>
         ` : nothing}
         ${this._formError ? html`<div class="form-error">${this._formError}</div>` : nothing}
         <div class="form-actions">
@@ -819,7 +845,7 @@ export class ModelPresetsSection extends ToastFlashMixin(LitElement) {
   private _renderPresetMeta(p: Preset) {
     const quota = this._renderQuota(p);
     if (quota === nothing) {
-      return `${p.model_id || "（未设模型）"} · ${p.protocol}${p.context_window ? ` · ${p.context_window}k` : ""}${p.max_tokens ? ` · 输出≤${p.max_tokens}` : ""}${p.vision ? " · 视觉" : ""}`;
+      return `${p.model_id || "（未设模型）"} · ${p.protocol}${p.context_window ? ` · ${p.context_window}k` : ""}${p.max_tokens ? ` · 输出≤${p.max_tokens}` : ""}${p.vision ? " · 视觉" : ""}${p.thinking_depth ? ` · 思考 ${p.thinking_depth}` : ""}`;
     }
     return html`<span class="quota">${quota}</span>`;
   }

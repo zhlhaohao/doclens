@@ -4,6 +4,7 @@
 
 export type PresetKind = "llm" | "vision" | "search" | "translate";
 export type PresetProtocol = "anthropic" | "openai_compat";
+export type PresetThinkingDepth = "auto" | "off" | "low" | "medium" | "high";
 
 export interface Preset {
   id: string;
@@ -18,6 +19,8 @@ export interface Preset {
   /** 支持视觉（ADR-0034 视觉路由能力位，仅 kind=llm；未声明=不支持） */
   vision?: boolean | null;
   max_tokens?: number | null;
+  /** 思考深度（仅 kind=llm）：auto/off/low/medium/high；null = 未声明（激活时不覆盖全局） */
+  thinking_depth?: PresetThinkingDepth | null;
   // 搜索调优（search 有值；llm|vision 缺省）
   max_results?: number | null;
   min_score_threshold?: number | null;
@@ -78,6 +81,7 @@ export interface NewPresetInput {
   /** 支持视觉（ADR-0034，仅 kind=llm；null=未声明走后端默认 false） */
   vision?: boolean | null;
   max_tokens?: number | null;
+  thinking_depth?: PresetThinkingDepth | null;
   // 搜索调优（search）
   max_results?: number | null;
   min_score_threshold?: number | null;
@@ -106,10 +110,11 @@ export async function createPreset(input: NewPresetInput): Promise<Preset> {
   );
 }
 
-/** 更新预设：仅传改动的字段。api_key 不传=不改动，空串=清空。 */
+/** 更新预设：仅传改动的字段。api_key 不传=不改动，空串=清空；
+ *  thinking_depth 传空串 "" = 清除档位（回「未声明」）。 */
 export async function updatePreset(
   id: string,
-  updates: Partial<Omit<NewPresetInput, "kind">>,
+  updates: Partial<Omit<NewPresetInput, "kind">> & { thinking_depth?: PresetThinkingDepth | "" | null },
 ): Promise<Preset> {
   return handle<Preset>(
     await fetch(`/api/presets/${id}`, {

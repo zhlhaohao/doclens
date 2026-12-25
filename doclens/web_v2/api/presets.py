@@ -73,6 +73,11 @@ def materialize_preset(preset: dict) -> dict:
             updates["PLANIFY_CONTEXT_WINDOW"] = str(preset["context_window"])
         if preset.get("max_tokens"):
             updates["PLANIFY_MAX_TOKENS"] = str(preset["max_tokens"])
+        # 思考深度（预设优先于全局）：预设显式声明档位时物化覆盖
+        # PLANIFY_THINKING_DEPTH；未声明（None）不写——沿用全局设置页的值，
+        # 与 context_window / max_tokens 的「留空=不覆盖」语义一致。
+        if preset.get("thinking_depth"):
+            updates["PLANIFY_THINKING_DEPTH"] = str(preset["thinking_depth"])
         return updates
     if kind == "search":
         updates = {"CORTEX_ACTIVE_SEARCH_PRESET": name}

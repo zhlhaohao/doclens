@@ -60,7 +60,7 @@ GUI（FastAPI + uvicorn）与 MCP server 的网络监听。**改 host/port 需�
 | `PLANIFY_API_KEY` | 空 | API Key（**凭据，GET 接口脱敏返回**） | 同上 |
 | `PLANIFY_CONTEXT_WINDOW` | `200000` | LLM 上下文窗口（tokens）。**自动压缩阈值 = 该值 × 0.8** | `planify/context/compact.py` |
 | `PLANIFY_MAX_TOKENS` | `8000` | LLM 单次响应最大输出 tokens，主代理与子代理共用。模型支持更长输出（32k/64k）时建议调大，否则子代理摘要易截断 | `planify/streaming/runner.py`、`subagent/runner.py` |
-| `PLANIFY_THINKING_DEPTH` | `auto` | 思考深度档位：`auto`（不发思考参数，兼容一切端点）/ `off` / `low` / `medium` / `high`。OpenAI 端映射 `reasoning_effort`；Anthropic 端映射 `thinking{budget_tokens}` + `output_config{effort}`。**保存即热生效**（重建 Provider）。**端点支持差异大**：GLM 全档生效、auto≈high；Kimi 拒绝 off 且 auto 比 high 更深；MiniMax/DeepSeek 接受参数但不响应——实测矩阵见 [`docs/thinking-depth-matrix.md`](thinking-depth-matrix.md)（2026-12-16 快照） | `planify/core/llm/{anthropic,openai_compat}_provider.py` |
+| `PLANIFY_THINKING_DEPTH` | `auto` | 思考深度档位：`auto`（不发思考参数，兼容一切端点）/ `off` / `low` / `medium` / `high`。OpenAI 端映射 `reasoning_effort`；Anthropic 端映射 `thinking{budget_tokens}` + `output_config{effort}`。**保存即热生效**（重建 Provider）。**LLM 预设可声明同名 `thinking_depth` 字段，激活时物化覆盖本键（预设优先于全局）；预设未声明则沿用本键**。**端点支持差异大**：GLM 全档生效、auto≈high；Kimi 拒绝 off 且 auto 比 high 更深；MiniMax/DeepSeek 接受参数但不响应——实测矩阵见 [`docs/thinking-depth-matrix.md`](thinking-depth-matrix.md)（2026-12-16 快照） | `planify/core/llm/{anthropic,openai_compat}_provider.py`、`web_v2/api/presets.py` |
 | `CORTEX_LLM_VISION` | `false` | 当前对话 LLM 是否支持视觉（能力位，ADR-0034）。由 LLM 预设 activate 物化；false 时带图消息前端拦截引导切换 | `doclens/config.py`、前端 chat 视图 |
 | `CORTEX_CHAT_DISCONNECT_CONTINUE` | `true` | SSE 断开续跑（ADR-0028）：true = 消费端断开（关页/断网）后台继续跑完本轮并落库；false = 断开即停（省 token）。主动点停止不受影响 | `web_v2/chat_runner.py`、`api/chat.py` |
 
