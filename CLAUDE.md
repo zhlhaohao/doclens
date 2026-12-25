@@ -231,10 +231,12 @@ ADR 全文在 `docs/adr/`（`ADR-00xx`）。按包分组，编号后括号内为
 - 最小必要集 = 同名约定 + 表内命令 + `test_architecture.py`；全量与发版流程见 release 技能（必须 background_run 后台跑，bash 前台 120s 被掐）。
 - E2E fixtures 语料是断言的一部分——改语料须同步改 spec 断言。
 
-## 官网（site/）
+## 官网（独立仓库 doclens-site）
 
-- 官网源码在仓库根 `site/`（首页 `site/index.html`，子页 `site/<页>/index.html`），产物说明与发牌记录见 `BRIEF.md`。**`site/` 整目录不入库**（2026-12-23 起写在 `.gitignore`，历史提交可回溯；因此知识库也不索引它），只在本机保存、靠 `deploy-site.sh` 上线——换机器/clone 需另行同步。
+- **2026-12-22 起官网是独立仓库**：`../doclens-site`（与 1125-1 同级），有自己的 git 历史。首页 `index.html`，子页 `<页>/index.html`，kit 与图片共享在 `assets/`。**事实源 `BRIEF.md` 在那个仓库里**，改事实先改它。
+- 本仓库的 `site/` 已 .gitignore，仅作历史存档，不再维护。**`site/` 整目录不入库**（2026-12-23 起写在 `.gitignore`，历史提交可回溯；因此知识库也不索引它），只在本机保存、靠 `deploy-site.sh` 上线——换机器/clone 需另行同步。
 - 线上：`https://www.doclens.com.cn/doclens/`，腾讯云 nginx alias 到 `/home/lianghao/doclens_release/site`，ssh 密钥直连 `www.doclens.com.cn`。
+- `deploy-site.sh` 自动找 `../doclens-site`（找不到回退 `./site`），部署前跑站点地图校验（读新仓库的 BRIEF）。
 - **用户说「部署官网 / 上传官网」→ 跑 `./scripts/deploy-site.sh`**（打包 → 原子替换 → 留 3 份备份 → curl 校验三个 URL），不碰 nginx、不需要 sudo。`--dry-run` 只打包。**`scripts/` 不入库**（2026-12-23 起），脚本只在本机——换机器/clone 需另行同步。
 - 页面用 taste-site 技能建（brief → 页两阶段，验收由用户触发）。**改任何页面前先读 `BRIEF.md` 的「建站规则」节（A 站点地图 / B 页面形态与布局 / C 示意图 / D 验收）和下游说明**——规则由用户逐条确认，与 kit 的整屏节奏冲突时规则优先。
 - 涉及真实界面的示意图：先 `inspect_image` 读原图，再生成，再核对（规则 13）。

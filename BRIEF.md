@@ -47,7 +47,7 @@ page_tree_source: README.md 顶层章节，取面向用户的三章 + 安装（2
 - 主操作：View on GitHub —— 指向 https://github.com/zhlhaohao/doclens
 - 客户自有颜色：待定，由下游发牌
 - 素材清单：logo `doclens/web_v2/static/assets/app_icon.svg`；截图 **17 张，`docs/site-assets/screenshots/`，含桌面主界面 / 文件管理 / AI 编码 / 手机端四组**——其中四组真实截图 11 张：桌面主界面 P4、文件管理 P5、AI 编码 P6 各 1 张 1600×1000；手机端 8 张 828×1792 竖版（P7 助手首页 + 会话聚焦 / P8 会话信息 + 模型配置 / P9 技能管理 + MCP 连接 / P10 文件管理 + 深色预览）；其余 **示意图 6 张**（文件名带「示意 / 示例」，1600×1000 或 1600×600，slides-gen 用即梦生成的插画，非真实 UI：P13 全端可用 / P16 模型随插随换 / P23 slides-gen 产物流程 / P24 内置代码工作台 / P26 知识库取材 / P28 AI 配图示例）。示意图**不得冒充产品界面**（taste-skill `photos.md` 禁 AI 图当 UI），只能放「概念示意」位或不放。桌面截图 1600 宽：够 `app-frame` 1x，retina 2x 要 2880 会糊——hero 大图位放 P4 时 gate 的 `photo-upscale` 可能拦，拦了就降到 screenshot strip（卡片小图够用）。演讲稿主题色 `#1B4F8A` 蓝 + `#E8622D` 橙（仅登记，不是品牌色决定）；安装镜像链接 3 个（Git / PowerShell 7 / Python 3.13）——**README 原文的域名是 `www.doclens.com.cn/doclens_download/files/`，不是 doclens.art（材料写的是 doclens.art，页面以 README 为准）**
-- 站点目录：全部产物在仓库根的 `site/` 下（首页 `site/index.html`，子页 `site/<页>/index.html`），kit 副本在 `site/assets/`，子页各自拷一份
+- 站点目录：**2026-12-22 起官网独立为 `../doclens-site` 仓库**（与 1125-1 同级）；首页 `index.html`，子页 `<页>/index.html`，kit 与全部图片共享在 `assets/`（子页引用 `../assets/…`）。**BRIEF.md 以那个仓库里的为准**，本仓库这份是历史副本
 - **首页是总入口**：首页只负责跳转，不展开任何子页的内容；子页的 logo 与页脚「首页」回指 `../index.html`。
 - **建站规则见下节「建站规则」**（2026-12-21 定，全站适用；站点地图、首页形态、示意图、段落高度、布局都在那里，本节不重复）
 
