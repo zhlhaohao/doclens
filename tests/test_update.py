@@ -294,6 +294,9 @@ def test_graceful_stop_kill_loop_skips_self_and_parent(monkeypatch):
         def is_running(self):
             return True
 
+        def cwd(self):
+            return ""
+
         def children(self, recursive=False):
             # 把 agent 自己伪装成 GUI 的子进程（真实父子关系）
             return [_Proc(me_pid)] if self.pid == 9999 else []
@@ -303,6 +306,7 @@ def test_graceful_stop_kill_loop_skips_self_and_parent(monkeypatch):
 
     class _FakePsutil:
         NoSuchProcess = type("NoSuchProcess", (Exception,), {})
+        AccessDenied = type("AccessDenied", (Exception,), {})
         Error = Exception
         CONN_LISTEN = "LISTEN"
 
@@ -556,6 +560,116 @@ def test_port_from_argv():
     assert ua._port_from_argv(["py", "--port=8000"]) == 8000
     assert ua._port_from_argv(["py", "gui"]) is None
     assert ua._port_from_argv(None) is None
+
+
+def test_workdir_from_argv():
+    assert ua._workdir_from_argv(["py", "-C", "D:/a"]) == "D:/a"
+    assert ua._workdir_from_argv(["py", "--workdir", "D:/b"]) == "D:/b"
+    assert ua._workdir_from_argv(["py", "--workdir=D:/c"]) == "D:/c"
+    assert ua._workdir_from_argv(["py", "gui"]) == ""
+    assert ua._workdir_from_argv(None) == ""
+
+
+def test_graceful_stop_no_prepare_falls_back_to_cwd_then_argv(monkeypatch):
+    """2026-12-25 真机：8001 实例没应答 prepare → workdir 被塞成空串 → 重启落到更新器的
+    cwd ~/.doclens。没应答时 workdir 必须兜底：进程 cwd → cmdline -C → 空。"""
+    import os
+    import sys
+
+    class _NoSuch(Exception):
+        pass
+
+    class _P:
+        def __init__(self, cwd="D:/from-cwd"):
+            self._cwd = cwd
+
+        def cwd(self):
+            if self._cwd is None:
+                raise _NoSuch()
+            return self._cwd
+
+        def is_running(self):
+            return False
+
+    class _FakePsutil:
+        NoSuchProcess = _NoSuch
+        AccessDenied = type("AccessDenied", (Exception,), {})
+        Error = Exception
+        CONN_LISTEN = "LISTEN"
+        cwd_override: str | None = "D:/from-cwd"
+
+        @staticmethod
+        def Process(pid):
+            return _P(_FakePsutil.cwd_override)
+
+        @staticmethod
+        def pid_exists(pid):
+            return False
+
+        @staticmethod
+        def wait_procs(procs, timeout=None):
+            return ([], [])
+
+    monkeypatch.setitem(sys.modules, "psutil", _FakePsutil)
+    monkeypatch.setattr(ua, "_probe_prepare", lambda port, token: None)
+    monkeypatch.setattr(ua.time, "sleep", lambda s: None)
+    me, parent = os.getpid(), os.getppid()
+    insts = [
+        {"pid": 101, "kind": "gui", "argv": ["py", "-m", "doclens", "gui", "--port", "8001"]},
+        {"pid": 102, "kind": "gui", "argv": ["py", "-m", "doclens", "gui", "--port", "8002", "-C", "D:/from-argv"]},
+    ]
+    out = ua.graceful_stop(insts, token="t", known={101: 8001, 102: 8002})
+    by = {c["pid"]: c["workdir"] for c in out}
+    assert by[101] == "D:/from-cwd", "优先进程 cwd"
+    assert by[102] == "D:/from-cwd", "cwd 可用时优先于 argv"
+    # cwd 拿不到 → argv 的 -C
+    _FakePsutil.cwd_override = None
+    out = ua.graceful_stop(insts, token="t", known={102: 8002})
+    assert {c["pid"]: c["workdir"] for c in out}[102] == "D:/from-argv"
+    assert me not in {c["pid"] for c in out} and parent not in {c["pid"] for c in out}
+
+
+def test_launch_cmd_never_passes_empty_workdir():
+    """空 workdir → 不传 -C（读 CORTEX_WORKDIR 配置），绝不能传空串。"""
+    import sys
+    cmd = ua.launch_cmd_for({"argv": [], "port": 8001, "workdir": ""})
+    assert "-C" not in cmd
+    assert cmd == [sys.executable, "-m", "doclens", "gui", "--port", "8001"]
+
+
+def test_launch_cmd_overrides_mismatched_argv_workdir():
+    """自报 workdir 是运行时真实 search_path；argv 里的 -C 不一致时以自报为准。"""
+    import sys
+    base = [sys.executable, "-m", "doclens", "gui", "--port", "8001"]
+    cmd = ua.launch_cmd_for({"argv": base + ["-C", "D:/wrong"], "port": 8001, "workdir": "D:/right"})
+    assert cmd == base + ["-C", "D:/right"]
+    cmd = ua.launch_cmd_for({"argv": base + ["--workdir=D:/wrong"], "port": 8001, "workdir": "D:/right"})
+    assert cmd == base + ["-C", "D:/right"], "--port 不能被误删"
+    cmd = ua.launch_cmd_for({"argv": base + ["-C", "D:/right"], "port": 8001, "workdir": "D:/right"})
+    assert cmd == base + ["-C", "D:/right"], "一致时原样保留"
+    # 自报为空 → 保留 argv 的 -C
+    cmd = ua.launch_cmd_for({"argv": base + ["-C", "D:/argv"], "port": 8001, "workdir": ""})
+    assert cmd == base + ["-C", "D:/argv"]
+
+
+def test_relaunch_sets_cwd_to_workdir(monkeypatch, tmp_path):
+    """子进程 cwd = 实例工作目录，不继承更新器的 ~/.doclens。"""
+    import subprocess
+    import sys
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(ua, "relaunch_plan", lambda: "self")
+    seen = {}
+    monkeypatch.setattr(ua.subprocess, "Popen", lambda cmd, **kw: seen.update(kw=kw, cmd=cmd))
+    wd = tmp_path / "kb"
+    wd.mkdir()
+    ua.relaunch([{"pid": 1, "port": 8001, "workdir": str(wd), "argv": []}])
+    assert seen["kw"]["cwd"] == str(wd)
+    assert seen["cmd"][-2:] == ["-C", str(wd)]
+    # workdir 不存在 → 不传 cwd（避免 Popen 直接报错），-C 仍带上让 doclens 自己处理
+    ua.relaunch([{"pid": 1, "port": 8002, "workdir": "Z:/nope", "argv": []}])
+    assert "cwd" not in seen["kw"]
+    assert "stdin" not in seen["kw"]
+    assert seen["kw"]["creationflags"] & subprocess.CREATE_NEW_CONSOLE
 
 
 @pytest.mark.parametrize("env,exists,plan", [

@@ -136,6 +136,20 @@ dev40→dev41 自更新成功（51 秒装上、relaunch 正确），但新开的
 
 `dev` 判定在 app-bar 挂载时单独探一次 `/api/health`（拿不到按开发态 = 不查：**宁可漏提醒不骚扰**）。
 
+### 15. 真机：非发起实例重启后工作目录落到 ~/.doclens（2026-12-25）
+
+双实例升级（8000 / 8001 两个工作目录），发起实例正确回到原目录，另一个实例（8001）没应答 prepare → 重启后工作目录成了 `~/.doclens`。日志：`instance pid=6592 did not answer prepare (port=8001)` → `relaunch: … gui --port 8001`（**没有 -C**）。
+
+两个根因叠加：① `graceful_stop` 对没应答的实例塞 `workdir=""`，`launch_cmd_for` 见空就不传 `-C`；② 更新器的 cwd 是 `~/.doclens`（`spawn_agent` 用 `cwd=state_dir()` 拉起），子进程继承它，而 doclens 没有 `-C` 时按「当前目录」当工作目录。
+
+修正（三级兜底 + 两道保险）：
+- 没应答 prepare 时 workdir 兜底：**进程 cwd**（psutil，doclens 启动即 `chdir(workdir)` 所以 cwd 就是工作目录）→ **cmdline 的 `-C`/`--workdir`** → 空。
+- `relaunch` 的 `Popen` 显式传 `cwd=workdir`（目录存在时），不再继承更新器 cwd；空 workdir 不传 `-C`（读 `CORTEX_WORKDIR` 配置），**绝不传空串**。
+- `launch_cmd_for`：argv 里的 `-C` 与实例自报 workdir 不一致时**以自报为准**（自报 = 运行时真实 `search_path`；argv 可能是启动器占位或上次错落的值）；`_strip_workdir_args` 剥离时保留其余参数（`--port` 不被误删）。
+- `_probe_prepare` 失败时记 HTTP 状态码 / 异常类型——「did not answer」太笼统，排查时无从判断是 token 不对还是进程卡死。
+
+**未解之谜**：8001 为什么没应答 prepare 没有定论（它是 dev42 代码、端点存在、token 同一份状态文件）。可能：它当时的工作目录已是 `~/.doclens`（上一次升级的受害者）导致 `_installed_only` 或索引异常，或 prepare 的 token 校验时序（状态文件刚写、另一实例读到旧 token）。现在有状态码日志，下次复现可直接定位。
+
 ## 否决方案
 
 - **GUI 进程内 `subprocess.run(pip)` 后 `os.execv` 自替换**：Windows 文件锁 → 半升级；`os.execv` 在 Windows 语义不完整；没有父进程负责重启。

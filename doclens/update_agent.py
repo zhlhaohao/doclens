@@ -179,7 +179,11 @@ def discover_instances() -> list[dict]:
 # ---------------------------------------------------------------------------
 
 def _probe_prepare(port: int, token: str, timeout: float = 3.0) -> dict | None:
-    """向实例发 prepare；返回其自报的 {port, workdir, busy}，无响应返回 None。"""
+    """向实例发 prepare；返回其自报的 {port, workdir, busy}，无响应返回 None。
+
+    失败原因记日志（HTTP 状态码 / 连接拒绝）——「did not answer」太笼统，
+    2026-12-25 排查 8001 实例没应答时无从判断是 token 不对还是进程卡死。
+    """
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}/api/update/prepare",
         data=json.dumps({"token": token}).encode("utf-8"),
@@ -189,8 +193,39 @@ def _probe_prepare(port: int, token: str, timeout: float = 3.0) -> dict | None:
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.load(resp)
-    except (urllib.error.URLError, OSError, ValueError):
+    except urllib.error.HTTPError as e:
+        _log(f"prepare → port {port}: HTTP {e.code} ({e.reason})")
         return None
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        _log(f"prepare → port {port}: {type(e).__name__}: {e}")
+        return None
+
+
+def _workdir_of_pid(pid: int) -> str:
+    """进程 cwd（psutil）——实例没应答 prepare 时的 workdir 兜底。
+
+    注意 doclens 启动时 ``os.chdir(workdir)``（cortex_cli），所以 GUI 进程的 cwd
+    **就是**它的工作目录；但用 distlib 启动器起的形态下 cwd 是启动器 cwd，与 -C
+    目标一致（启动器也 chdir 过）。拿不到返回空串。
+    """
+    import psutil
+
+    try:
+        return psutil.Process(pid).cwd() or ""
+    except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.Error):
+        return ""
+
+
+def _workdir_from_argv(argv) -> str:
+    """从进程 cmdline 取 ``-C <dir>`` / ``--workdir <dir>``（第二兜底）。"""
+    if not isinstance(argv, list):
+        return ""
+    for i, a in enumerate(argv):
+        if a in ("-C", "--workdir") and i + 1 < len(argv) and isinstance(argv[i + 1], str):
+            return argv[i + 1]
+        if isinstance(a, str) and a.startswith("--workdir="):
+            return a[len("--workdir="):]
+    return ""
 
 
 def _list_ports_of_pid(pid: int) -> list[int]:
@@ -240,9 +275,14 @@ def graceful_stop(instances: list[dict], *, token: str, known: dict[int, int]) -
                               "workdir": info.get("workdir", ""),
                               "argv": info.get("argv") or inst.get("argv") or []})
         else:
-            _log(f"instance pid={pid} did not answer prepare (port={port}) — will force kill")
-            # 没应答也要能重启：用 discover 时的 argv + 已知端口
-            collected.append({"pid": pid, "port": int(port or 0), "workdir": "",
+            # 没应答也要能重启：workdir 三级兜底——进程 cwd → cmdline 的 -C → 空。
+            # 空 workdir 时 launch_cmd_for 不传 -C（让它读 CORTEX_WORKDIR 配置），
+            # **绝不能**传空串：更新器的 cwd 是 ~/.doclens，空 -C 会让实例错落到那里
+            # （2026-12-25 真机：8001 实例没应答 → 重启到 ~/.doclens）。
+            wd = _workdir_of_pid(pid) or _workdir_from_argv(inst.get("argv"))
+            _log(f"instance pid={pid} did not answer prepare (port={port}) — will force kill; "
+                 f"fallback workdir={wd!r}")
+            collected.append({"pid": pid, "port": int(port or 0), "workdir": wd,
                               "argv": inst.get("argv") or []})
 
     # 等全部 GUI 退出（prepare 后实例自行 should_exit → uvicorn 收尾）
@@ -462,6 +502,12 @@ def relaunch(collected: list[dict]) -> str:
         return plan
     for inst in collected:
         cmd = launch_cmd_for(inst)
+        # 子进程 cwd = 实例工作目录：doclens 启动会 chdir(-C 目标)，但启动前那几步
+        # （读 local .env、日志落点）已用到 cwd——不能让它继承更新器的 ~/.doclens
+        cwd = inst.get("workdir") or None
+        if cwd and not os.path.isdir(cwd):
+            _log(f"relaunch: workdir {cwd!r} 不存在，回退更新器 cwd")
+            cwd = None
         if sys.platform == "win32":
             # 新控制台窗口：只给 CREATE_NEW_CONSOLE（与 DETACHED_PROCESS 互斥，叠加报
             # WinError 87——dev35 真机）。新进程自带控制台 → 有窗口、可 Ctrl+C。
@@ -473,12 +519,31 @@ def relaunch(collected: list[dict]) -> str:
         else:
             # Linux/macOS：新会话脱离本进程；SIGHUP 不再波及（等价 nohup）
             kwargs = {"stdin": subprocess.DEVNULL, "start_new_session": True}
-        _log("relaunch: " + " ".join(shlex.quote(c) for c in cmd))
+        if cwd:
+            kwargs["cwd"] = cwd
+        _log("relaunch: " + " ".join(shlex.quote(c) for c in cmd) + (f"  (cwd={cwd})" if cwd else ""))
         try:
             subprocess.Popen(cmd, **kwargs)
         except OSError as e:
             _log(f"relaunch failed: {e}")
     return plan
+
+
+def _strip_workdir_args(cmd: list[str]) -> list[str]:
+    """去掉命令行里的 ``-C X`` / ``--workdir X`` / ``--workdir=X``，其余参数原样保留。"""
+    out: list[str] = []
+    skip_next = False
+    for a in cmd:
+        if skip_next:
+            skip_next = False
+            continue
+        if a in ("-C", "--workdir"):
+            skip_next = True
+            continue
+        if a.startswith("--workdir="):
+            continue
+        out.append(a)
+    return out
 
 
 def launch_cmd_for(inst: dict) -> list[str]:
@@ -491,6 +556,7 @@ def launch_cmd_for(inst: dict) -> list[str]:
     ``python -m doclens`` 没有子命令 → WinError 87。
     """
     argv = inst.get("argv")
+    wd = inst.get("workdir") or ""
     if isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv):
         head = os.path.basename(argv[0]).lower()
         if head in ("python", "python.exe", "python3") or head.startswith("python3."):
@@ -500,12 +566,17 @@ def launch_cmd_for(inst: dict) -> list[str]:
         else:
             cmd = [sys.executable, "-m", "doclens", *argv[1:]]
         if "gui" in cmd:
+            # argv 里的 -C 与实例自报的 workdir 不一致时以自报为准（自报 = 运行时真实
+            # search_path；argv 可能是启动器占位或上次错落的值）
+            argv_wd = _workdir_from_argv(cmd)
+            if wd and argv_wd and os.path.normcase(os.path.abspath(argv_wd)) != os.path.normcase(os.path.abspath(wd)):
+                cmd = _strip_workdir_args(cmd) + ["-C", wd]
             return cmd
         # argv 里没有 gui 子命令（distlib 启动器形态 sys.argv 只有启动器一项）：
         # 不可信，整个丢掉按 port/workdir 重组
     cmd = [sys.executable, "-m", "doclens", "gui", "--port", str(inst.get("port") or 0)]
-    if inst.get("workdir"):
-        cmd += ["-C", inst["workdir"]]
+    if wd:
+        cmd += ["-C", wd]
     return cmd
 
 
