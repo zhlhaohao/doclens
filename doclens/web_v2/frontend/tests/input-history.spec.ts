@@ -103,7 +103,7 @@ describe("<chat-view> 输入历史 ↑/↓ 回溯", () => {
     expect(ib.value).toBe("第三个问题");
   });
 
-  it("② 历史会话：↓ 翻到底恢复未发送草稿", async () => {
+  it("② 有草稿时 ↑ 不接管；清空后进历史，↓ 翻到底恢复草稿", async () => {
     actions.setChatState({
       state: "focus",
       currentSession: {
@@ -120,17 +120,23 @@ describe("<chat-view> 输入历史 ↑/↓ 回溯", () => {
     const el = await fixture(html`<chat-view></chat-view>`) as ChatView;
     const ib = await inputBoxOf(el);
 
-    // 先起草稿
+    // 有草稿时 ↑ 不接管（让给原生光标移动），内容不被历史覆盖
     ib.value = "草稿";
     ib.dispatchEvent(new CustomEvent("input-change", { detail: { value: "草稿" } }));
     await ib.updateComplete;
+    await press(ib, "ArrowUp");
+    expect(ib.value).toBe("草稿");
 
+    // 清空后 ↑ 进入历史
+    ib.value = "";
+    ib.dispatchEvent(new CustomEvent("input-change", { detail: { value: "" } }));
+    await ib.updateComplete;
     await press(ib, "ArrowUp");
     expect(ib.value).toBe("旧问题");
 
-    // ↓ 翻出历史 → 恢复草稿
+    // ↓ 翻出历史 → 恢复的应是进入历史前的空草稿（而非更早的"草稿"）
     await press(ib, "ArrowDown");
-    expect(ib.value).toBe("草稿");
+    expect(ib.value).toBe("");
   });
 
   it("③ 本会话新发的问题立即进入历史列表（↑ 可回溯）", async () => {

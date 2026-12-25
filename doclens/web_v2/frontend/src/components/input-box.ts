@@ -363,7 +363,8 @@ export class InputBox extends LitElement {
 
   /** 输入历史（chat 专属）：非 null 时启用 ↑/↓ 历史回溯——列表由宿主注入
    *  （chat-view 给当前会话里的用户消息），故打开任意历史会话都能回溯。
-   *  ↑ 向上翻阅（multiline 仅当光标在首行时接管，否则保持原生换行移动），
+   *  ↑ 向上翻阅（仅当输入为空或已在历史浏览态时接管；multiline 仅当光标在首行时接管，
+   *  否则保持原生换行移动），
    *  ↓ 向下翻阅，翻到底恢复未发送草稿。null = 关闭（search/diary 等）。 */
   @property({ attribute: false }) historyItems: string[] | null = null;
 
@@ -511,7 +512,11 @@ export class InputBox extends LitElement {
         !this.value.slice(0, this.inputEl?.selectionStart ?? 0).includes("\n");
       const caretAtBottom = !this.multiline ||
         !this.value.slice(this.inputEl?.selectionEnd ?? 0).includes("\n");
-      if (e.key === "ArrowUp" && caretAtTop && this.historyItems.length > 0) {
+      // ↑ 只在「输入为空」或「已在历史浏览态」时接管；输入框有自编草稿时让给原生光标移动，
+      // 避免误覆盖正在编辑的内容（↓ 仍可在历史态内向下翻）。
+      const canGoUp =
+        this.trimmed === "" || this._histIndex !== -1;
+      if (e.key === "ArrowUp" && caretAtTop && canGoUp && this.historyItems.length > 0) {
         e.preventDefault();
         this._navigateHistory(-1);
         return;
