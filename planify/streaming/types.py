@@ -293,6 +293,7 @@ class EventEmitter(Protocol):
         round_elapsed_sec: Optional[float] = None,
         model: Optional[str] = None,
         model_label: Optional[str] = None,
+        thinking_depth: Optional[str] = None,
     ) -> None:
         """发射生成进度心跳（长思考/长生成期间的存活信号）。
 
@@ -318,6 +319,8 @@ class EventEmitter(Protocol):
                 激活预设名）
             model_label: model 对应的用户可见名（预设名 / 兜底候选 label），
                 宿主优先展示；缺省不携带（宿主退回 model）
+            thinking_depth: 本次调用 Provider 的思考深度档位（2026-12-25：
+                auto/off/low/medium/high），宿主据此在模型名后展示深度
         """
         data: Dict[str, Any] = {
             "tokens": int(tokens),
@@ -332,6 +335,8 @@ class EventEmitter(Protocol):
             data["model"] = str(model)
         if model_label:
             data["model_label"] = str(model_label)
+        if thinking_depth:
+            data["thinking_depth"] = str(thinking_depth)
         await self.emit(
             StreamEvent(event_type=StreamEventType.PROGRESS, data=data)
         )

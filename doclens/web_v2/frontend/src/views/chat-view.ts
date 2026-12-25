@@ -93,7 +93,7 @@ export function applyStreamEvent(messages: ChatMessage[], ev: ChatStreamEvent): 
     return [...head, { ...last, progress: {
       tokens: ev.tokens, elapsed_sec: ev.elapsed_sec, phase: ev.phase,
       round_tokens: ev.round_tokens, round_elapsed_sec: ev.round_elapsed_sec,
-      model: ev.model, model_label: ev.model_label,
+      model: ev.model, model_label: ev.model_label, thinking_depth: ev.thinking_depth,
     } }];
   }
   if (ev.type === "tool_call") {
@@ -2201,6 +2201,7 @@ export class ChatView extends LitElement {
           <chat-stream
             .nodes=${mergeTimeline(this._rewindDividers, s.messages, this._reviews, this._result)}
             .modelName=${store.getState().status?.model_name ?? null}
+            .thinkingDepth=${store.getState().status?.thinking_depth ?? null}
             ?rewindDisabled=${s.streaming}
             ?generating=${s.streaming}
             ?recovering=${this._genPollTimer !== undefined}

@@ -19,6 +19,7 @@ export interface UsagePayload {
 export type ProgressEvent = {
   type: "progress"; tokens: number; elapsed_sec: number; phase: "generating" | "thinking";
   round_tokens?: number; round_elapsed_sec?: number; model?: string; model_label?: string;
+  thinking_depth?: string;
 };
 
 export type ChatStreamEvent =
@@ -217,6 +218,7 @@ export async function* chatStream(
         // 实际调用模型（2026-12-23）：兜底切换后与激活预设不同，有则透传
         if (typeof d.model === "string" && d.model) p.model = d.model;
         if (typeof d.model_label === "string" && d.model_label) p.model_label = d.model_label;
+        if (typeof d.thinking_depth === "string" && d.thinking_depth) p.thinking_depth = d.thinking_depth;
         yield p;
       }
     } else if (ev.event === "done") {

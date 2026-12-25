@@ -63,6 +63,8 @@ def _status_payload(idx: IndexManager | None) -> dict:
         # 展示名（前端「{model} 思考中」等）：优先激活 LLM 预设名（可读），
         # 未激活预设时回退裸 model id。两者都空时不展示模型名前缀。
         "model_name": cfg.active_llm_preset or cfg.planify_model_id or "",
+        # 当前全局思考深度档位（占位行括号文案的兜底：progress 心跳前 3s 未到时用）
+        "thinking_depth": getattr(cfg, "planify_thinking_depth", "") or "auto",
         # 对话 LLM 视觉能力位（ADR-0034 视觉路由）：false 时前端拦截带图
         # 消息并引导切换模型
         "llm_vision": bool(getattr(cfg, "llm_vision", False)),

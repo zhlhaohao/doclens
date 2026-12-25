@@ -84,7 +84,7 @@ export interface ChatMessage {
   progress?: {
     tokens: number; elapsed_sec: number; phase: "generating" | "thinking";
     round_tokens?: number; round_elapsed_sec?: number;
-    model?: string; model_label?: string;
+    model?: string; model_label?: string; thinking_depth?: string;
   };
   /** 对话图片（ADR-0034）：user 消息的 images 平级数组（后端 payload 原样），
    *  渲染为气泡内缩略图行；无图消息无此字段（旧数据零兼容负担）。 */
@@ -239,6 +239,8 @@ export interface SystemStatus {
   file_types: Record<string, number>;
   /** 当前 AI 模型展示名（后端优先取激活 LLM 预设名，回退 CortexConfig.planify_model_id）。空字符串表示未配置。 */
   model_name?: string;
+  /** 全局思考深度档位（auto/off/low/medium/high）：占位行模型括号文案的兜底。 */
+  thinking_depth?: string;
   /** 对话 LLM 视觉能力位（ADR-0034）：false 时前端拦截带图消息并引导切换模型。 */
   llm_vision?: boolean;
   watcher?: WatcherStatus | null;

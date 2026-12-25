@@ -358,6 +358,10 @@ class ChatEventEmitter(EventEmitter):
                         str(event.data["model_label"])
                         if event.data.get("model_label") else None
                     ),
+                    thinking_depth=(
+                        str(event.data["thinking_depth"])
+                        if event.data.get("thinking_depth") else None
+                    ),
                 )
             )
 

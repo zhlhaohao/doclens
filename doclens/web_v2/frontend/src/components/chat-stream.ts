@@ -265,6 +265,8 @@ export class ChatStream extends LitElement {
   /** 当前 AI 模型展示名（来自 store.getState().status?.model_name：预设名优先，回退 model id）。
    *  传 null/空串 → 思考中仅显示「思考中...」，不展示模型前缀。 */
   @property({ attribute: false }) modelName: string | null = null;
+  /** 全局思考深度档位（来自 store.status.thinking_depth）：透传给 chat-message 作占位行括号兜底。 */
+  @property({ attribute: false }) thinkingDepth: string | null = null;
   /** 流式期间禁用回退钮（重问不受影响）。 */
   @property({ type: Boolean }) rewindDisabled = false;
   /** 插话在途（ADR-0048）：透传给末条消息 trace 的按钮提示态。 */
@@ -651,7 +653,7 @@ export class ChatStream extends LitElement {
       // generating 只给末条（流式占位 / 恢复态占位）——历史消息的 trace
       // 不亮插话按钮（它们不是当前回合）
       const isLast = this.nodes[this.nodes.length - 1] === node;
-      return html`<chat-message role=${node.message.role} .message=${node.message} .modelName=${this.modelName} .rewindDisabled=${this.rewindDisabled} .traceExpandOverride=${this._expandOverride} .interjectPending=${this.interjectPending} .generating=${this.generating && isLast} .recovering=${this.recovering && isLast} .assignmentStopping=${this.assignmentStopping}></chat-message>`;
+      return html`<chat-message role=${node.message.role} .message=${node.message} .modelName=${this.modelName} .thinkingDepth=${this.thinkingDepth} .rewindDisabled=${this.rewindDisabled} .traceExpandOverride=${this._expandOverride} .interjectPending=${this.interjectPending} .generating=${this.generating && isLast} .recovering=${this.recovering && isLast} .assignmentStopping=${this.assignmentStopping}></chat-message>`;
     }
     if (node.type === "review") {
       // 评审卡（数字员工）：返工/预检/修复指令折叠在卡内，不作为独立气泡

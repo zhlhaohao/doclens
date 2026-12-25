@@ -413,3 +413,72 @@ def test_runner_round_accumulators_reset_per_run():
     # _astream_once 的 finally 把本次字符数并入回合基线
     once_src = inspect.getsource(runner_mod.StreamingAgent._astream_once)
     assert "self._round_progress_chars += progress_ticker.chars" in once_src
+
+
+# ---- thinking_depth（2026-12-25）：占位行模型 label 后拼（高思考/中思考/低思考/无思考/默认）----
+
+
+def test_thinking_depth_ticker_and_emit_chain():
+    """ticker → emit_progress → SSE progress_event → ChatEventEmitter 全链透传；缺省不出键。"""
+    from planify.streaming.runner import ProgressTicker as PT
+
+    cap = _CaptureEmitter()
+
+    async def go():
+        t = PT(cap, interval=0.0, model="m1", model_label="GLM 主模型", thinking_depth="high")
+        await t.feed(4000)
+        t2 = PT(cap, interval=0.0, model="m1", model_label="GLM 主模型", thinking_depth="")
+        await t2.feed(4000)
+
+    asyncio.run(go())
+    assert cap.events[0].data["thinking_depth"] == "high"
+    assert "thinking_depth" not in cap.events[1].data
+
+    # progress_event（SSE 构造）：有则带，None/空串不带
+    ev = progress_event(tokens=10, elapsed_sec=1.0, thinking_depth="off")
+    assert ev["thinking_depth"] == "off"
+    assert "thinking_depth" not in progress_event(tokens=10, elapsed_sec=1.0, thinking_depth="")
+
+    # ChatEventEmitter：data.thinking_depth 透传
+    q: asyncio.Queue = asyncio.Queue()
+    em = ChatEventEmitter(q, context_window=200000)
+
+    async def emit_go():
+        await em.emit(StreamEvent(event_type=StreamEventType.PROGRESS, data={
+            "tokens": 100, "elapsed_sec": 1.0, "phase": "generating",
+            "thinking_depth": "low",
+        }))
+        await em.emit(StreamEvent(event_type=StreamEventType.PROGRESS, data={
+            "tokens": 100, "elapsed_sec": 1.0, "phase": "generating",
+        }))
+
+    asyncio.run(emit_go())
+    assert q.get_nowait()["thinking_depth"] == "low"
+    assert "thinking_depth" not in q.get_nowait()
+
+
+def test_runner_ticker_reads_provider_thinking_depth():
+    """ticker 构造点从 self.provider.thinking_depth 取值（保证预设/兜底切换档位准确）。"""
+    import inspect
+
+    from planify.streaming.runner import StreamingAgent
+
+    src = inspect.getsource(StreamingAgent)
+    assert 'thinking_depth=getattr(self.provider, "thinking_depth", None)' in src
+
+
+def test_status_payload_carries_thinking_depth():
+    """GET /api/status 带 thinking_depth 字段（progress 前 3s 空窗兜底）。"""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from doclens.web_v2 import deps
+    from doclens.web_v2.api import status as status_api
+
+    cfg = deps.get_config()
+    app = FastAPI()
+    app.dependency_overrides[deps.try_get_index_manager] = lambda: None
+    app.include_router(status_api.router, prefix="/api")
+    r = TestClient(app).get("/api/status")
+    assert r.status_code == 200, r.text
+    assert r.json()["thinking_depth"] == (getattr(cfg, "planify_thinking_depth", "") or "auto")

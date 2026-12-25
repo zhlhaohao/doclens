@@ -154,6 +154,7 @@ class ProgressEvent(TypedDict):
     round_elapsed_sec: NotRequired[float]
     model: NotRequired[str]
     model_label: NotRequired[str]
+    thinking_depth: NotRequired[str]
 
 
 class FallbackEvent(TypedDict, total=False):
@@ -296,12 +297,14 @@ def progress_event(
     round_elapsed_sec: float | None = None,
     model: str | None = None,
     model_label: str | None = None,
+    thinking_depth: str | None = None,
 ) -> ProgressEvent:
     """生成进度心跳（仅当轮 SSE，不落库——长生成期间给界面存活信号）。
 
     round_* 为整回合累计口径，有则透传；无则不出键（前端回退调用级字段）。
     model / model_label 同理：有则透传（前端占位行优先 model_label，再 model），
-    无则不出键。"""
+    无则不出键。thinking_depth（2026-12-25）：本次调用 Provider 的思考深度档位，
+    前端在模型 label 后拼「（高思考/中思考/低思考/无思考/默认）」，无则不出键。"""
     ev: ProgressEvent = {
         "type": "progress",
         "tokens": int(tokens),
@@ -316,6 +319,8 @@ def progress_event(
         ev["model"] = str(model)
     if model_label:
         ev["model_label"] = str(model_label)
+    if thinking_depth:
+        ev["thinking_depth"] = str(thinking_depth)
     return ev
 
 

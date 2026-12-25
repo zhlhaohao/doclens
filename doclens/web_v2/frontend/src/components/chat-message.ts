@@ -36,6 +36,30 @@ export function formatMsgTime(iso: string | undefined, now = new Date()): string
   return `${M}-${D} ${hh}:${mm}:${ss}`;
 }
 
+/** 思考深度档位 → 中文标签（与设置页「思考深度」选项文案对齐）。 */
+const THINKING_DEPTH_LABELS: Record<string, string> = {
+  high: "高思考",
+  medium: "中思考",
+  low: "低思考",
+  off: "无思考",
+  auto: "默认",
+};
+
+/** AI bubble 模型 label 格式化：`模型label（高思考/中思考/低思考/无思考/默认）`。
+ *  - depth 有合法值 → `label（深度中文）`（unknown 档位兜底原样透传）；
+ *  - depth 缺省（null/undefined/""）→ 原样返回 label（向后兼容旧后端，不乱拼括号）；
+ *  - label 为空 → 返回 ""（由调用方回退「思考中」占位文案）。导出供测试。 */
+export function formatModelWithThinking(
+  label: string | null | undefined,
+  depth: string | null | undefined,
+): string {
+  const base = (label ?? "").trim();
+  if (!base) return "";
+  const d = (depth ?? "").trim().toLowerCase();
+  if (!d) return base;
+  return `${base}（${THINKING_DEPTH_LABELS[d] ?? d}）`;
+}
+
 /** AI 气泡专用 marked 实例（模块级单例）。不能用全局 marked：
  *  其 KaTeX 扩展注册在 md-viewer.ensureMdConfigured()，只在打开过
  *  文档预览后才生效，聊天页不能依赖那个时序。 */
@@ -487,6 +511,9 @@ export class ChatMessageEl extends LitElement {
    *  携带 model / model_label（本次实际调用及其预设名，兜底切换后不同）时优先用后者
    *  （2026-12-23）。空串/null 时仅显示「思考中...」。 */
   @property({ attribute: false }) modelName: string | null = null;
+  /** 全局思考深度档位（来自 store.status.thinking_depth）：仅在 progress 尚未携带
+   *  本次调用档位时作兜底，保证占位行从第一帧就带括号、3s 后不跳变。 */
+  @property({ attribute: false }) thinkingDepth: string | null = null;
   /** 复制成功后的瞬时反馈：图标由 copy 变 check，1.5s 后恢复 */
   @state() private _copied = false;
   private _copiedFlash = createCopiedFlash(() => { this._copied = false; });
@@ -834,7 +861,9 @@ export class ChatMessageEl extends LitElement {
       // 模型名口径（2026-12-23）：优先 progress.model_label——本次调用**实际**
       // 模型的可见名（预设名；兜底切换 ADR-0061 后为候选 label），其次裸
       // model id；旧 runner 都不携带时回退 status.model_name（激活预设名）。
-      const liveModel = prog?.model_label || prog?.model || this.modelName || null;
+      const liveModelRaw = prog?.model_label || prog?.model || this.modelName || null;
+      const depth = prog?.thinking_depth ?? this.thinkingDepth ?? null;
+      const liveModel = liveModelRaw ? formatModelWithThinking(liveModelRaw, depth) : null;
       const prefixWithModel = stream
         ? (liveModel ?? "思考中")
         : this.recovering

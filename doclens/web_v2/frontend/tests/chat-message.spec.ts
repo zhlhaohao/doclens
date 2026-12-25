@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from "vitest";
 import { fixture } from "@open-wc/testing";
 import { html } from "lit";
 import "../src/components/chat-message";
-import { ChatMessageEl, _resetJumpPathCacheForTest } from "../src/components/chat-message";
+import { ChatMessageEl, _resetJumpPathCacheForTest, formatModelWithThinking } from "../src/components/chat-message";
 
 /** 行内代码跳转钮的存在性校验走 fileExists（GET /files/attrs）；测试里按路径可控：
  *  默认全部「存在」，个别用例覆盖为「不存在」。 */
@@ -295,6 +295,46 @@ describe("<chat-message> placeholder line: model · elapsed · tokens", () => {
     await el.updateComplete;
     expect(text(el)).toContain("正在后台继续生成");
     expect(text(el)).not.toContain("思考中");
+  });
+});
+
+describe("formatModelWithThinking & 模型 label 思考深度括号", () => {
+  it("五档映射：high/medium/low/off/auto → 高思考/中思考/低思考/无思考/默认", () => {
+    expect(formatModelWithThinking("GLM-5.4", "high")).toBe("GLM-5.4（高思考）");
+    expect(formatModelWithThinking("GLM-5.4", "medium")).toBe("GLM-5.4（中思考）");
+    expect(formatModelWithThinking("GLM-5.4", "low")).toBe("GLM-5.4（低思考）");
+    expect(formatModelWithThinking("GLM-5.4", "off")).toBe("GLM-5.4（无思考）");
+    expect(formatModelWithThinking("GLM-5.4", "auto")).toBe("GLM-5.4（默认）");
+  });
+
+  it("缺省 depth → 原样返回 label（旧后端向后兼容）；空 label → 空串", () => {
+    expect(formatModelWithThinking("GLM-5.4", null)).toBe("GLM-5.4");
+    expect(formatModelWithThinking("GLM-5.4", "")).toBe("GLM-5.4");
+    expect(formatModelWithThinking(null, "high")).toBe("");
+  });
+
+  it("占位行：progress.model_label + progress.thinking_depth → label（高思考）", async () => {
+    const el = await fixture(
+      html`<chat-message role="assistant" .modelName=${"激活预设"} .thinkingDepth=${"low"} .message=${{
+        role: "assistant", content: "", thinking: "推理中",
+        progress: { tokens: 10, elapsed_sec: 3, phase: "generating",
+          model: "m1", model_label: "预设A", thinking_depth: "high" },
+      } as any}></chat-message>`,
+    ) as ChatMessageEl;
+    await el.updateComplete;
+    const t = el.shadowRoot!.textContent || "";
+    expect(t).toContain("预设A（高思考）");
+    expect(t).not.toContain("预设A（低思考）");
+  });
+
+  it("progress 未带 depth（心跳前 3s 空窗）→ 回退 thinkingDepth（全局/激活预设已物化值）", async () => {
+    const el = await fixture(
+      html`<chat-message role="assistant" .modelName=${"GLM-5.4"} .thinkingDepth=${"off"} .message=${{
+        role: "assistant", content: "",
+      } as any}></chat-message>`,
+    ) as ChatMessageEl;
+    await el.updateComplete;
+    expect(el.shadowRoot!.textContent).toContain("GLM-5.4（无思考）...");
   });
 });
 

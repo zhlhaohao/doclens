@@ -286,11 +286,15 @@ class ProgressTicker:
       真实调用模型而非激活预设名。None 不携带。
     - ``model_label``：对应的用户可见名（预设名，宿主注入；兜底切换后为候选
       label）。有则宿主优先展示它，缺省退回 model。
+    - ``thinking_depth``：本次调用实际 Provider 的思考深度档位（取自
+      ``self.provider.thinking_depth``，2026-12-25），宿主占位行据此显示
+      「模型label（高思考/中思考/低思考/无思考/默认）」。None/空串不携带。
     """
 
     __slots__ = (
         "_emitter", "_interval", "_chars", "_t0", "_last", "_phase",
         "_round_chars_base", "_round_t0", "_model", "_model_label",
+        "_thinking_depth",
     )
 
     def __init__(
@@ -301,6 +305,7 @@ class ProgressTicker:
         round_t0: Optional[float] = None,
         model: Optional[str] = None,
         model_label: Optional[str] = None,
+        thinking_depth: Optional[str] = None,
     ) -> None:
         self._emitter = emitter
         self._interval = interval
@@ -317,6 +322,8 @@ class ProgressTicker:
         self._model = model
         # 对应的用户可见名（预设名，宿主注入）：有则优先于裸 model id 展示。
         self._model_label = model_label
+        # 本次调用实际 Provider 的思考深度档位：兜底切换后新 Provider 自带档位。
+        self._thinking_depth = thinking_depth or None
 
     @property
     def chars(self) -> int:
@@ -346,6 +353,7 @@ class ProgressTicker:
                 round_elapsed_sec=now - self._round_t0,
                 model=self._model,
                 model_label=self._model_label,
+                thinking_depth=self._thinking_depth,
             )
         except Exception:  # noqa: BLE001
             # 进度心跳是纯展示层信号，绝不能因宿主实现问题中断主流程
@@ -1623,6 +1631,7 @@ class StreamingAgent:
             round_t0=self._round_progress_t0,
             model=self.model,
             model_label=self._model_display_label,
+            thinking_depth=getattr(self.provider, "thinking_depth", None),
         )
         # 调用结束把本次字符数并入回合基线（2026-12-08）：下次调用的 ticker
         # 在此基础上累计，事件里的 round_tokens 不在工具轮之间归零。finally：
