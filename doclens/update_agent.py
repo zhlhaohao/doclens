@@ -554,6 +554,9 @@ def launch_cmd_for(inst: dict) -> list[str]:
     其余参数原样保留（含 ``-m doclens``）；是入口脚本名时补 ``-m doclens``。
     **永远保证含 ``gui`` 子命令**：dev35 真机 argv 只有启动器一项，裸
     ``python -m doclens`` 没有子命令 → WinError 87。
+    **`-m doclens` 一律配 `-P`**（safe_path）：否则 cwd 进 sys.path[0]，在仓库根
+    启动时 `import doclens` 命中**源码树**而非 site-packages → `is_installed_mode()`
+    判 False → 数据目录变 `.cortex`（2026-12-26 真机：升级后发行版变开发版）。
     """
     argv = inst.get("argv")
     wd = inst.get("workdir") or ""
@@ -571,13 +574,29 @@ def launch_cmd_for(inst: dict) -> list[str]:
             argv_wd = _workdir_from_argv(cmd)
             if wd and argv_wd and os.path.normcase(os.path.abspath(argv_wd)) != os.path.normcase(os.path.abspath(wd)):
                 cmd = _strip_workdir_args(cmd) + ["-C", wd]
-            return cmd
+            return _ensure_safe_path(cmd)
         # argv 里没有 gui 子命令（distlib 启动器形态 sys.argv 只有启动器一项）：
         # 不可信，整个丢掉按 port/workdir 重组
     cmd = [sys.executable, "-m", "doclens", "gui", "--port", str(inst.get("port") or 0)]
     if wd:
         cmd += ["-C", wd]
-    return cmd
+    return _ensure_safe_path(cmd)
+
+
+def _ensure_safe_path(cmd: list[str]) -> list[str]:
+    """``python -m doclens ...`` 形态 → 插 ``-P``（safe_path，Python 3.11+）。
+
+    没有 ``-P`` 时解释器把 cwd 塞进 sys.path[0]，若 cwd 恰是 doclens 源码仓库根，
+    ``import doclens`` 会命中源码树而不是 site-packages——发行版被误判成开发版。
+    已有 ``-P`` / ``-S``（safe_path 模式）或非 ``-m`` 形态不重复加。
+    """
+    if "-m" not in cmd:
+        return cmd
+    i = cmd.index("-m")
+    head = cmd[:i]
+    if "-P" in head or "-S" in head or "--safe-path" in head:
+        return cmd
+    return [*head, "-P", *cmd[i:]]
 
 
 # ---------------------------------------------------------------------------

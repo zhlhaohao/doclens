@@ -544,15 +544,31 @@ def test_discover_finds_distlib_launcher_gui(monkeypatch):
     assert out[0]["argv"] == procs[0]["cmdline"], "argv 要带回（relaunch / 取 --port 用）"
 
 
+def test_launch_cmd_always_safe_path_for_m_module(monkeypatch):
+    """2026-12-26 真机：python -m doclens 在仓库根启动时 cwd 进 sys.path[0]，
+    import doclens 命中源码树 → is_installed_mode() 判 False → 数据目录变 .cortex
+    （发行版升级后变成开发版）。-m 形态必须带 -P（safe_path，Python 3.11+）。"""
+    import sys
+    c = ua.launch_cmd_for({"argv": [], "port": 8001, "workdir": "D:/kb"})
+    assert c[:4] == [sys.executable, "-P", "-m", "doclens"]
+    c = ua.launch_cmd_for({"argv": [sys.executable, "-m", "doclens", "gui", "--port", "8000"],
+                            "port": 8000, "workdir": ""})
+    assert c[1] == "-P"
+    # 幂等：已有 -P 不重复
+    assert ua._ensure_safe_path([sys.executable, "-P", "-m", "doclens"]).count("-P") == 1
+    # 非 -m（启动器路径）不动
+    assert "-P" not in ua._ensure_safe_path([sys.executable, r"C:\Scripts\doclens.exe", "gui"])
+
+
 def test_launch_cmd_discards_argv_without_gui(monkeypatch):
     """dev35 真机：argv 只有启动器一项，归一后成裸 `python -m doclens`（无子命令 →
     WinError 87）。没有 gui 的 argv 不可信，按 port/workdir 重组。"""
     import sys
     out = ua.launch_cmd_for({"argv": [r"C:\x\Scripts\doclens"], "port": 8000, "workdir": "D:/kb"})
-    assert out == [sys.executable, "-m", "doclens", "gui", "--port", "8000", "-C", "D:/kb"]
+    assert out == [sys.executable, "-P", "-m", "doclens", "gui", "--port", "8000", "-C", "D:/kb"]
     # 含 gui 的完整 argv 原样保留
-    out = ua.launch_cmd_for({"argv": [sys.executable, "-m", "doclens", "gui", "--host", "0.0.0.0"]})
-    assert out == [sys.executable, "-m", "doclens", "gui", "--host", "0.0.0.0"]
+    out = ua.launch_cmd_for({"argv": [sys.executable, "-P", "-m", "doclens", "gui", "--host", "0.0.0.0"]})
+    assert out == [sys.executable, "-P", "-m", "doclens", "gui", "--host", "0.0.0.0"]
 
 
 def test_port_from_argv():
@@ -634,13 +650,13 @@ def test_launch_cmd_never_passes_empty_workdir():
     import sys
     cmd = ua.launch_cmd_for({"argv": [], "port": 8001, "workdir": ""})
     assert "-C" not in cmd
-    assert cmd == [sys.executable, "-m", "doclens", "gui", "--port", "8001"]
+    assert cmd == [sys.executable, "-P", "-m", "doclens", "gui", "--port", "8001"]
 
 
 def test_launch_cmd_overrides_mismatched_argv_workdir():
     """自报 workdir 是运行时真实 search_path；argv 里的 -C 不一致时以自报为准。"""
     import sys
-    base = [sys.executable, "-m", "doclens", "gui", "--port", "8001"]
+    base = [sys.executable, "-P", "-m", "doclens", "gui", "--port", "8001"]
     cmd = ua.launch_cmd_for({"argv": base + ["-C", "D:/wrong"], "port": 8001, "workdir": "D:/right"})
     assert cmd == base + ["-C", "D:/right"]
     cmd = ua.launch_cmd_for({"argv": base + ["--workdir=D:/wrong"], "port": 8001, "workdir": "D:/right"})
@@ -735,15 +751,15 @@ def test_relaunch_posix_new_session(monkeypatch):
 @pytest.mark.parametrize("argv,expected", [
     # python -m doclens gui ... → 首项归一到 sys.executable，其余原样（含 --host）
     (["C:\\py\\python.exe", "-m", "doclens", "gui", "--port", "8000", "--host", "0.0.0.0", "-C", "/kb"],
-     ["{py}", "-m", "doclens", "gui", "--port", "8000", "--host", "0.0.0.0", "-C", "/kb"]),
+     ["{py}", "-P", "-m", "doclens", "gui", "--port", "8000", "--host", "0.0.0.0", "-C", "/kb"]),
     # doclens.exe 启动器 → 补 -m doclens
     (["C:\\Scripts\\doclens.exe", "gui", "--port", "8000"],
-     ["{py}", "-m", "doclens", "gui", "--port", "8000"]),
+     ["{py}", "-P", "-m", "doclens", "gui", "--port", "8000"]),
     # __main__.py 路径 → 补 -m doclens
     (["/srv/doclens/__main__.py", "gui", "--port", "8000"],
-     ["{py}", "-m", "doclens", "gui", "--port", "8000"]),
+     ["{py}", "-P", "-m", "doclens", "gui", "--port", "8000"]),
     # python3 名 → 原样
-    (["/usr/bin/python3", "-m", "doclens", "gui"], ["{py}", "-m", "doclens", "gui"]),
+    (["/usr/bin/python3", "-m", "doclens", "gui"], ["{py}", "-P", "-m", "doclens", "gui"]),
 ])
 def test_launch_cmd_preserves_original_argv(argv, expected):
     import sys
@@ -754,7 +770,7 @@ def test_launch_cmd_preserves_original_argv(argv, expected):
 def test_launch_cmd_fallback_without_argv():
     import sys
     out = ua.launch_cmd_for({"port": 7861, "workdir": "D:/kb"})
-    assert out == [sys.executable, "-m", "doclens", "gui", "--port", "7861", "-C", "D:/kb"]
+    assert out == [sys.executable, "-P", "-m", "doclens", "gui", "--port", "7861", "-C", "D:/kb"]
 
 
 def test_docker_disables_update_entry(monkeypatch):

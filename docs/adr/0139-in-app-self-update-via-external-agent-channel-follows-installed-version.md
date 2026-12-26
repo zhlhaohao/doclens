@@ -162,6 +162,20 @@ dev47→dev48 升级成功，8000 实例正确回到 dev48。但用户另一个�
 
 **更大的教训**：SW 的离线缓存让「后端死了」看起来像「应用还在」——这对 PWA 离线是特性，对排障是陷阱。连着已死后端的标签页会伪装成正常运行。本决议不动 SW 策略（离线是 ADR-0126 的设计目标），但升级路径必须绕开它。
 
+### 17. 真机：升级后发行版变开发版、数据目录从 .doclens 变 .cortex（2026-12-26）
+
+用户升级后看到后端版本对了、工作目录对了，但**数据目录变成了 `.cortex`**——发行版被当成开发版。根因是 `relaunch` 用 `python -m doclens gui --port N -C W` 形态重启：
+
+**`python -m <pkg>` 会把 cwd 塞进 `sys.path[0]`**。当 cwd 恰是 doclens 源码仓库根（本机 `1125-1` 就是知识库工作目录），`import doclens` 命中的是**源码树** `1125-1/doclens/__init__.py` 而不是 site-packages → `is_installed_mode()`（`config.py:15-33`，判据 = `__file__` 路径含 `site-packages`）判 False → `data_dirname()` 返回 `.cortex`。`doclens.exe` 启动器形态的 `sys.path[0]` 是 Scripts 目录，不受影响——这解释了为什么只有 relaunch 出来的实例中招。
+
+实证（本机，base python）：
+- cwd=`1125-1`，`python -c 'import doclens'` → `1125-1/doclens/__init__.py`，`is_installed_mode=False`
+- 同 cwd，`python -P -c 'import doclens'` → `...site-packages/doclens/__init__.py`，`is_installed_mode=True`
+
+修正：`_ensure_safe_path()`——`launch_cmd_for` 产出的 `-m doclens` 形态**一律插 `-P`**（Python 3.11+ safe_path，不把 cwd/script 目录加进 sys.path；`pyproject.toml` 要求 ≥3.11 所以总可用）。已有 `-P`/`-S` 或非 `-m`（启动器路径）不动。
+
+**教训**：「重启命令怎么写」和「进程以什么身份运行」是同一件事——`sys.path` 的隐式 cwd 注入会让同一个包在源码树和 site-packages 之间漂移，所有依赖 `__file__` 判形态的代码（`is_installed_mode`、`_DEV_MODE`、数据目录归属）都会跟着错。凡 spawn 一个「必须跑发行版」的 Python 进程，要么用启动器入口、要么 `-P`。
+
 ## 否决方案
 
 - **GUI 进程内 `subprocess.run(pip)` 后 `os.execv` 自替换**：Windows 文件锁 → 半升级；`os.execv` 在 Windows 语义不完整；没有父进程负责重启。
