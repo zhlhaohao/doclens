@@ -87,8 +87,9 @@ export class UpdateOverlay extends LitElement {
       return;
     }
     let version: string | null = null;
+    let res: Response | null = null;
     try {
-      const res = await fetch("/api/health", { cache: "no-store", signal: AbortSignal.timeout(4000) });
+      res = await fetch("/api/health", { cache: "no-store", signal: AbortSignal.timeout(4000) });
       if (res.ok) {
         version = ((await res.json()) as { version?: string }).version ?? null;
       }
@@ -98,7 +99,18 @@ export class UpdateOverlay extends LitElement {
     if (version === null) {
       // 第一波失败先别急着报「安装」：可能是旧实例正在优雅退出
       if (this._firstFailureAt === null) this._firstFailureAt = Date.now();
-      if (Date.now() - this._firstFailureAt > 2500) this._phase = "installing";
+      const deadFor = Date.now() - this._firstFailureAt;
+      if (deadFor > 2500) this._phase = "installing";
+      // 旧端口已死且新实例可能跳了端口（发行版端口冲突递增，ADR-0044）：
+      // 旧端口持续失败 >10s 后扫邻近端口找新实例（Linux 无窗口场景尤其需要，
+      // 2026-12-26 腾讯云：7060 → 7061，前端一直轮询 7060 永远等不到）
+      if (deadFor > 10_000) {
+        const moved = await this._findMovedInstance();
+        if (moved) {
+          window.location.href = moved;
+          return;
+        }
+      }
       return;
     }
     this._firstFailureAt = null;
@@ -126,6 +138,26 @@ export class UpdateOverlay extends LitElement {
       /* 无 SW / 无 caches API：直接 reload */
     }
     window.location.reload();
+  }
+
+  /** 旧端口已死，扫邻近端口找跳过去的新实例。找到且 version 匹配 target → 返回新 URL；
+   *  找不到返回 null（继续等）。扫描范围：当前端口 +1..+20（发行版递增上限 ADR-0044）。 */
+  private async _findMovedInstance(): Promise<string | null> {
+    const port = Number(window.location.port) || 8000;
+    for (let p = port + 1; p <= port + 20; p++) {
+      try {
+        const res = await fetch(`http://${window.location.hostname}:${p}/api/health`,
+          { cache: "no-store", signal: AbortSignal.timeout(1500) });
+        if (!res.ok) continue;
+        const d = (await res.json()) as { version?: string; dev?: boolean };
+        if (d.version && (!this.target || d.version === this.target)) {
+          return `http://${window.location.hostname}:${p}/`;
+        }
+      } catch {
+        /* 该端口没有实例 */
+      }
+    }
+    return null;
   }
 
   render() {

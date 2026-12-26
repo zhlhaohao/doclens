@@ -173,7 +173,35 @@ describe("update-pending 标记", () => {
 });
 
 describe("update-overlay 阶段推进", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("旧端口已死 + 新实例跳端口 → 扫到并跳转（Linux 无窗口场景）", async () => {
+    vi.useFakeTimers();
+    // 当前端口 8000 已死；新实例在 8001（发行版端口冲突递增）
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (url.includes(":8001/")) {
+        return { ok: true, json: async () => ({ version: "1.2.127" }) } as Response;
+      }
+      throw new Error("ECONNREFUSED");
+    }));
+    const hrefSet = vi.fn();
+    Object.defineProperty(window, "location", {
+      value: { ...window.location, port: "8000", hostname: "127.0.0.1", href: "" },
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(window.location, "href", { set: hrefSet, configurable: true });
+    const el = await fixture<UpdateOverlay>(html`<update-overlay .target=${"1.2.127"}></update-overlay>`);
+    await elementUpdated(el);
+    // 死 >10s 后触发 _findMovedInstance
+    await vi.advanceTimersByTimeAsync(15_000);
+    await Promise.resolve();
+    await vi.waitFor(() => expect(hrefSet).toHaveBeenCalledWith("http://127.0.0.1:8001/"));
+    vi.useRealTimers();
+  });
 
   it("旧实例存活→stopping；断连→installing；新版本→restarted 并 reload", async () => {
     // 全量 fake（含 Date）：overlay 用 Date.now() 判「连续失败 >2.5s」，时钟必须跟着 interval 走

@@ -108,29 +108,31 @@ def _installed_site() -> str | None:
         return None
 
 
-def _same_install(exe: str | None, cmdline: str = "") -> bool:
+def _same_install(exe: str | None, cmdline: str = "", argv0: str = "") -> bool:
     """是否与本更新器属于同一份安装。
 
-    判据按可靠性排序：
-    1. **排除 venv**：exe 或 cmdline 含 ``\\.venv`` / ``/venv/`` → 一定不是发行版安装
-       （发行版装在 base 解释器的 site-packages）。先排除再匹配，不依赖 exe 路径相等。
-    2. 解释器相同（realpath 相等）→ 同安装。
-    3. 放宽：同一目录下的解释器（Windows venv trampoline 会把子进程 exe 报成
-       base；此时 cmdline[0] 仍是 venv 路径——已被第 1 条排除）。
+    **主判据 = 解释器路径**（``cmdline[0]``，不是 psutil 的 exe）：uv venv 下 psutil 的
+    exe 是 base 解释器（uv 链接 venv → base），而 ``sys.executable`` 是 venv 路径——
+    按 exe 比较全部 False（2026-12-26 腾讯云 Linux 真机：discover 返回 0 个进程，
+    老实例一个没杀，新实例端口递增，用户看到「没升级」）。cmdline[0] 与 sys.executable
+    的 realpath 在 uv venv 下都解析到同一个 base 解释器，因此相等。
+
+    venv 排除只针对「明确不同的安装」：cmdline[0] 含 venv 路径段且其 realpath
+    与 sys.executable 不等。自己的 venv（venv 里装发行版，uv/pipx 常见）不会被排掉。
     """
-    if not exe:
+    interpreter = argv0 or (cmdline.split()[0] if cmdline.split() else exe)
+    if not interpreter:
         return False
-    hay = os.path.normcase(f"{exe} {cmdline}")
-    if "\\.venv" in hay or "/.venv" in hay or "\\venv\\" in hay or "/venv/" in hay:
-        return False
-    a = os.path.normcase(os.path.realpath(exe))
-    b = os.path.normcase(os.path.realpath(sys.executable))
-    if a == b:
-        return True
     try:
-        return os.path.dirname(a) == os.path.dirname(b)
+        a = os.path.normcase(os.path.realpath(interpreter))
+        b = os.path.normcase(os.path.realpath(sys.executable))
     except OSError:
         return False
+    if a == b:
+        return True
+    # 路径不同：是别的 venv/解释器（开发版 .venv 等）——排除；但路径里含 venv 段
+    # 不再是判据（uv venv 发行版本身就在 venv 里）
+    return False
 
 
 def discover_instances() -> list[dict]:
@@ -152,9 +154,10 @@ def discover_instances() -> list[dict]:
             name = (p.info.get("name") or "").lower()
             cmd = " ".join(p.info.get("cmdline") or [])
             low = cmd.lower()
+            argv = list(p.info.get("cmdline") or [])
             # 启动器 doclens.exe 的 exe 不是 python.exe，按名 + Scripts 路径识别
             is_launcher = name in _LAUNCHER_NAMES and "scripts" in (exe or "").lower()
-            if not is_launcher and not _same_install(exe, cmd):
+            if not is_launcher and not _same_install(exe, cmd, argv[0] if argv else ""):
                 continue
             if is_launcher:
                 kind = "launcher"
@@ -168,7 +171,7 @@ def discover_instances() -> list[dict]:
             # GUI 进程的端口：从 cmdline 的 --port 取（启动器形态下 discover 之前
             # 拿不到，prepare 握手需要它）
             out.append({"pid": p.pid, "ppid": p.info.get("ppid"), "kind": kind,
-                        "cmdline": cmd[:200], "argv": list(p.info.get("cmdline") or [])})
+                        "cmdline": cmd[:200], "argv": argv})
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
     return out
@@ -260,14 +263,20 @@ def graceful_stop(instances: list[dict], *, token: str, known: dict[int, int]) -
     import psutil
 
     collected: list[dict] = []
-    guis = [i for i in instances if i["kind"] == "gui"]
-    for inst in guis:
+    for inst in list(instances):
+        if inst["kind"] != "gui":
+            continue
         pid = inst["pid"]
         port = known.get(pid) or _port_from_argv(inst.get("argv")) \
             or next(iter(_list_ports_of_pid(pid)), None)
         info = None
         if port:
             info = _probe_prepare(int(port), token)
+        if info and info.get("dev"):
+            # 源码树实例（同解释器但跑源码树 doclens）：不杀、不重启
+            _log(f"instance pid={pid} port={port} is dev-mode (source tree) — skip")
+            instances.remove(inst)
+            continue
         if info:
             _log(f"instance pid={pid} port={port} acknowledged prepare: "
                  f"workdir={info.get('workdir')} busy={info.get('busy')}")
@@ -286,6 +295,7 @@ def graceful_stop(instances: list[dict], *, token: str, known: dict[int, int]) -
                               "argv": inst.get("argv") or []})
 
     # 等全部 GUI 退出（prepare 后实例自行 should_exit → uvicorn 收尾）
+    guis = [i for i in instances if i["kind"] == "gui"]
     deadline = time.time() + GRACEFUL_TIMEOUT_SEC
     while time.time() < deadline:
         alive = [i["pid"] for i in guis if psutil.pid_exists(i["pid"])]
@@ -583,6 +593,43 @@ def launch_cmd_for(inst: dict) -> list[str]:
     return _ensure_safe_path(cmd)
 
 
+def _probe_actual_ports(collected: list[dict]) -> list[dict]:
+    """relaunch 后探测各实例**实际**监听端口（发行版端口冲突会递增，ADR-0044）。
+
+    relaunch 出来的新进程 pid 与 collected 里的旧 pid 不同，不能按 pid 找——改为
+    扫「原端口 + 递增 20」范围内有 /api/health 应答的端口。探测不到保留原端口
+    （前端按旧端口等，等不到走超时）。
+    """
+    import json as _json
+    import time as _t
+    import urllib.request as _req
+
+    def _health(port: int) -> str | None:
+        try:
+            with _req.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1.5) as r:
+                return _json.load(r).get("version")
+        except Exception:
+            return None
+
+    out = []
+    for inst in collected:
+        base = inst.get("port") or 0
+        if not base:
+            out.append(inst)
+            continue
+        found = None
+        for _ in range(10):
+            for port in range(base, base + 20):
+                if _health(port):
+                    found = port
+                    break
+            if found:
+                break
+            _t.sleep(1.0)
+        out.append({**inst, "port": found or base})
+    return out
+
+
 def _ensure_safe_path(cmd: list[str]) -> list[str]:
     """``python -m doclens ...`` 形态 → 插 ``-P``（safe_path，Python 3.11+）。
 
@@ -667,14 +714,18 @@ def main(argv: list[str] | None = None) -> int:
         ok, tail = run_pip(args.channel, args.target)
         now = _installed_version_now()
         plan = relaunch(collected)
+        # relaunch 后探测实际端口：发行版端口冲突会递增（ADR-0044），前端 overlay
+        # 轮询的是旧端口——Linux 无窗口场景下新实例跳端口后前端永远等不到 target
+        # （2026-12-26 腾讯云：7060 → 7061/7062）。探测各实例实际监听端口并写回。
+        actual = _probe_actual_ports(collected)
         hint = ("" if plan == "self"
                 else "；由 supervisor/容器负责重启（未自动拉起）" if plan == "supervisor"
                 else "；容器部署请重建镜像")
         if ok:
-            _write("ok", message=now + hint, instances=collected, relaunch=plan)
+            _write("ok", message=now + hint, instances=actual, relaunch=plan)
             _log(f"update ok: now {now} (relaunch={plan})")
         else:
-            _write("failed", message=tail[-800:], instances=collected, relaunch=plan)
+            _write("failed", message=tail[-800:], instances=actual, relaunch=plan)
             _log(f"update failed (still {now})")
         return 0 if ok else 1
     except Exception as e:  # noqa: BLE001 —— 任何异常都要落终态 + 尽量拉回实例

@@ -192,3 +192,16 @@ dev47→dev48 升级成功，8000 实例正确回到 dev48。但用户另一个�
 - 升级失败（断网 / 依赖冲突）时 pip 不改 site-packages（pip 事务性），relaunch 旧版本 + 日志呈现；agent 自身被杀 → 锁随句柄消失、状态文件停在 `pending` → 下次对账判 `stale`。
 - **未真机验收**：pip 真实升级 + 多实例重启链路只做了单元级覆盖（锁 / 发现过滤 / pip 命令组成 / 端点门禁 / 前端状态机 / Linux 分流的 plan 判定与 argv 归一），Windows 需从关于弹窗走一遍；**Linux 侧连真机都没有**——`--user` 判定、systemd 分流、`start_new_session` 拉起全靠逻辑推演，首次 Linux 部署自更新前必须在真实发行版上验证。
 - 相关：ADR-0044（端口递增，relaunch 按原端口可能再递增——实例回来端口未必不变，前端 reload 后走同源无感）、ADR-0126（新 bundle 靠 SW 版本）、ADR-0127（遮罩轮询独立于既有轮询体系）、ADR-0069（`runtime_instances.json` 不作权威源）。
+
+### 18. 腾讯云 Linux 真机：uv venv 下 discover 返回 0 个进程（2026-12-26）
+
+腾讯云 Linux（uv 建的 venv `~/.venvs/doclens-py313`）点升级：`pip ok` 装上 dev55，但**老实例一个没杀**，新实例跳到 7061/7062（ADR-0044 端口递增），前端一直轮询旧端口 7060 → 用户看到「没升级」。日志：`discovered 0 process(es)`。
+
+**根因**：`_same_install` 按 psutil 的 `exe` 与 `sys.executable` 比较解释器路径。**uv venv 下 psutil 的 exe 是 base 解释器**（uv 把 venv 的 python 链到 base），而 `sys.executable` 是 venv 路径——两者不等，放宽的「同目录」也不等 → 全部判 False，一个进程都没发现。此前为 Windows 开发的「venv 排除」规则还会误伤**合法的 venv 发行版安装**（uv/pipx 本来就把发行版装进 venv）。
+
+修正：
+- `_same_install` 主判据改为 **cmdline[0] 的解释器路径**（不是 psutil exe）：uv venv 下 `realpath(cmdline[0]) == realpath(sys.executable)` 两边都解析到同一个 base 解释器，因此相等。另一 venv（开发版）realpath 不等 → False。去掉「路径含 venv 段就排除」的规则（它误伤 uv venv 发行版）。
+- `prepare` 响应带 `dev` 标志：同解释器但跑源码树的实例（开发版）不杀、不重启（原来靠 exe 路径区分，现在靠 prepare 握手自报）。
+- **端口递增感知**：relaunch 后 `_probe_actual_ports()` 扫「原端口 +1..+20」找有 `/api/health` 应答的端口写回状态文件；前端 overlay 旧端口持续失败 >10s 后 `_findMovedInstance()` 扫邻近端口，找到 version 匹配 target 的实例则跳过去。
+
+**Linux 首次真机**：pip 安装本身成功（`pip_target_flags` / `pip_writable` / `--no-cache-dir` 都正常），此前 §7 的 Linux 分流推演成立；真正没料到的是 **uv venv 的 exe 路径**——它和 Windows venv trampoline 是同一类坑的两种表现（psutil exe 与 sys.executable 在 venv 下永远可能不同），判据必须用 cmdline[0]。

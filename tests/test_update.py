@@ -213,6 +213,25 @@ def test_install_lock_exclusive_and_stale_recovery(tmp_path: Path):
     lp.unlink(missing_ok=True)
 
 
+def test_same_install_uv_venv_forms(monkeypatch):
+    """2026-12-26 腾讯云 Linux 真机：uv venv 下 psutil exe = base 解释器，sys.executable
+    = venv 路径——按 exe 比较 discover 返回 0 个进程，老实例一个没杀。判据必须看
+    cmdline[0] 的解释器路径（uv venv 下 realpath 与 sys.executable 一致）。"""
+    import sys
+    base = r"C:\base\python.exe"
+    venv = r"C:\venvs\doclens\Scripts\python.exe"
+    other = r"C:\other\.venv\Scripts\python.exe"
+    cmd = f"{venv} -m doclens gui --port 7060"
+    # uv venv 发行版实例：exe=base（psutil），cmdline[0]=venv；agent 的 sys.executable=venv
+    monkeypatch.setattr(sys, "executable", venv)
+    assert ua._same_install(base, cmd, venv) is True, "uv venv 发行版实例必须被发现"
+    # 另一 venv（不同安装）：False
+    assert ua._same_install(other, f"{other} -m doclens gui", other) is False
+    # 发行版 agent（sys.executable=base）看 dev-venv 实例：False（开发版不被误杀）
+    monkeypatch.setattr(sys, "executable", base)
+    assert ua._same_install(base, cmd, venv) is False
+
+
 def test_discover_filters_by_interpreter_and_kind(monkeypatch):
     """同解释器 → gui/mcp；开发版 venv 解释器 → 排除；无关 python → 排除。"""
     import sys

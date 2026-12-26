@@ -164,7 +164,9 @@ async def prepare_update(request: Request, body: PrepareRequest) -> dict:
 
     threading.Thread(target=_self_exit, daemon=True).start()
     return {"ok": True, "pid": os.getpid(), "port": int(port or 0), "workdir": workdir,
-            "busy": busy, "argv": list(sys.argv)}
+            "busy": busy, "argv": list(sys.argv),
+            # dev 标志给更新器：源码树实例（同解释器但跑源码）不该被杀/重启
+            "dev": is_dev_mode()}
 
 
 @router.get("/update/result")
