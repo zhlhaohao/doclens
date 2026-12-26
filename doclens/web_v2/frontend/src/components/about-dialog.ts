@@ -5,6 +5,8 @@ import { customElement, property, state } from "lit/decorators.js";
 import { checkUpdate, applyUpdate, UpdateApiError } from "../api/update";
 import type { UpdateCheck } from "../api/update";
 import { savePendingUpdate } from "../utils/update-pending";
+import { measureNetworkSpeed } from "../api/network";
+import type { NetworkSpeedResult, NetworkTestProgress } from "../api/network";
 import "./c-dialog";
 
 /** 运行情况快照（/api/health.runtime，ADR-0037；rss_mb psutil 缺席为 null） */
@@ -132,6 +134,35 @@ export class AboutDialog extends LitElement {
       font-size: var(--cortex-fs-xs);
       padding: 2px 10px;
     }
+    .network-test {
+      border-top: 1px solid var(--cortex-border);
+      padding-top: var(--cortex-space-3);
+    }
+    .network-test .headline {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: var(--cortex-space-3);
+      font-family: var(--cortex-font);
+    }
+    .network-test .label {
+      font-size: var(--cortex-fs-sm);
+      color: var(--cortex-text);
+    }
+    .network-test button {
+      font-size: var(--cortex-fs-xs);
+      padding: 4px 12px;
+      white-space: nowrap;
+    }
+    .network-test .status {
+      margin-top: var(--cortex-space-2);
+      font-family: var(--cortex-font);
+      font-size: var(--cortex-fs-xs);
+      color: var(--cortex-text-muted);
+    }
+    .network-test .error {
+      color: var(--cortex-danger);
+    }
   `];
 
   @property({ type: Boolean, reflect: true })
@@ -162,6 +193,10 @@ export class AboutDialog extends LitElement {
   @state() private _updInfo: UpdateCheck | null = null;
   @state() private _updError = "";
   @state() private _confirmOpen = false;
+
+  @state() private _networkStep: NetworkTestProgress | null = null;
+  @state() private _networkResult: NetworkSpeedResult | null = null;
+  @state() private _networkError = "";
 
   /** 后端 runtime 快照（/api/health.runtime；rss_mb psutil 缺席时为 null） */
   private _runtime(): RuntimeVitals | null {
@@ -304,6 +339,67 @@ export class AboutDialog extends LitElement {
   /** 对象/GC 大数千分位（1,234,567）。 */
   private _fmtNum(n: number): string {
     return n.toLocaleString("zh-CN");
+  }
+
+  private async _onNetworkTest(): Promise<void> {
+    if (this._networkStep !== null) return;
+    this._networkResult = null;
+    this._networkError = "";
+    this._networkStep = "latency";
+    try {
+      this._networkResult = await measureNetworkSpeed((step) => {
+        this._networkStep = step;
+      });
+    } catch (error) {
+      this._networkError = error instanceof Error ? error.message : "测速失败，请重试";
+    } finally {
+      this._networkStep = null;
+    }
+  }
+
+  private _networkBox() {
+    const status: Record<NetworkTestProgress, string> = {
+      latency: "正在测量往返时延…",
+      download: "正在测试下载带宽（4 MiB）…",
+      upload: "正在测试上传带宽（4 MiB）…",
+    };
+    const result = this._networkResult;
+    const mib = result ? result.transferBytes / (1024 * 1024) : 4;
+    return html`
+      <section class="network-test" aria-label="网络测速">
+        <div class="headline">
+          <span class="label">浏览器 ↔ 后端</span>
+          <button class="plain" type="button"
+            ?disabled=${this._networkStep !== null}
+            @click=${this._onNetworkTest}>
+            ${this._networkStep !== null ? "测速中…" : result || this._networkError ? "重新测速" : "开始测速"}
+          </button>
+        </div>
+        <div class="vitals-grid" aria-live="polite">
+          <div class="vital">
+            <span class="vital-k" title="5 次 HTTP 空请求的最小往返时间">时延</span>
+            <span class="vital-v">${result ? `${result.latencyMs.toFixed(1)} ms` : "—"}</span>
+          </div>
+          <div class="vital">
+            <span class="vital-k" title="每次测试下载与上传各传输 4 MiB">数据量</span>
+            <span class="vital-v">${result ? `${mib} MiB × 2` : "—"}</span>
+          </div>
+          <div class="vital">
+            <span class="vital-k">下载</span>
+            <span class="vital-v">${result ? `${result.downloadMbps.toFixed(1)} Mbps` : "—"}</span>
+          </div>
+          <div class="vital">
+            <span class="vital-k">上传</span>
+            <span class="vital-v">${result ? `${result.uploadMbps.toFixed(1)} Mbps` : "—"}</span>
+          </div>
+        </div>
+        ${this._networkStep !== null
+          ? html`<div class="status" role="status">${status[this._networkStep]}</div>`
+          : this._networkError
+            ? html`<div class="status error" role="alert">${this._networkError}</div>`
+            : null}
+      </section>
+    `;
   }
 
   // ---- 检查更新（ADR-0139）----
@@ -518,6 +614,7 @@ export class AboutDialog extends LitElement {
               </div>
             </div>
           </div>
+          ${this._networkBox()}
           ${this._health?.dev
             ? html`
           <div class="row" title="git 提交 · 构建时刻（开发调试用）">

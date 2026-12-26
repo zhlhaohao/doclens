@@ -319,6 +319,8 @@ def create_app() -> FastAPI:
     app.include_router(automation.router, prefix="/api")
     from doclens.web_v2.api import update
     app.include_router(update.router, prefix="/api")
+    from doclens.web_v2.api import network
+    app.include_router(network.router, prefix="/api")
 
     @app.get("/api/health")
     async def health():
