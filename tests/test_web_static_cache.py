@@ -100,34 +100,31 @@ def test_sw_cache_version_bumped_by_build():
 
 
 def test_sw_upgrade_contract():
-    """ADR-0126 §8：install 零预缓存 + activate 刷新受控页面。
+    """ADR-0126 §8：install 零预缓存；activate 只清自身缓存并接管，不刷新页面。
 
-    守的是源文件 public/sw.js（产物的 CACHE_VERSION 被 bump，但其余字节与源一致）。
-    2026-12-26 真机：旧 SW install 预缓存 "/"，后端短暂不可达时 addAll 整体
-    reject → 新 SW 永远装不上 → 手机长期卡旧 bundle。契约：
-    1. install 不含任何 cache.addAll / 预缓存调用；
-    2. activate 含 clients.matchAll + navigate（刷新受控页面）。
+    守源文件 public/sw.js（产物的 CACHE_VERSION 被 bump，其余字节与源一致）。
+    新 SW 安装时不依赖网络；激活不得 navigate 所有 client，否则多标签的草稿和
+    进行中请求会被无差别打断。固定名称的 app_icon.svg 不走 cache-first。
     """
     from pathlib import Path
 
     src = Path(__file__).resolve().parents[1] / "doclens/web_v2/frontend/public/sw.js"
     text = src.read_text(encoding="utf-8")
-    # 按事件监听器切分：install 段 / activate 段 / fetch 段
     parts = text.split("self.addEventListener(")
-    section = {"install": "", "activate": ""}
+    section = {"install": "", "activate": "", "fetch": ""}
     for p in parts[1:]:
         for name in section:
             if p.startswith(f'"{name}"'):
                 section[name] = p
     install_body, activate_body = section["install"], section["activate"]
     assert install_body and activate_body, "sw.js 缺少 install / activate 监听器"
-    assert "addAll" not in install_body, "install 不得预缓存（后端不可达会让 install 失败）"
+    assert "addAll" not in install_body, "install 保持零预缓存，不依赖后端可用性"
     assert "skipWaiting" in install_body
-    assert "clients.matchAll" in activate_body
-    assert ".navigate?.(" in activate_body or ".navigate(" in activate_body, (
-        "activate 必须刷新受控 window client（clients.matchAll + navigate），"
-        "否则新 SW 接管后旧页面仍跑旧 bundle"
-    )
+    assert "clients.claim" in activate_body
+    assert "clients.matchAll" not in activate_body
+    assert ".navigate" not in activate_body
+    assert 'k.startsWith(CACHE_PREFIX)' in activate_body
+    assert 'url.pathname !== "/assets/app_icon.svg"' in section["fetch"]
 
 
 def test_assets_immutable(client):
@@ -140,6 +137,14 @@ def test_assets_immutable(client):
     r = client.get(f"/assets/{js.name}", headers={"Accept-Encoding": "identity"})
     assert r.status_code == 200
     assert r.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+
+@needs_build
+def test_static_app_icon_is_not_immutable(client):
+    """public/ 拷贝的固定 URL 文件会换内容不换名字，禁止永久缓存。"""
+    r = client.get("/assets/app_icon.svg", headers={"Accept-Encoding": "identity"})
+    assert r.status_code == 200
+    assert r.headers["cache-control"] == "no-cache"
 
 
 @needs_build

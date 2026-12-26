@@ -257,7 +257,7 @@ def verify_static_assets(index_rel: str) -> None:
     refs = {m.split("?")[0] for m in re.findall(r'(?:src|href)="(/[^"]+)"', html)}
     local_refs = sorted(r for r in refs if not r.startswith(("http:", "https:", "//")))
     # 后端动态路由不是静态文件：/favicon.ico 由 app.py 按数据目录 favicon.svg 服务
-    # （310367bf，无则 302 回退 app_icon.svg），不在盘上是对的，不算缺失。
+    # （无则直接返回内置 SVG），不在盘上是对的，不算缺失。
     DYNAMIC_ROUTES = {"/favicon.ico"}
     missing = [r for r in local_refs if r not in DYNAMIC_ROUTES and not (index.parent / r.lstrip("/")).is_file()]
     if missing:

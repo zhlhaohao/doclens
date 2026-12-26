@@ -3,8 +3,9 @@
 按预设 ``base_url`` 子串识别供应商体系（遵守 ADR-0011「预设不含
 provider」），异步调各供应商额度接口，归一为两类展示数据：
 
-- 窗口限额（Coding Plan 订阅）：5 小时窗口 + 每周窗口的已用百分比
-  （GLM 国内/Z.AI、Kimi、MiniMax-general；Kimi 新会员无周窗口则省略）
+- 窗口限额（Coding Plan 订阅）：已用百分比窗口
+  （GLM 国内/Z.AI、Kimi、MiniMax-general；Kimi 仅展示 5h 与 Code 月度；
+  不展示周额度与会员共享月度额度）
 - 账户余额（按量付费）：DeepSeek ``GET /user/balance``
 
 移植自 llm-quota.py（GLM/Kimi/MiniMax 解析逻辑），改为纯异步 httpx。
@@ -237,46 +238,75 @@ def _glm_percentage(item: dict) -> float:
     return max(0.0, min(100.0, used / total * 100.0))
 
 
+def _kimi_percentage(detail: dict) -> Optional[float]:
+    """Kimi 额度已用百分比：缺 used 时按 remaining 反推；无法计算则不展示。"""
+    total = _to_float(detail.get("limit"))
+    used = _to_float(detail.get("used"))
+    remaining = _to_float(detail.get("remaining"))
+    if used is None and total is not None and remaining is not None:
+        used = total - remaining
+    if total and total > 0 and used is not None:
+        return max(0.0, min(100.0, used / total * 100.0))
+    return None
+
+
+def _kimi_reset_ms(detail: dict) -> Optional[int]:
+    """重置时间兼容 ISO8601 与秒/毫秒时间戳。"""
+    for key in ("resetTime", "reset_time", "resetAt", "reset_at"):
+        value = detail.get(key)
+        if isinstance(value, str) and not value.strip():
+            continue
+        if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
+            stamp = int(float(value))
+            return stamp * 1000 if stamp < 1_000_000_000_000 else stamp
+        if ms := _iso_to_ms(value):
+            return ms
+    return None
+
+
 def _parse_kimi(payload: dict) -> QuotaInfo:
-    """Kimi Code（实验性接口）：usage=每周（老会员）；limits[]=滚动窗口。
-    新会员无每周额度——按实际返回渲染，缺哪个省哪个（Q13）。"""
+    """Kimi Code：limits[]=5h；usages.limit_month_code=Code 月度额度。
+
+    个人会员已取消周限额；不读取旧 usage，避免显示无效周 0%。
+    新额度响应可能只给 remaining 或 used_ratio，缺失字段不得当作 0%。
+    不读取 limit_month_total（会员共享额度，不属于 Code 专项展示）。
+    """
     windows: list[QuotaWindow] = []
 
-    # 5h 窗口：limits[] 里按时长识别（≈5 小时）
+    # 5h 窗口：limits[] 里按时长识别（≈5 小时），是兜底预检的唯一额度来源。
     for item in payload.get("limits") or []:
         if not isinstance(item, dict):
             continue
         window = item.get("window") or {}
         detail = item.get("detail") or {}
         hours = _window_hours(_to_int(window.get("duration")), window.get("timeUnit"))
-        if hours is None or abs(hours - 5.0) > 0.01:
+        if hours is None or abs(hours - 5.0) > 0.01 or not isinstance(detail, dict):
             continue
-        total = _to_float(detail.get("limit"))
-        used = _to_float(detail.get("used"))
-        pct = used / total * 100.0 if (total and used is not None) else 0.0
+        pct = _kimi_percentage(detail)
+        if pct is None:
+            continue
         windows.append(
             QuotaWindow(
                 label=_window_label(_to_int(window.get("duration")), window.get("timeUnit")),
                 percentage=pct,
-                next_reset_ms=_iso_to_ms(detail.get("resetTime")),
+                next_reset_ms=_kimi_reset_ms(detail),
             )
         )
         break  # 取第一个 5h 窗口
 
-    # 每周额度：usage 字段（老会员；新会员无此字段/为空）
-    usage = payload.get("usage")
-    if isinstance(usage, dict):
-        total = _to_float(usage.get("limit"))
-        used = _to_float(usage.get("used"))
-        if total is not None or used is not None:
-            pct = used / total * 100.0 if (total and used is not None) else 0.0
-            windows.append(
-                QuotaWindow(
-                    label="每周",
-                    percentage=pct,
-                    next_reset_ms=_iso_to_ms(usage.get("resetTime")),
-                )
+    # Kimi 个人会员已取消周限额；不再读取旧 usage，避免无周额度时显示 0%。
+
+    # 新响应的 Code 月度额度：used_ratio 为 0~1 的已用比例。
+    usages = payload.get("usages")
+    monthly = usages.get("limit_month_code") if isinstance(usages, dict) else None
+    if isinstance(monthly, dict) and (ratio := _to_float(monthly.get("used_ratio"))) is not None:
+        windows.append(
+            QuotaWindow(
+                label="Code 月度",
+                percentage=max(0.0, min(100.0, ratio * 100.0)),
+                next_reset_ms=_kimi_reset_ms(monthly),
             )
+        )
 
     if not windows:
         return QuotaInfo(kind="none")

@@ -161,7 +161,7 @@ def test_parse_glm_credit_limit_percentage_fallback():
 
 
 def test_parse_kimi_old_member():
-    """老会员：5h 窗口 + usage 每周额度。"""
+    """旧 usage 周字段也忽略；5h 仍兼容 used。"""
     payload = {
         "usage": {"limit": 100, "used": 35, "remaining": 65, "resetTime": "2026-11-01T00:00:00Z"},
         "limits": [
@@ -172,36 +172,49 @@ def test_parse_kimi_old_member():
         ],
     }
     info = quota_probe._parse_kimi(payload)
-    assert info.kind == "windows"
-    labels = [w.label for w in info.windows]
-    assert "5 小时" in labels
-    assert "每周" in labels
-    w5 = next(w for w in info.windows if w.label == "5 小时")
-    assert w5.percentage == pytest.approx(62.0)
-    assert w5.next_reset_ms is not None
+    assert [w.label for w in info.windows] == ["5 小时"]
+    assert info.windows[0].percentage == pytest.approx(62.0)
+    assert info.windows[0].next_reset_ms is not None
 
 
 def test_parse_kimi_new_member_no_weekly():
-    """新会员：取消每周额度，只显示 5h（Q13 修正版）。"""
+    """新会员：取消每周额度，显示 5h + Code 月度，不展示共享月度。"""
     payload = {
         "limits": [
             {
                 "window": {"duration": 5, "timeUnit": "TIME_UNIT_HOUR"},
-                "detail": {"limit": 50, "used": 10},
+                "detail": {"limit": 50, "remaining": 40},
             }
-        ]
+        ],
+        "usages": {
+            "limit_month_code": {"used_ratio": 0.25, "reset_time": "2026-12-31T00:00:00Z"},
+            "limit_month_total": {"used_ratio": 0.9},
+        },
     }
     info = quota_probe._parse_kimi(payload)
     assert info.kind == "windows"
-    assert [w.label for w in info.windows] == ["5 小时"]
+    assert [w.label for w in info.windows] == ["5 小时", "Code 月度"]
+    assert info.windows[0].percentage == pytest.approx(20.0)
+    assert info.windows[1].percentage == pytest.approx(25.0)
+    assert info.windows[1].next_reset_ms is not None
+
+
+def test_parse_kimi_weekly_ignored():
+    """Kimi 周额度不展示；只有旧 usage 时不产生窗口。"""
+    payload = {"usage": {"limit": "100", "remaining": "40"}}
+    assert quota_probe._parse_kimi(payload).kind == "none"
+
+
+def test_parse_kimi_missing_usage_values_hidden():
+    """额度字段不完整时隐藏该窗口，不把未知用量当作 0%。"""
+    payload = {"usage": {"limit": 100}, "usages": {"limit_month_code": {}}}
+    assert quota_probe._parse_kimi(payload).kind == "none"
 
 
 def test_parse_kimi_no_5h_window():
-    """无 5h 窗口但有 usage → 只显示每周。"""
+    """旧周额度不再展示，无 5h 时无窗口。"""
     payload = {"usage": {"limit": 100, "used": 40}}
-    info = quota_probe._parse_kimi(payload)
-    assert info.kind == "windows"
-    assert [w.label for w in info.windows] == ["每周"]
+    assert quota_probe._parse_kimi(payload).kind == "none"
 
 
 def test_parse_kimi_empty():

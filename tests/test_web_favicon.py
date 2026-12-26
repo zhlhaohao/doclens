@@ -2,7 +2,7 @@
 """项目图标（Project Icon）：``GET /favicon.ico`` 按约定文件动态服务。
 
 约定：``<工作目录>/<数据目录名>/favicon.svg`` 存在即原字节直出；不存在
-302 回退内置 ``/assets/app_icon.svg``。每次请求实时解析当前工作目录，
+直接返回内置 SVG，不经过固定 URL 的静态资源重定向。每次请求实时解析当前工作目录，
 热切换后下一请求自动跟随；缓存 no-cache + ETag 协商（命中 304）。
 不在 /api/ 下 → auth/swap 中间件天然放行（登录页也有图标）。
 """
@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from doclens import config as cfgmod
 from doclens.web_v2 import deps
-from doclens.web_v2.app import create_app
+from doclens.web_v2.app import STATIC_DIR, create_app
 
 
 class _FakeCfg:
@@ -36,10 +36,12 @@ def client(monkeypatch, tmp_path):
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>'
 
 
-def test_favicon_without_file_falls_back_to_builtin(client):
+def test_favicon_without_file_serves_builtin(client):
     r = client.get("/favicon.ico", follow_redirects=False)
-    assert r.status_code == 302
-    assert r.headers["location"] == "/assets/app_icon.svg"
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("image/svg+xml")
+    assert r.headers["cache-control"] == "no-cache"
+    assert r.content == (STATIC_DIR / "assets" / "app_icon.svg").read_bytes()
 
 
 def test_favicon_with_file_served_verbatim(client, tmp_path):
@@ -73,7 +75,7 @@ def test_favicon_follows_workdir_hot_swap(monkeypatch, tmp_path):
     box = {"dir": a}
     monkeypatch.setattr(deps, "get_config", lambda: _FakeCfg(box["dir"]))
     with TestClient(create_app()) as c:
-        assert c.get("/favicon.ico", follow_redirects=False).status_code == 302
+        assert c.get("/favicon.ico", follow_redirects=False).status_code == 200
         box["dir"] = b  # 模拟热切换：config 指向新目录，无需重启
         r = c.get("/favicon.ico")
         assert r.status_code == 200 and r.content == SVG
@@ -106,7 +108,8 @@ def test_favicon_survives_swap_window(monkeypatch, tmp_path):
     monkeypatch.setattr(cfgmod, "data_dirname", lambda: ".cortex")
     monkeypatch.setattr(deps, "get_config", lambda: _FakeCfg(tmp_path))
     with TestClient(create_app()) as c:
-        assert c.get("/favicon.ico", follow_redirects=False).status_code == 302
+        r = c.get("/favicon.ico", follow_redirects=False)
+        assert r.status_code == 200 and r.content
         assert c.get("/api/search").status_code == 503
 
 

@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from doclens import __version__ as CORTEX_VERSION
 from planify import get_version as _planify_version
@@ -368,9 +368,14 @@ def create_app() -> FastAPI:
             时浏览器启发式缓存时长不可控（可能很短，反复回源 1.5 MB 主包）。
             """
 
-            def file_response(self, *args, **kwargs):
-                resp = super().file_response(*args, **kwargs)
-                resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+            def file_response(self, full_path: str, *args, **kwargs):
+                resp = super().file_response(full_path, *args, **kwargs)
+                # Starlette 此处传字符串路径；public/ 下固定名称的文件不走
+                # immutable：内容更新 URL 不变。其他 assets 由 Vite 以内容 hash 命名。
+                resp.headers["Cache-Control"] = (
+                    "public, max-age=31536000, immutable"
+                    if Path(full_path).name != "app_icon.svg" else "no-cache"
+                )
                 return resp
 
         app.mount("/assets", _HashedStaticFiles(directory=assets_dir), name="assets")
@@ -399,18 +404,13 @@ def create_app() -> FastAPI:
         except Exception:
             svg = None
         if svg is not None and svg.is_file():
-            # 传 stat_result 让 ETag 在构造时就绪（否则要到 __call__ 才生成，
-            # 下面的协商判定拿不到）。FileResponse 自身不做 304 判定（那是
-            # StaticFiles 的职责）——协商缓存在此补齐：命中即空体 304。
-            resp = FileResponse(
-                svg, media_type="image/svg+xml", stat_result=svg.stat(),
-                headers={"Cache-Control": "no-cache"},
-            )
-            inm = request.headers.get("if-none-match")
-            if inm and inm == resp.headers.get("etag"):
-                return Response(status_code=304, headers={"Cache-Control": "no-cache", "ETag": inm})
-            return resp
-        return RedirectResponse("/assets/app_icon.svg", status_code=302)
+            return _no_cache_file_response(request, svg, "image/svg+xml")
+        builtin = STATIC_DIR / "assets" / "app_icon.svg"
+        if builtin.is_file():
+            # 不 302 到固定静态 URL：PWA manifest 也直接引用 app_icon.svg，
+            # 该固定资源统一 no-cache + SW network-first，换标后协商即生效。
+            return _no_cache_file_response(request, builtin, "image/svg+xml")
+        return JSONResponse(status_code=404, content={"code": "FAVICON_MISSING"})
 
     @app.get("/sw.js")
     async def _sw(request: Request):

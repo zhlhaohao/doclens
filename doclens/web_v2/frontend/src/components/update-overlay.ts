@@ -114,14 +114,14 @@ export class UpdateOverlay extends LitElement {
     this._phase = "stopping";
   }
 
-  /** 卸 Service Worker + 清 caches 后整页 reload：确保拿到的是新 HTML 而不是缓存旧版。
-   *  失败也要 reload——拿不到 SW 注册就直接刷新，不能卡在遮罩。 */
+  /** 卸 Service Worker + 清本应用 caches 后整页 reload：确保拿到新 HTML 而不是缓存旧版。
+   *  只清 doclens 自己的缓存，不碰同 origin 其他应用；失败也 reload，不能卡在遮罩。 */
   private async _hardReload(): Promise<void> {
     try {
       const regs = await navigator.serviceWorker?.getRegistrations?.();
       await Promise.all((regs ?? []).map((r) => r.unregister().catch(() => {})));
       const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+      await Promise.all(keys.filter((k) => k.startsWith("doclens-static-")).map((k) => caches.delete(k).catch(() => false)));
     } catch {
       /* 无 SW / 无 caches API：直接 reload */
     }

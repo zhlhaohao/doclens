@@ -189,7 +189,7 @@ describe("update-overlay 阶段推进", () => {
     const unregistered: string[] = [];
     const deleted: string[] = [];
     const getRegs = vi.fn(async () => [{ unregister: async () => { unregistered.push("sw"); return true; } }]);
-    const cachesKeys = vi.fn(async () => ["doclens-static-old", "doclens-static-v5"]);
+    const cachesKeys = vi.fn(async () => ["doclens-static-old", "other-app-cache", "doclens-static-v5"]);
     const cachesDelete = vi.fn(async (k: string) => { deleted.push(k); return true; });
     Object.defineProperty(navigator, "serviceWorker", { value: { getRegistrations: getRegs }, configurable: true });
     Object.defineProperty(globalThis, "caches", { value: { keys: cachesKeys, delete: cachesDelete }, configurable: true });

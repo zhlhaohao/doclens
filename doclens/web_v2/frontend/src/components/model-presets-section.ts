@@ -817,13 +817,15 @@ export class ModelPresetsSection extends ToastFlashMixin(LitElement) {
       return html`${data.windows.map((w, i) => {
         const pct = Math.round(w.percentage);
         const high = pct >= 90;
-        const tag = w.label === "每周" ? "周" : w.label.replace(/\s*小时$/, "h");
+        const isMonthlyCode = data.provider === "kimi" && w.label === "Code 月度";
+        const shownPct = isMonthlyCode ? Math.round(100 - w.percentage) : pct;
+        const tag = isMonthlyCode ? "Code 月度" : w.label === "每周" ? "周" : w.label.replace(/\s*小时$/, "h");
         return html`${i > 0
             ? html`<span class="q-full"> · </span><span class="q-tag"> </span>`
-            : nothing}<span class="q-full">${tag === "周" ? "周" : tag}
-            已用 </span><span class="q-tag">${tag}</span><span
+            : nothing}<span class="q-full">${tag}
+            ${isMonthlyCode ? "剩余" : "已用"} </span><span class="q-tag">${isMonthlyCode ? "月余" : tag}</span><span
             class="q-pct ${high ? "q-high" : ""}"
-            >${pct}%</span
+            >${shownPct}%</span
           >${w.next_reset_ms
             ? html`<span class="q-reset"> 重置 ${this._fmtReset(w.next_reset_ms)}</span>`
             : nothing}`;
