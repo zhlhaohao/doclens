@@ -4,23 +4,33 @@
 //   - HTML：network-first，失败回退缓存
 //   - /api/*：不拦截（永远走网络）
 //   - manifest / sw 自身：network-first
-const CACHE_VERSION = "doclens-d111168e-my3ql9jf";
+//
+// 升级链路（2026-12-27，ADR-0126 §8）：
+//   旧版 install 预缓存 "/"——后端短暂不可达时 addAll 整体 reject，install 失败，
+//   新 SW 永远装不上，旧 SW 继续拦截 → 手机长时间卡旧 bundle。
+//   现在 install 只做 skipWaiting（零网络请求，不会失败）；activate 清旧缓存并
+//   刷新受控页面，让新 HTML → 新 hash bundle 的链路在下一次导航立即走通。
+const CACHE_VERSION = "doclens-c29e3afb-my3szyfs";
 const CACHE_NAME = `doclens-static-${CACHE_VERSION}`;
 
 self.addEventListener("install", (event) => {
+  // 不预缓存任何资源：预缓存 "/" 会在后端不可达时让 install 失败（见文件头）。
   self.skipWaiting();
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(["/", "/manifest.webmanifest"])).catch(() => {}),
-  );
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))),
-    ),
+    (async () => {
+      // 清所有非当前版本缓存（含历史 SW 遗留）
+      const keys = await caches.keys();
+      await Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)));
+      await self.clients.claim();
+      // 刷新受控页面：新 SW 接管后旧页面仍在跑旧 bundle，强制重载一次拿到新 HTML。
+      // navigate 可能抛（客户端已关闭 / 浏览器不支持），单点失败不影响其他 client。
+      const clients = await self.clients.matchAll({ type: "window" });
+      await Promise.all(clients.map((c) => Promise.resolve(c.navigate?.(c.url)).catch(() => {})));
+    })(),
   );
-  self.clients.claim();
 });
 
 self.addEventListener("fetch", (event) => {
@@ -29,7 +39,7 @@ self.addEventListener("fetch", (event) => {
 
   const url = new URL(req.url);
   // 只处理 http(s) 同源请求：浏览器插件/用户脚本注入的 chrome-extension://
-  // 请求也会冒泡到本 SW，Cache API 不支持该 scheme（put 抛
+  // 请求也会冒泡到本 SW。Cache API 不支持该 scheme（put 抛
   // "Request scheme 'chrome-extension' is unsupported"）。
   if (url.protocol !== "http:" && url.protocol !== "https:") return;
   if (url.origin !== self.location.origin) return;

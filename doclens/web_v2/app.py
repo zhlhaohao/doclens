@@ -336,17 +336,50 @@ def create_app() -> FastAPI:
             **({"started_at": _STARTED_AT, "code_mtime": _code_mtime()} if _DEV_MODE else {}),
         }
 
+    def _no_cache_file_response(request: Request, path: Path, media_type: str) -> Response:
+        """HTML / SW / manifest 等「入口文档」的协商缓存（2026-12-26）。
+
+        此前这些路由裸 ``FileResponse``——响应只有 ETag/Last-Modified 而无
+        Cache-Control，浏览器按启发式 freshness（10% × age）缓存，部署新版后
+        用户可能长时间拿到旧 index.html → 引用旧 hash bundle，整页旧版。
+        固定为 ``no-cache``：每次都带 If-None-Match 回源协商，命中返 304
+        （省 body 不省请求）；换文件后 ETag 变化即拿新版。FileResponse 自身
+        不做 304 判定（那是 StaticFiles 的职责），协商在此补齐。
+        /assets/* 带 hash，走另一套 ``immutable`` 长缓存（见 _HashedStaticFiles）。
+        """
+        resp = FileResponse(
+            path, media_type=media_type, stat_result=path.stat(),
+            headers={"Cache-Control": "no-cache"},
+        )
+        inm = request.headers.get("if-none-match")
+        if inm and inm == resp.headers.get("etag"):
+            return Response(status_code=304, headers={"Cache-Control": "no-cache", "ETag": inm})
+        return resp
+
     # 前端 SPA 静态文件（仅当 static/ 存在时挂载；详见 Task 29）
     assets_dir = STATIC_DIR / "assets"
     if assets_dir.exists():
         from fastapi.staticfiles import StaticFiles
-        app.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+
+        class _HashedStaticFiles(StaticFiles):
+            """Vite 产物文件名带内容 hash → 内容变则 URL 变，可永久缓存。
+
+            cache-first 的 SW（sw.js）与浏览器 HTTP 缓存都依赖此语义；不加头
+            时浏览器启发式缓存时长不可控（可能很短，反复回源 1.5 MB 主包）。
+            """
+
+            def file_response(self, *args, **kwargs):
+                resp = super().file_response(*args, **kwargs)
+                resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+                return resp
+
+        app.mount("/assets", _HashedStaticFiles(directory=assets_dir), name="assets")
 
     @app.get("/manifest.webmanifest")
-    async def _manifest():
+    async def _manifest(request: Request):
         m = STATIC_DIR / "manifest.webmanifest"
         if m.exists():
-            return FileResponse(m, media_type="application/manifest+json")
+            return _no_cache_file_response(request, m, "application/manifest+json")
         return JSONResponse(status_code=404, content={"code": "MANIFEST_MISSING"})
 
     @app.get("/favicon.ico")
@@ -380,10 +413,10 @@ def create_app() -> FastAPI:
         return RedirectResponse("/assets/app_icon.svg", status_code=302)
 
     @app.get("/sw.js")
-    async def _sw():
+    async def _sw(request: Request):
         p = STATIC_DIR / "sw.js"
         if p.exists():
-            return FileResponse(p, media_type="application/javascript")
+            return _no_cache_file_response(request, p, "application/javascript")
         return JSONResponse(status_code=404, content={"code": "SW_MISSING"})
 
     @app.get("/jsbridge.js")
@@ -399,11 +432,15 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=404, content={"code": "JSBRIDGE_MISSING"})
 
     @app.get("/{full_path:path}")
-    async def spa(full_path: str):
-        """SPA fallback：所有非 /api 路径都返回 index.html（若存在）。"""
+    async def spa(full_path: str, request: Request):
+        """SPA fallback：所有非 /api 路径都返回 index.html（若存在）。
+
+        协商缓存（no-cache + 304）：部署新版后浏览器下次导航即拿新 HTML；
+        命中返 304 省 body。
+        """
         index = STATIC_DIR / "index.html"
         if index.exists():
-            return FileResponse(index)
+            return _no_cache_file_response(request, index, "text/html")
         return JSONResponse(
             status_code=404,
             content={"code": "FRONTEND_NOT_BUILT", "detail": "前端未构建，请先 vite build"},

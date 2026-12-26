@@ -66,6 +66,28 @@ tsc -p tsconfig.build.json --noEmit && vite build && node scripts/bump-sw-versio
 
 全仓 grep 零命中——唯一 Worker 是 pdf.js 自带的。
 
+### 8. install 零预缓存 + activate 刷新受控页面（2026-12-27 补记）
+
+**事故**（2026-12-26 真机）：手机 WebView 访问 `:17060` 长期卡旧 bundle。服务端链路
+（nginx → 7060）拿到的是新 HTML + 新 `CACHE_VERSION`，问题 100% 在手机本地：旧 SW
+install 时预缓存 `"/"`，后端短暂不可达 → `addAll` 整体 reject → 新 SW **永远装不上**，
+旧 SW 继续拦截 `/` 与 `/assets/*`。Android WebView 没有清 SW 存储的公开 API
+（crbug 1242167，2021 年至今未修），宿主 App 也救不了。
+
+**决策**（`public/sw.js`）：
+
+1. **install 不预缓存任何资源**，只做 `skipWaiting()`——零网络请求，install 不会失败。
+   离线回退能力不丢：HTML 本来就是 network-first，首次成功加载会写入缓存。
+2. **activate 清旧缓存 + `clients.claim()` + 刷新受控 window client**——新 SW 接管后
+   旧页面仍在跑旧 bundle，不刷一次要等用户下次导航才生效。
+3. 其余策略不变：`/assets/*` 仍 cache-first（hash 文件名，发版才变），HTML 仍
+   network-first 失败回退。
+
+**代价**：发版后首次打开多拉一次新 bundle（本来就无法避免）；日常打开零额外请求。
+
+**边界**：`clients.matchAll` 的 `navigate()` 单点失败（client 已关闭）被吞，不影响其他
+client；离线时刷新落回 HTML 回退缓存，行为同升级前。
+
 ## 后果
 
 - **第三步是硬前提**：只跑 `tsc && vite build` 会让移动端 PWA 卡在旧 bundle
@@ -73,5 +95,6 @@ tsc -p tsconfig.build.json --noEmit && vite build && node scripts/bump-sw-versio
 - **无 `build.target` 但靠 pdf-compat 支持旧浏览器**（ADR-0125 §5）：
   两者是否一致需留意——Vite 默认 target 是现代浏览器，pdf-compat 手工补的是更旧的 API。
 - **`__BUILD_INFO__` 是排障依据**：用户报「改了没生效」时，先看 about 弹窗的 hash 是否与预期一致。
-- **验证**：`tests/version-check` 相关（后端侧）。**SW 缓存策略与 CACHE_VERSION 注入无前端测试**——
-  属构建链行为，靠手工验证（构建后检查 `static/sw.js` 的版本号是否变化）。
+- **验证**：`tests/test_web_static_cache.py` 守缓存头契约与 `CACHE_VERSION` 已 bump；
+  `test_sw_upgrade_contract` 守 §8 的 install 零预缓存 + activate 刷新契约。SW 运行时
+  行为属构建链，仍靠手工验证。
