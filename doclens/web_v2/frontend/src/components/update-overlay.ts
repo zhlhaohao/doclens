@@ -104,11 +104,28 @@ export class UpdateOverlay extends LitElement {
     this._firstFailureAt = null;
     if (this.target && version === this.target) {
       this._phase = "restarted";
-      // 让新 bundle 生效（SW CACHE_VERSION 已随构建变化，reload 即新）
-      setTimeout(() => window.location.reload(), 600);
+      // 让新 bundle 生效：**先卸 SW 缓存再 reload**。SW 的 HTML 策略是 network-first
+      // 失败回退缓存——升级窗口里若新实例短暂不可达，reload 会拿到缓存的旧 index.html
+      // 并复活整套旧前端（2026-12-26 真机：升到 dev48 后页面回退到没有「检查更新」
+      // 按钮的老版本）。卸载后 reload 直连后端拿新 HTML；新 SW 会在页面加载后重新注册。
+      setTimeout(() => void this._hardReload(), 600);
       return;
     }
     this._phase = "stopping";
+  }
+
+  /** 卸 Service Worker + 清 caches 后整页 reload：确保拿到的是新 HTML 而不是缓存旧版。
+   *  失败也要 reload——拿不到 SW 注册就直接刷新，不能卡在遮罩。 */
+  private async _hardReload(): Promise<void> {
+    try {
+      const regs = await navigator.serviceWorker?.getRegistrations?.();
+      await Promise.all((regs ?? []).map((r) => r.unregister().catch(() => {})));
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k).catch(() => false)));
+    } catch {
+      /* 无 SW / 无 caches API：直接 reload */
+    }
+    window.location.reload();
   }
 
   render() {

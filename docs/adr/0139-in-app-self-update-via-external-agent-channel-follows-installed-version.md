@@ -150,6 +150,18 @@ dev40→dev41 自更新成功（51 秒装上、relaunch 正确），但新开的
 
 **未解之谜**：8001 为什么没应答 prepare 没有定论（它是 dev42 代码、端点存在、token 同一份状态文件）。可能：它当时的工作目录已是 `~/.doclens`（上一次升级的受害者）导致 `_installed_only` 或索引异常，或 prepare 的 token 校验时序（状态文件刚写、另一实例读到旧 token）。现在有状态码日志，下次复现可直接定位。
 
+### 16. 真机：升级后页面回退到老前端 + 会话列表串目录（2026-12-26）
+
+dev47→dev48 升级成功，8000 实例正确回到 dev48。但用户另一个标签页（`localhost:8001`）显示**老前端**（没有「检查更新」按钮）且**会话列表是另一个工作目录的**。
+
+**不是升级器的 bug**：8001 实例在升级前就已退出（昨晚 relaunch 后到今早之间关掉了），今早 discover 列表里没有它，升级器只重启了 8000——正确行为。
+
+根因是 **Service Worker 的离线回退**（ADR-0126）：SW 对 HTML 是 network-first、失败回退缓存；对 `/assets/*` 是 cache-first。8001 后端死后，该标签页 reload 时 HTML 请求失败 → 回退到**缓存的旧 `index.html`** → 它引用旧 hash 的 bundle → cache-first 命中 → 整套旧前端被完整复活，看起来像「应用还在、只是版本老了」。「会话列表串目录」是它的副作用：该标签页 localStorage 存的是 8001→`doclens-site` 的会话 id，旧 bundle 拿这些 id 去请求。「后端确实 48」是用户另开的 8000 标签页，不是同一个页面。
+
+修正（`update-overlay.ts`）：升级完成 reload 前**先卸 Service Worker + 清 caches**（`_hardReload`）——升级窗口里新实例可能短暂不可达，直接 reload 会落进同一个回退陷阱拿到旧 HTML。卸载后 reload 直连后端拿新 HTML；新 SW 随页面加载重新注册。
+
+**更大的教训**：SW 的离线缓存让「后端死了」看起来像「应用还在」——这对 PWA 离线是特性，对排障是陷阱。连着已死后端的标签页会伪装成正常运行。本决议不动 SW 策略（离线是 ADR-0126 的设计目标），但升级路径必须绕开它。
+
 ## 否决方案
 
 - **GUI 进程内 `subprocess.run(pip)` 后 `os.execv` 自替换**：Windows 文件锁 → 半升级；`os.execv` 在 Windows 语义不完整；没有父进程负责重启。

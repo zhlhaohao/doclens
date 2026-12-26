@@ -184,6 +184,15 @@ describe("update-overlay 阶段推进", () => {
     });
     const reload = vi.fn();
     Object.defineProperty(window, "location", { value: { ...window.location, reload }, configurable: true });
+    // SW 卸载 + caches 清除要被断言：升级窗口里新实例短暂不可达时，SW 的 HTML 回退
+    // 会复活整套旧前端（2026-12-26 dev48 真机）——reload 前必须先拆缓存
+    const unregistered: string[] = [];
+    const deleted: string[] = [];
+    const getRegs = vi.fn(async () => [{ unregister: async () => { unregistered.push("sw"); return true; } }]);
+    const cachesKeys = vi.fn(async () => ["doclens-static-old", "doclens-static-v5"]);
+    const cachesDelete = vi.fn(async (k: string) => { deleted.push(k); return true; });
+    Object.defineProperty(navigator, "serviceWorker", { value: { getRegistrations: getRegs }, configurable: true });
+    Object.defineProperty(globalThis, "caches", { value: { keys: cachesKeys, delete: cachesDelete }, configurable: true });
     const el = await fixture<UpdateOverlay>(html`<update-overlay .target=${"1.2.127"}></update-overlay>`);
     await elementUpdated(el);
     expect(deepText(el.shadowRoot)).toContain("正在停止服务");
@@ -203,7 +212,9 @@ describe("update-overlay 阶段推进", () => {
     await elementUpdated(el);
     expect(deepText(el.shadowRoot)).toContain("重启完成");
     await vi.advanceTimersByTimeAsync(1000);
-    expect(reload).toHaveBeenCalled();
+    await vi.waitFor(() => expect(reload).toHaveBeenCalled());
+    expect(unregistered).toEqual(["sw"]);
+    expect(deleted.sort()).toEqual(["doclens-static-old", "doclens-static-v5"]);
     vi.useRealTimers();
   });
 });
