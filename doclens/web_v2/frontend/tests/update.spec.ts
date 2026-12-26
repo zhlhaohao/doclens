@@ -65,7 +65,10 @@ function stubFetch(routes: Record<string, unknown | (() => unknown)>) {
 
 describe("about-dialog 检查更新（ADR-0139）", () => {
   beforeEach(() => localStorage.clear());
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   it("dev=true 不渲染检查更新入口", async () => {
     stubFetch({ "/api/health": { ...HEALTH, dev: true } });

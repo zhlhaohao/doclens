@@ -8,6 +8,7 @@ import { savePendingUpdate } from "../utils/update-pending";
 import { measureNetworkSpeed } from "../api/network";
 import type { NetworkSpeedResult, NetworkTestProgress } from "../api/network";
 import "./c-dialog";
+import "./icon";
 
 /** 运行情况快照（/api/health.runtime，ADR-0037；rss_mb psutil 缺席为 null） */
 interface RuntimeVitals {
@@ -135,19 +136,18 @@ export class AboutDialog extends LitElement {
       padding: 2px 10px;
     }
     .network-test {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: var(--cortex-space-2);
       border-top: 1px solid var(--cortex-border);
       padding-top: var(--cortex-space-3);
-    }
-    .network-test .headline {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: var(--cortex-space-3);
       font-family: var(--cortex-font);
     }
-    .network-test .label {
-      font-size: var(--cortex-fs-sm);
-      color: var(--cortex-text);
+    .network-test .controls {
+      display: flex;
+      align-items: center;
+      gap: var(--cortex-space-2);
     }
     .network-test button {
       font-size: var(--cortex-fs-xs);
@@ -155,10 +155,26 @@ export class AboutDialog extends LitElement {
       white-space: nowrap;
     }
     .network-test .status {
-      margin-top: var(--cortex-space-2);
       font-family: var(--cortex-font);
       font-size: var(--cortex-fs-xs);
       color: var(--cortex-text-muted);
+    }
+    .network-test .metrics {
+      display: flex;
+      align-items: center;
+      gap: var(--cortex-space-2);
+      white-space: nowrap;
+      font-family: var(--cortex-font-mono);
+      font-size: var(--cortex-fs-xs);
+    }
+    .network-test .metrics > span {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .network-test .metrics doclens-icon {
+      color: var(--cortex-text-muted);
+      font-size: var(--cortex-fs-sm);
     }
     .network-test .error {
       color: var(--cortex-danger);
@@ -197,6 +213,8 @@ export class AboutDialog extends LitElement {
   @state() private _networkStep: NetworkTestProgress | null = null;
   @state() private _networkResult: NetworkSpeedResult | null = null;
   @state() private _networkError = "";
+
+  private _networkHealthGeneration = 0;
 
   /** 后端 runtime 快照（/api/health.runtime；rss_mb psutil 缺席时为 null） */
   private _runtime(): RuntimeVitals | null {
@@ -245,7 +263,10 @@ export class AboutDialog extends LitElement {
         this._loadHealth();
         // 运行情况 5s 轮询（ADR-0037）：打开期间持续刷新，关闭即清
         this._pollTimer = window.setInterval(
-          () => void this._loadHealth(),
+          () => {
+        // 测速时不请求 health：既不干扰带宽测量，也不清空重绘弹窗信息。
+        if (this._networkStep === null) void this._loadHealth();
+      },
           5000,
         );
       } else {
@@ -290,39 +311,43 @@ export class AboutDialog extends LitElement {
   }
 
   private async _loadHealth(): Promise<void> {
-    this._health = null;
-    this._healthError = false;
+    const generation = this._networkHealthGeneration;
+    let data: {
+      version?: string;
+      planify_version?: string;
+      treesearch_version?: string;
+      dev?: boolean;
+      started_at?: string;
+      code_mtime?: string;
+      runtime?: RuntimeVitals;
+    };
     try {
-      // no-store：health 无 Cache-Control 头时浏览器会对 GET 启发式缓存，
-      // 导致「改代码未重启」的状态滞后一拍（实测踩坑）
       const res = await fetch("/api/health", { cache: "no-store" });
       if (!res.ok) throw new Error(String(res.status));
-      const data = (await res.json()) as {
-        version?: string;
-        planify_version?: string;
-        treesearch_version?: string;
-        dev?: boolean;
-        started_at?: string;
-        code_mtime?: string;
-        runtime?: RuntimeVitals;
-      };
-      this._health = {
-        version: data.version ?? "?",
-        planify_version: data.planify_version,
-        treesearch_version: data.treesearch_version,
-        dev: data.dev ?? false,
-        started_at: data.started_at,
-        code_mtime: data.code_mtime,
-        runtime: data.runtime,
-      };
-      // WebView 远程调试辅助（仅开发模式）
-      if (this._health.dev) {
-        console.info(
-          `[about] 前端构建 ${__BUILD_INFO__} | bundle ${this._currentBundle()}`,
-        );
-      }
+      data = await res.json();
     } catch {
-      this._healthError = true;
+      if (generation === this._networkHealthGeneration && this._networkStep === null) {
+        this._healthError = true;
+      }
+      return;
+    }
+    // 测速前的在途 health 响应也不得覆盖快照：其结果已过期，且会触发整窗重绘。
+    if (generation !== this._networkHealthGeneration || this._networkStep !== null) return;
+    this._health = {
+      version: data.version ?? "?",
+      planify_version: data.planify_version,
+      treesearch_version: data.treesearch_version,
+      dev: data.dev ?? false,
+      started_at: data.started_at,
+      code_mtime: data.code_mtime,
+      runtime: data.runtime,
+    };
+    this._healthError = false;
+    // WebView 远程调试辅助（仅开发模式）
+    if (this._health.dev) {
+      console.info(
+        `[about] 前端构建 ${__BUILD_INFO__} | bundle ${this._currentBundle()}`,
+      );
     }
   }
 
@@ -346,6 +371,8 @@ export class AboutDialog extends LitElement {
     this._networkResult = null;
     this._networkError = "";
     this._networkStep = "latency";
+    this._networkHealthGeneration += 1;
+    this._stopPolling();
     try {
       this._networkResult = await measureNetworkSpeed((step) => {
         this._networkStep = step;
@@ -354,50 +381,42 @@ export class AboutDialog extends LitElement {
       this._networkError = error instanceof Error ? error.message : "测速失败，请重试";
     } finally {
       this._networkStep = null;
+      if (this.open) {
+        void this._loadHealth();
+        this._pollTimer = window.setInterval(() => {
+          if (this._networkStep === null) void this._loadHealth();
+        }, 5000);
+      }
     }
   }
 
   private _networkBox() {
-    const status: Record<NetworkTestProgress, string> = {
-      latency: "正在测量往返时延…",
-      download: "正在测试下载带宽（4 MiB）…",
-      upload: "正在测试上传带宽（4 MiB）…",
-    };
     const result = this._networkResult;
-    const mib = result ? result.transferBytes / (1024 * 1024) : 4;
     return html`
       <section class="network-test" aria-label="网络测速">
-        <div class="headline">
-          <span class="label">浏览器 ↔ 后端</span>
+        <div class="metrics" aria-live="polite" title="浏览器 ↔ 后端；下载、上传各测试 4 MiB">
+          <span aria-label="时延" title="时延：5 次 HTTP 空请求的最小往返时间">
+            <doclens-icon name="timer" aria-hidden="true"></doclens-icon>${result ? `${result.latencyMs.toFixed(1)} ms` : "—"}
+          </span>
+          <span aria-label="下载带宽" title="下载带宽">
+            <doclens-icon name="download" aria-hidden="true"></doclens-icon>${result ? `${result.downloadMbps.toFixed(1)} Mbps` : "—"}
+          </span>
+          <span aria-label="上传带宽" title="上传带宽">
+            <doclens-icon name="upload" aria-hidden="true"></doclens-icon>${result ? `${result.uploadMbps.toFixed(1)} Mbps` : "—"}
+          </span>
+        </div>
+        <div class="controls">
           <button class="plain" type="button"
             ?disabled=${this._networkStep !== null}
             @click=${this._onNetworkTest}>
             ${this._networkStep !== null ? "测速中…" : result || this._networkError ? "重新测速" : "开始测速"}
           </button>
+          ${this._networkStep !== null
+            ? html`<doclens-icon class="status" name="loader" role="status" aria-label="正在测速"></doclens-icon>`
+            : this._networkError
+              ? html`<span class="status error" role="alert" title=${this._networkError}>测速失败</span>`
+              : null}
         </div>
-        <div class="vitals-grid" aria-live="polite">
-          <div class="vital">
-            <span class="vital-k" title="5 次 HTTP 空请求的最小往返时间">时延</span>
-            <span class="vital-v">${result ? `${result.latencyMs.toFixed(1)} ms` : "—"}</span>
-          </div>
-          <div class="vital">
-            <span class="vital-k" title="每次测试下载与上传各传输 4 MiB">数据量</span>
-            <span class="vital-v">${result ? `${mib} MiB × 2` : "—"}</span>
-          </div>
-          <div class="vital">
-            <span class="vital-k">下载</span>
-            <span class="vital-v">${result ? `${result.downloadMbps.toFixed(1)} Mbps` : "—"}</span>
-          </div>
-          <div class="vital">
-            <span class="vital-k">上传</span>
-            <span class="vital-v">${result ? `${result.uploadMbps.toFixed(1)} Mbps` : "—"}</span>
-          </div>
-        </div>
-        ${this._networkStep !== null
-          ? html`<div class="status" role="status">${status[this._networkStep]}</div>`
-          : this._networkError
-            ? html`<div class="status error" role="alert">${this._networkError}</div>`
-            : null}
       </section>
     `;
   }

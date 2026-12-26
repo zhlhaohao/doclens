@@ -82,6 +82,7 @@ import userRoundIcon from "lucide-static/icons/user-round.svg?raw";
 import clipboardCheckIcon from "lucide-static/icons/clipboard-check.svg?raw";
 import badgeCheckIcon from "lucide-static/icons/badge-check.svg?raw";
 import gaugeIcon from "lucide-static/icons/gauge.svg?raw";
+import timerIcon from "lucide-static/icons/timer.svg?raw";
 import userCheckIcon from "lucide-static/icons/user-check.svg?raw";
 import minimize2Icon from "lucide-static/icons/minimize-2.svg?raw";
 import languagesIcon from "lucide-static/icons/languages.svg?raw";
@@ -175,6 +176,7 @@ const ICONS: Record<string, string> = {
   "badge-check": badgeCheckIcon,
   "user-check": userCheckIcon,
   gauge: gaugeIcon,
+  timer: timerIcon,
   "zap-off": zapOffIcon,
   "minimize-2": minimize2Icon,
   language: languagesIcon,

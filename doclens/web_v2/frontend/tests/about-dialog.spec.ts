@@ -19,6 +19,7 @@ describe("<about-dialog>", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it("closed 时不渲染内容", async () => {
@@ -219,13 +220,28 @@ describe("<about-dialog>", () => {
     button.click();
     await elementUpdated(el);
     expect(button.disabled).toBe(true);
-    await vi.waitFor(() => expect(el.shadowRoot?.textContent).toContain("12.5 ms"));
-    const text = el.shadowRoot?.textContent ?? "";
-    expect(text).toContain("33.6 Mbps"); // 4 MiB / 1s
-    expect(text).toContain("16.8 Mbps"); // 4 MiB / 2s
-    expect(text).toContain("4 MiB × 2");
-    expect(text).toContain("重新测速");
+    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(fetchMock.mock.calls.filter(([url]) => url === "/api/network/ping")).toHaveLength(5);
+    expect(el.shadowRoot?.querySelector(".network-test .error")).toBeNull();
+    const metrics = el.shadowRoot?.querySelectorAll(".metrics > span") ?? [];
+    const text = el.shadowRoot?.querySelector(".network-test")?.textContent ?? "";
+    expect(text).toContain("16.8 Mbps"); // 4 MiB / 2s
+    expect(text).not.toContain("数据量");
+    expect(text).not.toContain("MiB × 2");
+    expect(text).not.toContain("时延");
+    expect(text).not.toContain("下载");
+    expect(text).not.toContain("上传");
+    expect(Array.from(metrics).map((item) => item.textContent?.trim())).toEqual([
+      "12.5 ms",
+      "33.6 Mbps",
+      "16.8 Mbps",
+    ]);
+    expect(Array.from(metrics).map((item) => item.querySelector("doclens-icon")?.getAttribute("name"))).toEqual([
+      "timer",
+      "download",
+      "upload",
+    ]);
+    expect(text).toContain("重新测速");
   });
 
   it("测速失败：显示后端错误并允许重试", async () => {
@@ -246,9 +262,93 @@ describe("<about-dialog>", () => {
     const el = await fixture<AboutDialog>(html`<about-dialog .open=${true}></about-dialog>`);
     await elementUpdated(el);
     (el.shadowRoot?.querySelector(".network-test button") as HTMLButtonElement).click();
-    await vi.waitFor(() => expect(el.shadowRoot?.textContent).toContain("时延测试失败：服务暂不可用"));
+    await vi.waitFor(() => expect(el.shadowRoot?.textContent).toContain("测速失败"));
     const button = el.shadowRoot?.querySelector(".network-test button") as HTMLButtonElement;
     expect(button.disabled).toBe(false);
     expect(button.textContent).toContain("重新测速");
+  });
+
+  it("测速期间冻结 health 快照并暂停轮询，结束后恢复", async () => {
+    stubResources([]);
+    vi.useFakeTimers();
+    let now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal);
+    vi.spyOn(crypto, "getRandomValues").mockImplementation(<T extends ArrayBufferView>(array: T): T => array);
+    let completeDownload!: () => void;
+    const downloadReady = new Promise<void>((resolve) => { completeDownload = resolve; });
+    let tick = 0;
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url === "/api/health") {
+        tick += 1;
+        return {
+          ok: true,
+          json: async () => ({
+            version: "1.1.35", dev: false,
+            runtime: { uptime_sec: tick, rss_mb: 100, threads: 1, objects: 1, errors: 0, gc_collections: 0 },
+          }),
+        };
+      }
+      if (url === "/api/network/ping") return { ok: true, json: async () => ({}) };
+      if (url.startsWith("/api/network/download")) {
+        await downloadReady;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        now += 1000;
+        return { ok: true, arrayBuffer: async () => new Uint8Array(4 * 1024 * 1024).buffer };
+      }
+      if (url === "/api/network/upload") {
+        now += 2000;
+        return { ok: true, json: async () => ({ received_bytes: 4 * 1024 * 1024 }) };
+      }
+      throw new Error(`unexpected URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const el = await fixture<AboutDialog>(html`<about-dialog .open=${true}></about-dialog>`);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(el.shadowRoot?.textContent).toContain("00:00:01");
+    (el.shadowRoot?.querySelector(".network-test button") as HTMLButtonElement).click();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/health")).toHaveLength(1);
+    expect(el.shadowRoot?.textContent).toContain("00:00:01");
+    expect(el.shadowRoot?.textContent).not.toContain("获取中");
+    completeDownload();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(el.shadowRoot?.textContent).toContain("16.8 Mbps"));
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/health")).toHaveLength(2);
+    expect(el.shadowRoot?.textContent).toContain("00:00:02");
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(fetchMock.mock.calls.filter(([url]) => url === "/api/health")).toHaveLength(3);
+  });
+
+  it("测速开始时忽略在途 health 响应，不清空已有信息", async () => {
+    stubResources([]);
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(new AbortController().signal);
+    let finishHealth!: () => void;
+    let finishPing!: () => void;
+    const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+      if (url === "/api/health") {
+        await new Promise<void>((resolve) => { finishHealth = resolve; });
+        return { ok: true, json: async () => ({ version: "1.1.35", dev: false }) };
+      }
+      if (url === "/api/network/ping") {
+        await new Promise<void>((resolve) => { finishPing = resolve; });
+        return { ok: false, status: 503, json: async () => ({ detail: "停止" }) };
+      }
+      throw new Error(`unexpected URL: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const el = await fixture<AboutDialog>(html`<about-dialog .open=${true}></about-dialog>`);
+    await vi.advanceTimersByTimeAsync(0);
+    finishHealth();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(el.shadowRoot?.textContent).toContain("1.1.35");
+    (el.shadowRoot?.querySelector(".network-test button") as HTMLButtonElement).click();
+    await vi.advanceTimersByTimeAsync(0);
+    finishPing();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.waitFor(() => expect(el.shadowRoot?.textContent).toContain("测速失败"));
+    expect(el.shadowRoot?.textContent).toContain("1.1.35");
+    expect(el.shadowRoot?.textContent).not.toContain("获取中");
   });
 });
