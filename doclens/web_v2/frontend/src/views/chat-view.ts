@@ -680,7 +680,7 @@ export class ChatView extends LitElement {
         onClick: () => { void this.refresh(); },
       },
       {
-        label: "重命名会话",
+        label: "重命名",
         icon: "pencil",
         onClick: () => { this._ops.openRename(); },
       },

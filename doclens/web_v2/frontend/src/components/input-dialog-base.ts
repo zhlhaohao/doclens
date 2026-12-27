@@ -153,6 +153,9 @@ export abstract class InputDialogBase extends LitElement {
     this.dispatchEvent(new CustomEvent("cancel", { bubbles: true, composed: true }));
   }
 
+  /** 可选辅助按钮（如会话改名框里的「清空」输入框），插到取消之前。 */
+  protected renderExtraAction(): unknown { return nothing; }
+
   render() {
     const showErr = this._touched && !!this._err;
     const blocking = this._errLevel === "error";
@@ -175,6 +178,7 @@ export abstract class InputDialogBase extends LitElement {
           : nothing}
       </div>
       <div class="actions">
+        ${this.renderExtraAction()}
         <button class="plain" @click=${this._cancel}>取消</button>
         <button class="primary" ?disabled=${this._invalid} @click=${this._submit}>${this.submitLabel}</button>
       </div>
