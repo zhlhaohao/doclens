@@ -303,7 +303,7 @@ def test_assignment_dir_hash_and_collision(tmp_path):
 
 
 def test_assignment_dir_pipeline_layout_by_session(tmp_path):
-    """主会话来源 → 员工产物/<会话id>/<员工名>/<request_id>/（ADR-0140，2026-12-28）。
+    """主会话来源 → 员工产物/<会话id前6位>/<员工名>/<request_id>/（ADR-0140，2026-12-28）。
 
     同一主会话里各员工产物并列在会话目录下，下游只需「会话 id + 员工名 + request_id」定位。
     """
@@ -311,7 +311,9 @@ def test_assignment_dir_pipeline_layout_by_session(tmp_path):
     d = er.assignment_dir(tmp_path, "员工产物/market-analyst", "task", now=datetime(2026, 12, 28),
                           employee_name="竞品分析师", request_id="mvp-n1-market", origin_scope=scope)
     # 根固定为 workdir/员工产物，与员工的 artifact_root 无关
-    assert d == tmp_path / "员工产物" / "01MAVT5Y2DG89XTCN5FW74N3G4" / "竞品分析师" / "mvp-n1-market"
+    assert d == tmp_path / "员工产物" / "01MAVT" / "竞品分析师" / "mvp-n1-market"
+    # 会话目录 = ULID 前 6 位，不是完整 id
+    assert len(d.parents[1].name) == er.PIPELINE_SESSION_DIR_LEN
     d_other_root = er.assignment_dir(tmp_path, "完全不同的根", "task", now=datetime(2026, 12, 28),
                                      employee_name="竞品分析师", request_id="mvp-n1-market", origin_scope=scope)
     assert d_other_root == d
@@ -332,7 +334,7 @@ def test_assignment_dir_pipeline_fallbacks(tmp_path):
     # 有会话无 request_id → request_id 段回落日期哈希
     d = er.assignment_dir(tmp_path, "产物", "任务", now=now, employee_name="工蜂-1",
                           request_id="", origin_scope="session:ABC")
-    assert d.parent == tmp_path / "员工产物/ABC/工蜂-1"
+    assert d.parent == tmp_path / "员工产物/ABC/工蜂-1"     # 短 id 不补齐，原样用
     assert d.name == f"20261228-{er._task_hash('任务')}"
     # request_id 清洗后为空（全非法字符）→ 同样回落
     d2 = er.assignment_dir(tmp_path, "产物", "任务", now=now, employee_name="工蜂-1",
