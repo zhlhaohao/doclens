@@ -141,9 +141,11 @@ SCRATCH_SUBDIR = "tmp"
 #: 与各员工 ``artifact_root``（``员工产物/<员工>/``）同在 ``员工产物/`` 下；单次派活形态不受影响。
 PIPELINE_ARTIFACT_ROOT = "员工产物"
 
-#: 会话目录名取 ULID 前 6 位——ULID 前 10 位是毫秒时间戳（48 bit），同一毫秒内才有碰撞风险；
-#: 6 位对一次流水线足够区分，且人眼可读、路径短。碰撞时 ``assignment_dir`` 的序号追加只作用于叶子，
-#: **会话目录层不做碰撞检测**：同毫秒两个会话的概率可忽略，且共用会话目录只是产物并列，不会覆盖。
+#: 会话目录名取 ULID **后 6 位**（纯随机段）——路径短、字母数字混合、字母开头。
+#: **不能取前 6 位**：ULID 前 10 位是毫秒时间戳，取前 6 位等于取时间戳高 30 bit，
+#: 同一 4.4 分钟（2^18 ms）内的所有会话**前缀全同**；而流水线会话天然成簇，同一时段开两条必撞。
+#: 后 6 位是 80 bit 随机段的低 30 bit：1000 个会话碰撞率约 0.023%，且碰撞只导致产物并列
+#: （员工名 / request_id 仍区分），不覆盖。
 PIPELINE_SESSION_DIR_LEN = 6
 
 #: 产物目录内的任务原文文件名（目录名是哈希，语义在这份文件里）
@@ -390,13 +392,13 @@ def assignment_dir(workdir: Path, artifact_root: str, task: str,
     """产物目录（绝对路径）。两种形态，按来源分流：
 
     1. **流水线形态**（``origin_scope`` 是 ``session:<id>``）：
-       ``员工产物/<会话id前6位>/<员工名>/<request_id>/``——**一次流水线一个会话目录**，各员工产物
+       ``员工产物/<会话id后6位>/<员工名>/<request_id>/``——**一次流水线一个会话目录**，各员工产物
        按员工名并列其下，不管员工的 ``artifact_root`` 配成什么。下游只需「会话目录 + 上游员工名 +
        request_id」就能定位上游，编排者不必在 task 里抄绝对路径；用户打开 ``员工产物/<会话目录>/``
        就能看到一次完整流程的全部产物。``request_id`` 缺失或清洗后为空时回落 ``<日期>-<hash6>``。
        根固定为 ``<workdir>/员工产物``（:data:`PIPELINE_ARTIFACT_ROOT`）——与各员工的 ``artifact_root``
-       同一层，但会话目录（6 位 ULID 前缀，字母数字混合、字母开头）与旧形态 ``YYYYMMDD-`` 的目录名
-       形态差异明显，不需要再隔一层。
+       同一层，但会话目录（ULID **后** 6 位，纯随机段，字母数字混合）与旧形态 ``YYYYMMDD-``（8 位数字开头）
+       的目录名形态差异明显，不需要再隔一层。取后 6 位而非前 6 位的原因见 :data:`PIPELINE_SESSION_DIR_LEN`。
     2. **单次派活形态**（无主会话来源——设置页直派 / http / mcp）：
        ``<artifact_root>/<YYYYMMDD>-<hash6>``。2026-12-11 定的形态，保留。
     3. 更旧的 ``<YYYYMMDD>-<中文 slug>`` 目录不受影响（不新建，只兼容读取）。
@@ -414,7 +416,7 @@ def assignment_dir(workdir: Path, artifact_root: str, task: str,
         if not name_seg or name_seg in (".", ".."):
             name_seg = "employee"
         leaf = _request_id_segment(request_id) or f"{now.strftime('%Y%m%d')}-{_task_hash(task)}"
-        base = workdir / PIPELINE_ARTIFACT_ROOT / sid[:PIPELINE_SESSION_DIR_LEN] / name_seg / leaf
+        base = workdir / PIPELINE_ARTIFACT_ROOT / sid[-PIPELINE_SESSION_DIR_LEN:] / name_seg / leaf
     else:
         root = Path(artifact_root)
         root = root if root.is_absolute() else workdir / root
