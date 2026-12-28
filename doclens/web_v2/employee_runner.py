@@ -342,32 +342,82 @@ def slugify(text: str, max_len: int = _SLUG_MAX) -> str:
     return s or "task"
 
 
+#: 产物目录内 request_id 子目录名的最大长度（防极端 request_id 撑爆路径）
+_REQUEST_ID_DIR_MAXLEN = 64
+
+
+def _request_id_segment(request_id: str) -> Optional[str]:
+    """``request_id`` → 目录安全段；空 / 清洗后为空 → None（调用方回落日期哈希）。
+
+    只保留 ``[A-Za-z0-9._-]``，其余替换为 ``-``；首尾的 ``-`` / ``.`` 剥掉（防 ``..`` 与
+    隐藏目录）；超过 :data:`_REQUEST_ID_DIR_MAXLEN` 截断。清洗后必须仍非空且不是纯 ``.``。
+    """
+    rid = (request_id or "").strip()
+    if not rid:
+        return None
+    seg = re.sub(r"[^A-Za-z0-9._-]+", "-", rid)
+    seg = seg.strip("-.")[:_REQUEST_ID_DIR_MAXLEN].strip("-.")
+    if not seg or seg == "." or seg == "..":
+        return None
+    return seg
+
+
+def origin_session_id(origin_scope: str) -> str:
+    """``origin_scope="session:<id>"`` → ``<id>``；其他前缀（http / mcp / 空）→ ``""``。"""
+    scope = (origin_scope or "").strip()
+    if not scope.startswith("session:"):
+        return ""
+    sid = scope[len("session:"):].strip()
+    # 会话 id 是 ULID（[0-9A-Z]），防御性清洗：目录名不能含路径分隔符或 ..
+    if not sid or not re.fullmatch(r"[0-9A-Za-z_-]+", sid):
+        return ""
+    return sid
+
+
 def assignment_dir(workdir: Path, artifact_root: str, task: str,
-                   now: Optional[datetime] = None) -> Path:
-    """产物目录 = ``<artifact_root>/<YYYYMMDD>-<hash6>``（绝对路径）。
+                   now: Optional[datetime] = None, *,
+                   employee_name: str = "", request_id: str = "",
+                   origin_scope: str = "") -> Path:
+    """产物目录（绝对路径）。三种形态，按可用信息从多到少回落：
 
-    2026-12-11 改为**日期 + 任务哈希**（原为「日期 + 任务文本 slug 截断」）：
+    1. **主会话流水线形态**（``origin_scope`` 是 ``session:<id>``）：
+       ``<artifact_root>/_pipelines/<会话id>/<员工名>/<request_id>/``——同一主会话里各员工的
+       产物按员工名并列在会话目录下，下游员工只需知道「会话 id + 上游员工名 + request_id」
+       就能定位上游产物，编排者不必在 task 里抄绝对路径。``request_id`` 缺失或清洗后为空时
+       回落 ``<日期>-<hash6>``。
+    2. **旧日期哈希形态**（无主会话来源——设置页直派 / http / mcp）：
+       ``<artifact_root>/<YYYYMMDD>-<hash6>``。2026-12-11 定的形态，保留。
+    3. 更旧的 ``<YYYYMMDD>-<中文 slug>`` 目录不受影响（不新建，只兼容读取）。
 
-    - 旧形态的 slug 保留中文与中文标点、固定顶格 40 字符，实测 28 个目录
-      全部 48–51 字符且 26 个含 ``：，。（）「」``——路径进正则（参考资料提取）、
-      URL、shell 时都要转义，截断还总落在句子中间（``…要求：报告不少``）。
-    - 哈希取任务文本的 ``sha1`` 前 6 位十六进制：纯 ``[0-9a-f]``，无标点无空格，
-      定长。唯一性由哈希保证；**碰撞时**（同日同任务重复派活）才追加 ``-2``/``-3``。
-    - 任务原文写到产物目录的 ``TASK_NOTE``（``_task.md``），由调用方在 mkdir 后写入
-      ——目录名不再承载语义，语义在文件里。
+    员工名段只做目录安全清洗（非 ``[A-Za-z0-9_.-]`` 的字符替换为 ``-``），不是归一化——两个清洗后同名的员工
+    会共用目录段，但 ``request_id`` 子目录仍区分；碰撞时追加 ``-2`` / ``-3``。
 
-    旧目录（``YYYYMMDD-中文…``）不受影响：两种形态并存，扫描逻辑都按 ``YYYYMMDD-`` 前缀。
+    为什么放 ``_pipelines/`` 子目录而不是直接 ``<artifact_root>/<会话id>/``：
+    会话 id 以数字开头（ULID），与旧形态 ``YYYYMMDD-`` 前缀的扫描逻辑（按 ``YYYYMMDD-``）
+    不冲突，但混在一层人眼难分辨；加一层下划线前缀目录把两种形态分开，旧扫描逻辑零改动。
     """
     root = Path(artifact_root)
     root = root if root.is_absolute() else workdir / root
-    stamp = (now or datetime.now()).strftime("%Y%m%d")
-    digest = hashlib.sha1((task or "").encode("utf-8")).hexdigest()[:HASH_LEN]
-    base = root / f"{stamp}-{digest}"
+    now = now or datetime.now()
+    sid = origin_session_id(origin_scope)
+    if sid:
+        name_seg = re.sub(r"[^\w.-]+", "-", employee_name or "").strip("-.")[:_REQUEST_ID_DIR_MAXLEN].strip("-.")
+        if not name_seg or name_seg in (".", ".."):
+            name_seg = "employee"
+        leaf = _request_id_segment(request_id) or f"{now.strftime('%Y%m%d')}-{_task_hash(task)}"
+        base = root / "_pipelines" / sid / name_seg / leaf
+    else:
+        base = root / f"{now.strftime('%Y%m%d')}-{_task_hash(task)}"
     candidate, n = base, 2
     while candidate.exists():
         candidate = base.with_name(f"{base.name}-{n}")
         n += 1
     return candidate
+
+
+def _task_hash(task: str) -> str:
+    """任务文本 sha1 前 :data:`HASH_LEN` 位（纯 ``[0-9a-f]``，定长）。"""
+    return hashlib.sha1((task or "").encode("utf-8")).hexdigest()[:HASH_LEN]
 
 
 def task_note_path(artifact_dir: Path) -> Path:
@@ -2389,7 +2439,9 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
         _check_internal_skills(employee, loader, runtime=agent.runtime)
         mode = employee.get("work_mode") or MODE_WORK_FIRST
         review_scope = workdir.as_posix()
-        artifact_dir = assignment_dir(workdir, employee["artifact_root"], task)
+        artifact_dir = assignment_dir(workdir, employee["artifact_root"], task,
+                                      employee_name=str(employee.get("name") or ""),
+                                      request_id=request_id, origin_scope=origin_scope)
         artifact_dir.mkdir(parents=True, exist_ok=True)
         (artifact_dir / SCRATCH_SUBDIR).mkdir(exist_ok=True)
         # 目录名是任务哈希：任务原文落 _task.md，人打开目录能看到这次要做什么

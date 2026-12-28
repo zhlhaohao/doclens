@@ -302,6 +302,79 @@ def test_assignment_dir_hash_and_collision(tmp_path):
     assert er.slugify("a/b:c*?") == "a-b-c"          # 仍可用于人读短名
 
 
+def test_assignment_dir_pipeline_layout_by_session(tmp_path):
+    """主会话来源 → <artifact_root>/_pipelines/<会话id>/<员工名>/<request_id>/（2026-12-28）。
+
+    同一主会话里各员工产物并列在会话目录下，下游只需「会话 id + 员工名 + request_id」定位。
+    """
+    scope = "session:01MAVT5Y2DG89XTCN5FW74N3G4"
+    d = er.assignment_dir(tmp_path, "员工产物/market-analyst", "task", now=datetime(2026, 12, 28),
+                          employee_name="竞品分析师", request_id="mvp-n1-market", origin_scope=scope)
+    assert d == (tmp_path / "员工产物/market-analyst/_pipelines/01MAVT5Y2DG89XTCN5FW74N3G4"
+                 / "竞品分析师" / "mvp-n1-market")
+    # 同会话不同员工 → 同一会话目录下不同员工段（员工名段相同，request_id 区分）
+    d2 = er.assignment_dir(tmp_path, "员工产物/market-analyst", "task", now=datetime(2026, 12, 28),
+                           employee_name="竞品分析师", request_id="mvp-n1-market-2", origin_scope=scope)
+    assert d2.parent == d.parent and d2.name == "mvp-n1-market-2"
+    # 碰撞（同 request_id 重派同员工）→ 追加序号
+    d.mkdir(parents=True)
+    d3 = er.assignment_dir(tmp_path, "员工产物/market-analyst", "task", now=datetime(2026, 12, 28),
+                           employee_name="竞品分析师", request_id="mvp-n1-market", origin_scope=scope)
+    assert d3.name == "mvp-n1-market-2"
+
+
+def test_assignment_dir_pipeline_fallbacks(tmp_path):
+    """流水线形态的两个回落：无 request_id → 日期哈希；非 session 来源 → 旧形态。"""
+    now = datetime(2026, 12, 28)
+    # 有会话无 request_id → request_id 段回落日期哈希
+    d = er.assignment_dir(tmp_path, "产物", "任务", now=now, employee_name="工蜂-1",
+                          request_id="", origin_scope="session:ABC")
+    assert d.parent == tmp_path / "产物/_pipelines/ABC/工蜂-1"
+    assert d.name == f"20261228-{er._task_hash('任务')}"
+    # request_id 清洗后为空（全非法字符）→ 同样回落
+    d2 = er.assignment_dir(tmp_path, "产物", "任务", now=now, employee_name="工蜂-1",
+                           request_id="///", origin_scope="session:ABC")
+    assert d2.parent == d.parent and d2.name.startswith("20261228-")
+    # http / mcp / 空来源 → 旧形态（不进 _pipelines）
+    for scope in ("http:emp1", "mcp:client", "", "session:"):
+        d3 = er.assignment_dir(tmp_path, "产物", "任务", now=now, employee_name="x",
+                               request_id="r1", origin_scope=scope)
+        assert d3.parent == tmp_path / "产物" and d3.name.startswith("20261228-"), scope
+
+
+def test_assignment_dir_sanitizes_segments(tmp_path):
+    """员工名 / request_id / 会话 id 都做目录安全清洗，防路径穿越。"""
+    now = datetime(2026, 12, 28)
+    # 员工名含路径分隔符与 ..
+    d = er.assignment_dir(tmp_path, "产物", "t", now=now, employee_name="../etc/passwd",
+                          request_id="r", origin_scope="session:S")
+    assert ".." not in d.parts and d.parent.name == "etc-passwd"
+    # request_id 含 .. 与分隔符
+    d2 = er.assignment_dir(tmp_path, "产物", "t", now=now, employee_name="e",
+                           request_id="../../x", origin_scope="session:S")
+    assert ".." not in d2.parts and d2.name == "x"
+    # request_id 是纯 .. → 回落日期哈希
+    d3 = er.assignment_dir(tmp_path, "产物", "t", now=now, employee_name="e",
+                           request_id="..", origin_scope="session:S")
+    assert d3.name.startswith("20261228-")
+    # 会话 id 含非法字符 → 当作无会话，走旧形态
+    d4 = er.assignment_dir(tmp_path, "产物", "t", now=now, employee_name="e",
+                           request_id="r", origin_scope="session:../evil")
+    assert "_pipelines" not in d4.parts
+    # 员工名清洗后为空 → employee
+    d5 = er.assignment_dir(tmp_path, "产物", "t", now=now, employee_name="///",
+                           request_id="r", origin_scope="session:S")
+    assert d5.parent.name == "employee"
+
+
+def test_origin_session_id():
+    assert er.origin_session_id("session:01ABC") == "01ABC"
+    assert er.origin_session_id("session:") == ""
+    assert er.origin_session_id("http:x") == ""
+    assert er.origin_session_id("") == ""
+    assert er.origin_session_id("session:../x") == ""     # 非法字符不认
+
+
 def test_write_task_note_records_original_task(tmp_path):
     """目录名是哈希 → 任务原文落 _task.md（人打开目录能看出这次要做什么）。"""
     d = er.assignment_dir(tmp_path, "员工产物/x", "写一份竞品分析：三家对比")
