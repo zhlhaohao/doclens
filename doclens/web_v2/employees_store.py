@@ -15,6 +15,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from pydantic import ValidationError
+
 from doclens.config import get_global_cortex_dir
 from doclens.web_v2.models.employee import (
     DEFAULT_TOOL_ALLOWLIST,
@@ -331,10 +333,37 @@ def _install_preset_skills(preset: str) -> list[str]:
     return written
 
 
-def create_from_preset(preset: str, installed: Optional[list[dict]] = None) -> dict:
-    """从预置新增一个员工：拷 employee.json → 算名字 → 装技能（覆盖）→ 过模型校验入库。
+#: 允许用 ``@<文件名>`` 引用预置目录内 Markdown 文件的长文本字段（入库时内联展开）。
+#: 只对预置生效：用户经 API 直接创建员工时字段按字面值，``@`` 开头不展开。
+_PRESET_TEXT_REF_FIELDS = ("prompt", "review_criteria")
 
-    单实例预置已入库 → ``PRESET_ALREADY_INSTALLED``（409）；预置不存在 → ``PRESET_NOT_FOUND``（404）。
+
+def _expand_preset_text(value: object, preset_dir: Path, field: str) -> object:
+    """``@<文件名>`` → 读预置目录下该文件正文（Markdown 原样内联）；其他值原样返回。
+
+    只认预置目录内的相对文件名——含路径分隔符或 ``..`` 一律拒绝，不让预置引用
+    目录外的文件。缺文件 / 空文件抛 ``PRESET_INVALID``，在装技能与入库**之前**失败，
+    不留半成品。非字符串（含 None）原样返回，交由 ``EmployeeCreate`` 校验。
+    """
+    if not (isinstance(value, str) and value.startswith("@")):
+        return value
+    name = value[1:].strip()
+    if not name or "/" in name or "\\" in name or name in (".", ".."):
+        raise EmployeeError(f"{field} 的文件引用不合法：{value!r}", code="PRESET_INVALID")
+    f = preset_dir / name
+    if not f.is_file():
+        raise EmployeeError(f"{field} 引用的文件不存在：{name}", code="PRESET_INVALID")
+    text = f.read_text(encoding="utf-8").strip()
+    if not text:
+        raise EmployeeError(f"{field} 引用的文件为空：{name}", code="PRESET_INVALID")
+    return text
+
+
+def create_from_preset(preset: str, installed: Optional[list[dict]] = None) -> dict:
+    """从预置新增一个员工：拷 employee.json → 算名字 → 展开文本引用 → 装技能（覆盖）→ 过模型校验入库。
+
+    单实例预置已入库 → ``PRESET_ALREADY_INSTALLED``（409）；预置不存在 → ``PRESET_NOT_FOUND``（404）；
+    ``prompt`` / ``review_criteria`` 的 ``@文件`` 引用不合法 → ``PRESET_INVALID``。
     """
     if installed is None:
         installed = list_employees()
@@ -346,10 +375,16 @@ def create_from_preset(preset: str, installed: Optional[list[dict]] = None) -> d
             f"「{item['name']}」已在册（{', '.join(item['installed_as'])}）——要更新请先删除再新增",
             code="PRESET_ALREADY_INSTALLED",
         )
-    raw = json.loads((presets_dir() / preset / "employee.json").read_text(encoding="utf-8"))
+    preset_dir = presets_dir() / preset
+    raw = json.loads((preset_dir / "employee.json").read_text(encoding="utf-8"))
+    for field in _PRESET_TEXT_REF_FIELDS:
+        if field in raw:
+            raw[field] = _expand_preset_text(raw[field], preset_dir, field)
     raw["name"] = item["next_name"]
     _install_preset_skills(preset)
     try:
         return create_employee(EmployeeCreate(**raw))
     except TypeError as e:
         raise EmployeeError(f"预置 {preset} 的 employee.json 不合法：{e}", code="PRESET_INVALID") from None
+    except ValidationError as e:
+        raise EmployeeError(f"预置 {preset} 的 employee.json 不合法：{e}", code="PRESET_INVALID") from e

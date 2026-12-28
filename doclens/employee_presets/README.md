@@ -18,7 +18,9 @@
 employee_presets/
   NOTICE  LICENSE-PiBot  README.md
   researcher/
-    employee.json
+    employee.json                     # prompt / review_criteria 用 @prompt.md / @review.md 引用（示范）
+    prompt.md                         # 身份提示词（Markdown 直接写）
+    review.md                         # 评审标准（原则层：什么是好产物；操作细节在评审技能）
     skills/
       source-notes/SKILL.md           # → 资料卡片.md
       research-report/SKILL.md        # → 调研报告.md
@@ -91,6 +93,29 @@ copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各�
 
 `employee.json` **不是合法的 `EmployeeCreate` 请求**：`model_preset_id` 为空字符串
 （`min_length=1`），这是故意的——防止未经审视直接导入。
+
+### 长文本字段用 `@文件` 引用（2026-12-28 起）
+
+`prompt` 与 `review_criteria` 可以写成 `"@prompt.md"` / `"@review.md"`——从预置新增员工时，
+宿主读预置目录下的该文件正文**内联展开**后入库（`employees_store._expand_preset_text`）。
+入库后员工库存的是展开后的字符串，与预置文件脱钩（删了预置目录员工照常跑，运行时零改动）。
+
+- 只认预置目录内的**相对文件名**：含 `/`、`\`、`..` 一律 `PRESET_INVALID`；缺文件 / 空文件同。
+- **只对预置生效**：用户经 API 直接创建员工时 `@` 开头按字面值，不展开。
+- 其他字段不展开（`description` / `artifact_root` 等照旧）。
+- 不带 `@` 的旧预置原样兼容。**新预置推荐用文件引用**——Markdown 直接写，不用在 JSON 里转义换行与引号；
+也便于与外部 agent 人设文件（如 agency-agents 的 `.md`）逐段对照。
+
+### `review_criteria` 与评审技能的分界
+
+两者都在评审回合注入 LLM，写重复了改一处忘另一处会打架。分工：
+
+| | 回答的问题 | 放什么 | 不放什么 |
+|---|---|---|---|
+| `review_criteria`（员工配置，用户可改） | **什么是好产物** | 跨产物的价值判断、用户的偏好与红线（来源纪律、绝对化用语禁令、证据强度要求） | 操作细节：文件名判型、抽查次数、扣分档位、`submit_review` |
+| `review-<角色>/SKILL.md`（随包分发） | **怎么查、怎么扣分** | 流程步骤、工具预算、三档扣分、分类型必备小节表、结束方式 | 复述 criteria 的原则（只写「评审标准见指令」） |
+
+researcher 预置是示范：`review.md` 收缩到 4 条原则，`review-research/SKILL.md` 保留全部硬性项 / 质量项 / 分类型表。
 
 | 字段 | 模板值 | 创建时怎么处理 |
 |---|---|---|
