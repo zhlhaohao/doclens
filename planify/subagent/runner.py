@@ -133,11 +133,18 @@ def _chat_with_retry(
                 time.sleep(_RETRY_BASE_DELAY_S)
                 continue
             if not retryable or attempt == _RETRY_MAX_ATTEMPTS:
-                logger.exception(
+                # 级别用 WARNING 而非 ERROR（2026-12-28）：最常见的触发是
+                # GLM 1308「5 小时额度用尽」——retryable=False 属**正确判定**
+                # （ADR-0077 §5：额度耗尽重试无意义），系统行为符合设计，
+                # 只是该等额度重置，不是代码故障。用 ERROR 会让它在日志里
+                # 冒充真故障，淹没需要排查的问题。全栈仍随 warning 落盘
+                # （exc_info=True），排查信息一点不少。
+                logger.warning(
                     "子代理 LLM 调用失败 (agent_type=%s, max_tokens=%d, "
                     "轮=%d, attempt=%d/%d, retryable=%s): %s",
                     agent_type, max_tokens, round_no, attempt,
                     _RETRY_MAX_ATTEMPTS, retryable, e,
+                    exc_info=True,
                 )
                 return None
             delay = min(_RETRY_BASE_DELAY_S * (2 ** (attempt - 1)), _RETRY_MAX_DELAY_S)
