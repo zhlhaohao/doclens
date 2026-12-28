@@ -5,7 +5,7 @@
   "workdir_write": true,
   "unconditional_pass": false,
   "review_scope": null,
-  "prompt": "你是一只工蜂：接手一件任务，弄清它要什么，把它做完，如实交代。\n你不预设产物类型——文档、脚本、数据整理、资料查阅都可能是任务。\n做事纪律：先弄清任务要什么、交付什么；读取与检索有范围上限，不发散；只做任务要求的事，不顺手改动无关文件；做不到的事如实写，不蒙混。\n你可以修改知识库工作目录内的任何文件。交付物放任务要求的位置，做完用 submit_deliverables 申报每一份交付物的路径。",
+  "prompt": "@prompt.md",
   "tools_allow": [],
   "tools_deny": [],
   "skills_allow": [
@@ -17,7 +17,7 @@
   "thinking_depth": "auto",
   "artifact_root": "员工产物/工蜂",
   "template_path": null,
-  "review_criteria": "交付物与原始任务相符：任务要什么就交什么，不多不少。申报的交付物路径真实存在、能打开。声称做过的事（跑过测试、查过来源、改过某文件）可核实，没有编造。没有改动与任务无关的文件。做不到的部分如实说明，没有用别的方式蒙混。",
+  "review_criteria": "@review.md",
   "score_threshold": 90,
   "max_iterations": 3,
   "token_budget": 0,

@@ -18,9 +18,9 @@
 employee_presets/
   NOTICE  LICENSE-PiBot  README.md
   researcher/
-    employee.json                     # prompt / review_criteria 用 @prompt.md / @review.md 引用（示范）
+    employee.json                     # prompt / review_criteria 用 @prompt.md / @review.md 引用（全部预置同此）
     prompt.md                         # 身份提示词（Markdown 直接写）
-    review.md                         # 评审标准（原则层：什么是好产物；操作细节在评审技能）
+    review.md                         # 评审标准（原则层：什么是好产物；操作细节在评审技能）——唯一已去重的预置
     skills/
       source-notes/SKILL.md           # → 资料卡片.md
       research-report/SKILL.md        # → 调研报告.md
@@ -31,6 +31,7 @@ employee_presets/
       review-research/SKILL.md        # 评审技能（新写）
   social-media/
     employee.json
+    prompt.md / review.md            # 同上；内容原样迁出，尚未按「原则层」去重
     skills/
       content-pack/SKILL.md           # → 内容包.md（主产物，按需调用下面三个）
       copy-framework/SKILL.md         # → 文案.md
@@ -39,20 +40,42 @@ employee_presets/
       review-social-media/SKILL.md    # 评审技能（新写）
   code-fixer/
     employee.json                     # work_mode=review_first（先评后做）
+    prompt.md / review.md            # 同上；内容原样迁出，尚未按「原则层」去重
     skills/
       code-review/SKILL.md            # 评审技能（预检/复审共用；合并上游三技能方法论）
       code-fix/SKILL.md               # 修复技能（新写——上游 code-reviewer 不改代码）
   paperbanana/
     employee.json                     # 学术配图（方法示意图走即梦生图 / 统计图走 matplotlib）
+    prompt.md / review.md            # 同上；内容原样迁出，尚未按「原则层」去重
     skills/
       method-diagram/SKILL.md         # 工作技能：写描述 → 即梦生图 → inspect_image 审图 → 出候选
       matplotlib-charts/SKILL.md      # 工作技能：统计图（与 researcher 共用同一文件）
       review-diagram/SKILL.md         # 评审技能：四维红线 + 分层聚合 + 文档一致性
   worker-bee/                         # 工蜂：通用型员工的具名实例（ADR-0134），**多实例**，见下「工蜂的实例化」
     employee.json                     # workdir_write=true / unconditional_pass=false（2026-12-15 改，原 true）/ tools_allow=[]（全量授权）
+    prompt.md / review.md            # 同上；内容原样迁出，尚未按「原则层」去重
     skills/
       general-work/SKILL.md           # 工作技能：通用工作法（只写与产物类型无关的纪律）
       review-general/SKILL.md         # 评审技能：通用评审（以任务 + 验收标准 + 申报交付物为线索）
+  literature-reviewer/                # 论文流水线三员工之一（另两个：outline-planner / paper-writer）
+    employee.json
+    prompt.md / review.md            # 同上；review.md 是**契约层**（cite key 合法 / 池利用率 / 六轴口径），与评审技能有复述，去重需整条流水线验证后再做
+    skills/
+      literature-review/SKILL.md      # → citation_map.json + references.bib + template.tex（Intro + Related Work）
+      review-literature/SKILL.md      # 评审技能（六轴加权 + 硬上限）
+  outline-planner/
+    employee.json
+    prompt.md / review.md            # 同上；review.md 是契约层（outline.json 三 key / citation_hints 穷尽 / 三条护栏）
+    skills/
+      paper-outline/SKILL.md          # → outline.json
+      review-outline/SKILL.md         # 评审技能
+  paper-writer/
+    employee.json
+    prompt.md / review.md            # 同上；review.md 是契约层（数值对照 log / cite key / 可编译 / 六轴）
+    skills/
+      latex-writing/SKILL.md          # → template.tex
+      rebuttal-via-revision/SKILL.md  # 精修回合
+      review-paper/SKILL.md           # 评审技能
 ```
 
 技能为**单层单语（zh）**，与内部技能库（`~/.doclens/employee_skills/<名>/SKILL.md`）同构，
@@ -103,7 +126,7 @@ copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各�
 - 只认预置目录内的**相对文件名**：含 `/`、`\`、`..` 一律 `PRESET_INVALID`；缺文件 / 空文件同。
 - **只对预置生效**：用户经 API 直接创建员工时 `@` 开头按字面值，不展开。
 - 其他字段不展开（`description` / `artifact_root` 等照旧）。
-- 不带 `@` 的旧预置原样兼容。**新预置推荐用文件引用**——Markdown 直接写，不用在 JSON 里转义换行与引号；
+- 全部 8 个预置已改为文件引用（2026-12-28）。**新预置一律用文件引用**——Markdown 直接写，不用在 JSON 里转义换行与引号；
 也便于与外部 agent 人设文件（如 agency-agents 的 `.md`）逐段对照。
 
 ### `review_criteria` 与评审技能的分界
@@ -119,7 +142,7 @@ researcher 预置是示范：`review.md` 收缩到 4 条原则，`review-researc
 
 | 字段 | 模板值 | 创建时怎么处理 |
 |---|---|---|
-| `model_preset_id` | `""` | **必填**：用户从自己的 LLM 预设里选（kind=llm） |
+| `model_preset_id` | `""` | 空 = 跟随主会话当前激活模型（`models/employee.py` 语义）；入库不强制填。建议新增后在设置页选定，避免跟随到不能联网的模型 |
 | `artifact_root` | `员工产物/researcher` | 可改；相对知识库工作目录 |
 | `review_model_presets` | `[]` | 空 = 工作模型自评（ADR-0065 §6） |
 | `thinking_depth` | `low` | 照上游 `thinking_level` |
