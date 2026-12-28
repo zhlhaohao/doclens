@@ -137,6 +137,10 @@ KNOWN_BUILTIN_TOOLS: frozenset[str] = frozenset({
 #: 产物目录内的临时文件子目录
 SCRATCH_SUBDIR = "tmp"
 
+#: 流水线形态的产物根（相对知识库工作目录）：``员工产物/<会话id>/<员工名>/<request_id>/``。
+#: 与各员工 ``artifact_root``（``员工产物/<员工>/``）同在 ``员工产物/`` 下；单次派活形态不受影响。
+PIPELINE_ARTIFACT_ROOT = "员工产物"
+
 #: 产物目录内的任务原文文件名（目录名是哈希，语义在这份文件里）
 TASK_NOTE = "_task.md"
 
@@ -378,35 +382,37 @@ def assignment_dir(workdir: Path, artifact_root: str, task: str,
                    now: Optional[datetime] = None, *,
                    employee_name: str = "", request_id: str = "",
                    origin_scope: str = "") -> Path:
-    """产物目录（绝对路径）。三种形态，按可用信息从多到少回落：
+    """产物目录（绝对路径）。两种形态，按来源分流：
 
-    1. **主会话流水线形态**（``origin_scope`` 是 ``session:<id>``）：
-       ``<artifact_root>/_pipelines/<会话id>/<员工名>/<request_id>/``——同一主会话里各员工的
-       产物按员工名并列在会话目录下，下游员工只需知道「会话 id + 上游员工名 + request_id」
-       就能定位上游产物，编排者不必在 task 里抄绝对路径。``request_id`` 缺失或清洗后为空时
-       回落 ``<日期>-<hash6>``。
-    2. **旧日期哈希形态**（无主会话来源——设置页直派 / http / mcp）：
+    1. **流水线形态**（``origin_scope`` 是 ``session:<id>``）：
+       ``员工产物/<会话id>/<员工名>/<request_id>/``——**一次流水线一个会话目录**，各员工产物
+       按员工名并列其下，不管员工的 ``artifact_root`` 配成什么。下游只需「会话 id + 上游员工名 +
+       request_id」就能定位上游，编排者不必在 task 里抄绝对路径；用户打开 ``员工产物/<会话id>/``
+       就能看到一次完整流程的全部产物。``request_id`` 缺失或清洗后为空时回落 ``<日期>-<hash6>``。
+       根固定为 ``<workdir>/员工产物``（:data:`PIPELINE_ARTIFACT_ROOT`）——与各员工的 ``artifact_root``
+       同一层，但会话 id（26 位 ULID）与旧形态 ``YYYYMMDD-`` 的目录名形态差异明显，不需要再隔一层。
+    2. **单次派活形态**（无主会话来源——设置页直派 / http / mcp）：
        ``<artifact_root>/<YYYYMMDD>-<hash6>``。2026-12-11 定的形态，保留。
     3. 更旧的 ``<YYYYMMDD>-<中文 slug>`` 目录不受影响（不新建，只兼容读取）。
 
     员工名段只做目录安全清洗（非 ``[A-Za-z0-9_.-]`` 的字符替换为 ``-``），不是归一化——两个清洗后同名的员工
     会共用目录段，但 ``request_id`` 子目录仍区分；碰撞时追加 ``-2`` / ``-3``。
 
-    为什么放 ``_pipelines/`` 子目录而不是直接 ``<artifact_root>/<会话id>/``：
-    会话 id 以数字开头（ULID），与旧形态 ``YYYYMMDD-`` 前缀的扫描逻辑（按 ``YYYYMMDD-``）
-    不冲突，但混在一层人眼难分辨；加一层下划线前缀目录把两种形态分开，旧扫描逻辑零改动。
+    写入边界不变：员工仍只能写自己的 ``artifact_dir``（宿主按它 bind），会话目录下其他员工的
+    子目录对它可读不可写。
     """
-    root = Path(artifact_root)
-    root = root if root.is_absolute() else workdir / root
     now = now or datetime.now()
     sid = origin_session_id(origin_scope)
     if sid:
+        root = workdir / PIPELINE_ARTIFACT_ROOT
         name_seg = re.sub(r"[^\w.-]+", "-", employee_name or "").strip("-.")[:_REQUEST_ID_DIR_MAXLEN].strip("-.")
         if not name_seg or name_seg in (".", ".."):
             name_seg = "employee"
         leaf = _request_id_segment(request_id) or f"{now.strftime('%Y%m%d')}-{_task_hash(task)}"
-        base = root / "_pipelines" / sid / name_seg / leaf
+        base = root / sid / name_seg / leaf
     else:
+        root = Path(artifact_root)
+        root = root if root.is_absolute() else workdir / root
         base = root / f"{now.strftime('%Y%m%d')}-{_task_hash(task)}"
     candidate, n = base, 2
     while candidate.exists():

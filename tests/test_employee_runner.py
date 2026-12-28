@@ -303,15 +303,18 @@ def test_assignment_dir_hash_and_collision(tmp_path):
 
 
 def test_assignment_dir_pipeline_layout_by_session(tmp_path):
-    """主会话来源 → <artifact_root>/_pipelines/<会话id>/<员工名>/<request_id>/（2026-12-28）。
+    """主会话来源 → 员工产物/<会话id>/<员工名>/<request_id>/（ADR-0140，2026-12-28）。
 
     同一主会话里各员工产物并列在会话目录下，下游只需「会话 id + 员工名 + request_id」定位。
     """
     scope = "session:01MAVT5Y2DG89XTCN5FW74N3G4"
     d = er.assignment_dir(tmp_path, "员工产物/market-analyst", "task", now=datetime(2026, 12, 28),
                           employee_name="竞品分析师", request_id="mvp-n1-market", origin_scope=scope)
-    assert d == (tmp_path / "员工产物/market-analyst/_pipelines/01MAVT5Y2DG89XTCN5FW74N3G4"
-                 / "竞品分析师" / "mvp-n1-market")
+    # 根固定为 workdir/员工产物，与员工的 artifact_root 无关
+    assert d == tmp_path / "员工产物" / "01MAVT5Y2DG89XTCN5FW74N3G4" / "竞品分析师" / "mvp-n1-market"
+    d_other_root = er.assignment_dir(tmp_path, "完全不同的根", "task", now=datetime(2026, 12, 28),
+                                     employee_name="竞品分析师", request_id="mvp-n1-market", origin_scope=scope)
+    assert d_other_root == d
     # 同会话不同员工 → 同一会话目录下不同员工段（员工名段相同，request_id 区分）
     d2 = er.assignment_dir(tmp_path, "员工产物/market-analyst", "task", now=datetime(2026, 12, 28),
                            employee_name="竞品分析师", request_id="mvp-n1-market-2", origin_scope=scope)
@@ -329,7 +332,7 @@ def test_assignment_dir_pipeline_fallbacks(tmp_path):
     # 有会话无 request_id → request_id 段回落日期哈希
     d = er.assignment_dir(tmp_path, "产物", "任务", now=now, employee_name="工蜂-1",
                           request_id="", origin_scope="session:ABC")
-    assert d.parent == tmp_path / "产物/_pipelines/ABC/工蜂-1"
+    assert d.parent == tmp_path / "员工产物/ABC/工蜂-1"
     assert d.name == f"20261228-{er._task_hash('任务')}"
     # request_id 清洗后为空（全非法字符）→ 同样回落
     d2 = er.assignment_dir(tmp_path, "产物", "任务", now=now, employee_name="工蜂-1",
@@ -360,7 +363,7 @@ def test_assignment_dir_sanitizes_segments(tmp_path):
     # 会话 id 含非法字符 → 当作无会话，走旧形态
     d4 = er.assignment_dir(tmp_path, "产物", "t", now=now, employee_name="e",
                            request_id="r", origin_scope="session:../evil")
-    assert "_pipelines" not in d4.parts
+    assert "员工产物" not in d4.parts or d4.parent == tmp_path / "产物"
     # 员工名清洗后为空 → employee
     d5 = er.assignment_dir(tmp_path, "产物", "t", now=now, employee_name="///",
                            request_id="r", origin_scope="session:S")
