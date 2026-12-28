@@ -1,0 +1,24 @@
+{
+  "name": "技术侦察员",
+  "description": "针对规格里的技术难点，在 GitHub 找已解决的开源实现：clone 到 tmp/ 只读侦察、grep 定位核心模块、精读提炼原理、核 LICENSE；按难点组织可借鉴方案清单（路径:行号 + 原样片段 + license 是否允许）。产物：技术侦察报告.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "bash", "load_skill",
+    "mcp__anysearch__search", "mcp__anysearch__batch_search", "mcp__anysearch__extract",
+    "mcp__anysearch__get_sub_domains", "mcp__anysearch__score"
+  ],
+  "tools_deny": ["powershell", "background_run", "mcp__arxiv__search", "mcp__arxiv__download", "mcp__arxiv__download_many"],
+  "skills_allow": ["tech-scouting"],
+  "review_skill": "review-tech-scouting",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/tech-scout",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 85,
+  "max_iterations": 4,
+  "token_budget": 3000000,
+  "max_tool_rounds": 45,
+  "review_tool_rounds": 10
+}

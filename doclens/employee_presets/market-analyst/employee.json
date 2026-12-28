@@ -1,0 +1,24 @@
+{
+  "name": "竞品分析师",
+  "description": "围绕一个产品 / 功能做商业竞品对比：官网 / 定价 / 评价等一手来源，按决策问题组织维度，对比表事实与判断分离，结论直接回答「差异点是否成立」。不走 arXiv。产物：竞品分析.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
+    "mcp__anysearch__search", "mcp__anysearch__batch_search", "mcp__anysearch__extract",
+    "mcp__anysearch__get_sub_domains", "mcp__anysearch__score"
+  ],
+  "tools_deny": ["bash", "powershell", "background_run", "mcp__arxiv__search", "mcp__arxiv__download", "mcp__arxiv__download_many"],
+  "skills_allow": ["market-competitive-analysis"],
+  "review_skill": "review-competitive-analysis",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/market-analyst",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 4,
+  "token_budget": 2500000,
+  "max_tool_rounds": 40,
+  "review_tool_rounds": 8
+}
