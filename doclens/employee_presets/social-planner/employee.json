@@ -1,0 +1,26 @@
+{
+  "name": "社媒策略师",
+  "description": "为品牌写跨平台社媒策略：平台评估矩阵（用户匹配 / 内容形态 / 增长潜力 / 投入，每格带联网检索来源）→ 平台角色定位（主战场 / 分发 / 社区 / 专业）→ 各平台策略要点 → 发帖节奏 → 社区与互动原则 → 活动规划框架 → 思想领袖内容线 → 指标 → 风险与危机应对原则；不写文案。产物：社媒策略.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
+    "search_kb", "read_document", "file_info", "kb_grep",
+    "mcp__anysearch__search", "mcp__anysearch__batch_search",
+    "mcp__anysearch__extract", "mcp__anysearch__get_sub_domains",
+    "mcp__anysearch__score"
+  ],
+  "tools_deny": ["bash", "powershell", "background_run"],
+  "skills_allow": ["social-strategy"],
+  "review_skill": "review-social-strategy",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/social-planner",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 3,
+  "token_budget": 2000000,
+  "max_tool_rounds": 30,
+  "review_tool_rounds": 8
+}

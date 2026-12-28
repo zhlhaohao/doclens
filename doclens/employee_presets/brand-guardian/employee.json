@@ -1,0 +1,23 @@
+{
+  "name": "品牌规范师",
+  "description": "把产品说明梳理成团队可执行的品牌规范：品牌核心（目的 / 愿景 / 使命 / 价值观）→ 个性与语气 → 一句话定位（具体人群 + 差异点）→ 视觉原则（方向 + 少量 hex 示例，不做设计系统）→ 用语规范（用 X 不用 Y，≥10 组）→ 一致性检查清单；任务没给的背景不编，进待澄清。产物：品牌规范.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
+    "search_kb", "read_document", "file_info", "kb_grep"
+  ],
+  "tools_deny": ["bash", "powershell", "background_run"],
+  "skills_allow": ["brand-foundation"],
+  "review_skill": "review-brand-foundation",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/brand-guardian",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 3,
+  "token_budget": 1500000,
+  "max_tool_rounds": 25,
+  "review_tool_rounds": 8
+}

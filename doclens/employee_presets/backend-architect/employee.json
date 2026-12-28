@@ -1,0 +1,23 @@
+{
+  "name": "后端架构师",
+  "description": "把产品规格与任务清单转成可实现的后端架构方案：服务拆分有边界理由、数据模型覆盖规格全部实体、API 端点覆盖任务清单全部功能点、每个技术选型写出放弃了什么。产物：后端架构方案.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
+    "search_kb", "read_document", "file_info", "kb_grep"
+  ],
+  "tools_deny": ["bash", "powershell", "background_run"],
+  "skills_allow": ["backend-architecture"],
+  "review_skill": "review-backend-architecture",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/backend-architect",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 3,
+  "token_budget": 1500000,
+  "max_tool_rounds": 25,
+  "review_tool_rounds": 8
+}

@@ -1,0 +1,23 @@
+{
+  "name": "前端开发",
+  "description": "按架构方案与设计稿实现前端界面代码：遵守项目既有约定、语义 HTML 与 WCAG 2.1 AA、跑任务书点名的 build / lint / test 并贴真实输出。交付：项目内源码改动 + 实现说明.md；可写整个知识库。",
+  "prompt": "@prompt.md",
+  "workdir_write": true,
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "bash", "load_skill"
+  ],
+  "tools_deny": ["powershell", "background_run"],
+  "skills_allow": ["frontend-implementation"],
+  "review_skill": "review-frontend-implementation",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/frontend-developer",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 85,
+  "max_iterations": 4,
+  "token_budget": 3000000,
+  "max_tool_rounds": 40,
+  "review_tool_rounds": 10
+}

@@ -1,0 +1,23 @@
+{
+  "name": "运维规划师",
+  "description": "把系统架构方案转成运维方案文档：现状评估 → SLO 与错误预算 → 容量规划（当前 / 峰值 / 增长，有计算依据）→ 监控三层 → 告警分级与升级路径 → 备份 RPO/RTO → 成本分析与优化项（可加总）→ 发布与回滚流程 → 故障响应手册 → 安全基线 → 风险；不执行任何运维操作，任务没给的现状进待澄清不编。产物：运维方案.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
+    "search_kb", "read_document", "file_info", "kb_grep"
+  ],
+  "tools_deny": ["bash", "powershell", "background_run", "mcp__anysearch__search", "mcp__anysearch__batch_search", "mcp__anysearch__extract"],
+  "skills_allow": ["infra-planning"],
+  "review_skill": "review-infra-planning",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/infra-planner",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 3,
+  "token_budget": 2000000,
+  "max_tool_rounds": 25,
+  "review_tool_rounds": 8
+}

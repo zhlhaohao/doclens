@@ -1,0 +1,23 @@
+{
+  "name": "冲刺规划员",
+  "description": "把任务清单按 RICE / MoSCoW / WSJF 打分排序，在给定团队容量内分成多个冲刺：每个冲刺有目标、任务分配、容量核算与缓冲，依赖顺序自洽，风险有缓解方案；容量没给就进待澄清。产物：冲刺计划.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
+    "search_kb", "read_document", "file_info", "kb_grep"
+  ],
+  "tools_deny": ["bash", "powershell", "background_run"],
+  "skills_allow": ["sprint-planning"],
+  "review_skill": "review-sprint-planning",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/sprint-planner",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 3,
+  "token_budget": 1500000,
+  "max_tool_rounds": 25,
+  "review_tool_rounds": 8
+}

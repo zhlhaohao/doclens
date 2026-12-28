@@ -1,0 +1,23 @@
+{
+  "name": "数据分析师",
+  "description": "对任务指定的数据文件（CSV / JSON / Excel）做数据质量检查、统计分析、画图，产出先结论后证据的分析报告：每个数字由 tmp/ 下的 Python 脚本产出、可复算，图存 figures/ 并在报告中引用，数据质量问题如实披露。产物：分析报告.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
+    "search_kb", "read_document", "file_info", "kb_grep", "bash"
+  ],
+  "tools_deny": ["powershell", "background_run"],
+  "skills_allow": ["data-analysis"],
+  "review_skill": "review-data-analysis",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/data-analyst",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 3,
+  "token_budget": 2000000,
+  "max_tool_rounds": 30,
+  "review_tool_rounds": 8
+}

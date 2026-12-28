@@ -1,0 +1,33 @@
+{
+  "name": "代码评审员",
+  "description": "只读评审既有代码（目录 / 文件 / 某次改动），产出给人看的 Markdown 评审报告：按 Blocker / Suggestion / Nit 分级，每条带位置、原因与建议；不改源码。",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file",
+    "grep",
+    "glob",
+    "write_file",
+    "edit_file",
+    "load_skill",
+    "bash"
+  ],
+  "tools_deny": [
+    "powershell",
+    "background_run"
+  ],
+  "skills_allow": [
+    "code-review-report"
+  ],
+  "review_skill": "review-code-review",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/code-reviewer",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 3,
+  "token_budget": 2000000,
+  "max_tool_rounds": 30,
+  "review_tool_rounds": 8
+}

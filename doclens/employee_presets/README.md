@@ -78,6 +78,39 @@ employee_presets/
       review-paper/SKILL.md           # 评审技能
 ```
 
+### Agency Agents 改写的软件开发流水线预置（2026-12-28，17 个）
+
+由 `~/github/agency-agents` 的 agent 经 `agency-to-employee` 技能改写而来，配套 `startup-mvp`
+编排技能（阶段 -1 → 6）。每个预置同样 5 文件；评审技能 H1–H4 / Q1–Q5 / N1–N4，每项可工具核实。
+
+| 预置 | 员工 | 产物 | 模式 / 授权 |
+|---|---|---|---|
+| `spec-to-tasks` | 任务拆解员 | 任务清单.md | 只读 |
+| `sprint-planner` | 冲刺规划员 | 冲刺计划.md | 只读 |
+| `backend-architect` | 后端架构师 | 后端架构方案.md | 只读 |
+| `ux-architect` | 前端架构师 | 前端架构方案.md | 只读 |
+| `brand-guardian` | 品牌规范师 | 品牌规范.md | 只读 |
+| `content-planner` | 内容策划 | 内容计划.md | 联网 |
+| `social-planner` | 社媒策略师 | 社媒策略.md | 联网 |
+| `growth-planner` | 增长规划师 | 增长计划.md | 联网 |
+| `data-analyst` | 数据分析师 | 分析报告.md + figures/ | bash（复算） |
+| `infra-planner` | 运维规划师 | 运维方案.md | 只读 |
+| `market-analyst` | 竞品分析师 | 竞品分析.md | 联网；**禁 arXiv**（商业调研，区别于研究员） |
+| `tech-scout` | 技术侦察员 | 技术侦察报告.md | bash（clone 只读）+ 联网 `code` 垂直 |
+| `frontend-developer` | 前端开发 | 源码 + 实现说明.md | **workdir_write** + bash；评审跑点名的 build / lint |
+| `backend-developer` | 后端开发 | 源码 + 实现说明.md | workdir_write + bash |
+| `devops-engineer` | devops工程师 | CI 配置 + 实现说明.md | workdir_write + bash；**不执行部署** |
+| `rapid-prototyper` | 原型开发 | 原型 + 实现说明.md | workdir_write + bash；评审按说明真跑一次 |
+| `ai-engineer` | 算法工程师 | 代码 + 实现说明.md | workdir_write + bash；**不调未授权付费 API** |
+| `code-reviewer` | 代码评审员 | 代码评审.md | bash（git 只读）；只评不改，评审回源码核报告位置 |
+
+代码类（后 5 个）是**双交付物**模式：`workdir_write=true`，交付 = 项目内源码 + 产物目录的
+`实现说明.md`；评审技能跑任务书**点名**的验证命令，不自己发明。
+
+两个已知事项：① 员工名经 `_normalize_name` casefold——`DevOps工程师` 入库变小写，纯中文名不受影响；
+② `submit_deliverables` 申报路径会重复拼前缀（`员工产物/.../员工产物/...`），`delivery_verified=false`
+但文件实际在——三次真机均复现，待修。
+
 技能为**单层单语（zh）**，与内部技能库（`~/.doclens/employee_skills/<名>/SKILL.md`）同构，
 从预置新增时整目录拷进内部技能库（覆盖同名技能，ADR-0135）。评审技能与工作技能同层——内部技能库不区分两者，靠员工的
 `skills_allow` / `review_skill` 字段区分。各员工的技能目录相互独立，不共享（上游

@@ -1,0 +1,23 @@
+{
+  "name": "前端架构师",
+  "description": "把规格、任务清单与品牌规范转成前端架构方案：信息架构（导航 ≤7 项）、响应式断点策略、语义化设计 token 分层、布局模式、组件分层与命名、可访问性基线（WCAG 2.1 AA）、主题切换原则、实现优先级顺序；给开发可直接照着搭的基础，不写整段代码。产物：前端架构方案.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
+    "search_kb", "read_document", "file_info", "kb_grep"
+  ],
+  "tools_deny": ["bash", "powershell", "background_run"],
+  "skills_allow": ["frontend-architecture"],
+  "review_skill": "review-frontend-architecture",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/ux-architect",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 3,
+  "token_budget": 1500000,
+  "max_tool_rounds": 25,
+  "review_tool_rounds": 8
+}

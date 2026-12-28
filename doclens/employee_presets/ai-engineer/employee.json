@@ -1,0 +1,21 @@
+{
+  "name": "算法工程师",
+  "description": "实现数据管道 / 模型训练评估 / AI 集成代码：先探查数据与泄漏、baseline 先行、实验可追溯、评估脚本独立可复现；集成代码带超时 / 重试 / 成本上限，不调未授权付费 API。交付：代码 + 实现说明.md。",
+  "prompt": "@prompt.md",
+  "workdir_write": true,
+  "tools_allow": ["read_file", "grep", "glob", "write_file", "edit_file", "bash", "load_skill", "read_document"],
+  "tools_deny": ["powershell", "background_run"],
+  "skills_allow": ["ai-implementation"],
+  "review_skill": "review-ai-implementation",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/ai-engineer",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 85,
+  "max_iterations": 4,
+  "token_budget": 3000000,
+  "max_tool_rounds": 40,
+  "review_tool_rounds": 10
+}

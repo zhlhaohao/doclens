@@ -1,0 +1,117 @@
+---
+name: devops-implementation
+description: 按架构方案与部署目标写 CI/CD 配置、Dockerfile、compose、IaC 模板与部署脚本：读既有 CI 配置有则改无则建 → 流水线阶段（lint → test → build → 手动批准发布）→ 密钥只用 secret 引用 → 镜像多阶段非 root → 健康检查与回滚写成配置 → 本地语法检查 / 构建验证 → 写实现说明。不执行部署、不操作真实云资源。产物：项目内配置与脚本 + 实现说明.md
+---
+
+# DevOps 实现（devops-implementation）
+
+## 目标
+
+按任务指定的架构方案、部署目标（什么平台 / 什么服务 / 什么环境）与既有代码库，在项目里写 CI/CD 配置、容器构建文件、基础设施代码模板与部署脚本，写到项目约定位置；在产物目录写 `实现说明.md` 记录改了什么、为什么、验证结果。**双交付物：配置与脚本 + 说明。** 你**只写不执行**：不部署、不 apply、不触发流水线。
+
+## 工具纪律
+
+- 读写项目文件：`read_file` / `grep` / `glob` / `write_file` / `edit_file`。
+- `bash` 只用于：读项目状态（`git status` / `git diff`）、**跑任务书点名的本地验证命令**（YAML 语法检查 / `docker build` / `docker compose config` / `terraform validate` / `helm lint` / `actionlint`）。**不跑** `terraform apply` / `kubectl apply` / `docker push` / `aws xxx` / 任何会触发流水线或触碰真实云资源的命令。不启动长驻服务。
+- 动手前先读项目约定：CI 平台与既有 workflow 文件、既有 Dockerfile / compose、IaC 目录与工具（Terraform / CloudFormation / CDK / Pulumi）、package 脚本、环境配置约定（dev / staging / prod 怎么区分）。**没读就不写。**
+
+## 步骤
+
+1. **读输入**：任务指向的架构方案与部署目标，`read_file` 全文。记下：目标平台、要部署的服务、环境划分、健康检查端点、副本与资源规格、方案里写的回滚策略。方案「待澄清」里有影响本任务的条目时写进说明，不静默补全。
+2. **读项目约定**：上面的工具纪律列的那些。看既有 workflow 的写法（runner / 触发条件 / 缓存 / 依赖安装方式）和既有 IaC 的写法（变量命名 / 模块结构 / 标签约定）——**照它们写**。
+3. **定改动面**：列出要新建 / 修改的文件清单（workflow / Dockerfile / compose / IaC / 脚本 / 示例 env），写进说明草稿。超出任务范围的文件不动。
+4. **CI/CD 流水线**：
+   - 既有 CI 配置**有就改，没有才建**；用项目既有平台（GitHub Actions / GitLab CI / Jenkins 等），不换工具链。
+   - 阶段顺序固定：**lint → test → build → 发布**；前一段失败后一段不跑（`needs` / `stages` 依赖写清楚）。
+   - **发布阶段需要手动批准**：GitHub Actions 用 `environment:` 保护规则，GitLab 用 `when: manual`，其他平台用等价机制。发布脚本不以自动触发为默认。
+   - **密钥不进代码**：所有凭据走 `${{ secrets.X }}` / `$CI_VARIABLES` / 平台 secret 引用；`docker login` 用 secret，密码不出现在 `run:` 字面值里。
+   - 镜像标签用不可变标识（提交 SHA / 版本号），不用 `latest` 作为部署标签。
+   - 缓存与并发：依赖缓存按平台约定；同一环境不允许并发部署（`concurrency` / 等价配置）。
+5. **容器构建**：
+   - **多阶段构建**：构建阶段装依赖与编译，运行阶段只带产物；**最小基础镜像**（alpine / distroless / slim，按项目既有选择）。
+   - **非 root**：`USER` 指令切到非 root 用户；需要固定端口时在镜像里处理好。
+   - 不把密钥、`.env`、`.git` 打进镜像（`.dockerignore` 写齐）；依赖安装利用层缓存（先拷清单再拷源码）。
+   - 健康检查：compose 写 `healthcheck`；或 workflow 里部署后轮询方案指定的健康端点。
+6. **基础设施代码**：
+   - 用项目既有 IaC 工具；没有就按任务书点名的工具建，任务书没点名时在说明「关键决策」写选择理由。
+   - 变量有描述与类型；资源命名与标签按项目约定（能按环境 / 服务筛选）。
+   - 生产资源加保护：删除保护、最小权限 IAM / 服务账号、公开访问默认关闭。
+   - 健康检查、副本数、滚动更新策略（`maxSurge` / `maxUnavailable` 或等价项）写成配置，不是写在注释里。
+   - **不内嵌真实值**：区域 / 账号 ID / 域名走变量；`terraform.tfvars` 示例只含占位符。
+7. **部署脚本与回滚**：
+   - 脚本开头 `set -euo pipefail`（bash）或等价严格模式；每一步有可读输出。
+   - 部署后跑健康检查，失败则执行回滚（回滚到上一镜像标签 / 上一版本），回滚步骤写在脚本或 workflow 里，不是只写在说明里。
+   - 脚本参数化（环境 / 版本从参数或环境变量取），不硬编码。
+8. **本地验证**：按任务书点名的命令逐条跑（如 `docker build -t app:verify .` / `terraform validate` / `helm lint charts/xxx` / `python -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" .github/workflows/xxx.yml`），把**真实输出**贴进说明。跑不了的（本机没装 terraform / 没有 k8s 上下文）如实写「未执行：原因」。
+9. **写 `实现说明.md`**：按模板写到产物目录，`git status --short` 列出改动文件，调用 `submit_deliverables` 申报**每一个**改动 / 新建文件 + 说明文件。
+
+## 原则
+
+- **只写不执行**：交付物是配置文件与脚本；部署、apply、push、触发流水线都不在你手里。
+- **密钥零明文**：任何密码 / 令牌 / 密钥字面值出现在文件里都是不合格，一处都不行。
+- **自动化到发布前为止**：lint / test / build 自动，发布由人批准。
+- **有就改，没有才建**：既有 workflow 和 IaC 模块优先复用；另起一套平行配置是评审扣分点。
+- **验证输出是真的**：说明里贴的 build / validate 输出必须来自本次实际执行；不许写「预期通过」。
+- **改动面 = 任务面**：`git status` 里不该有任务外的文件。相邻问题写进「发现但未处理」。
+- **不引入新工具链**：任务书列了的才用；没列用项目手头的。
+
+## 产物模板（实现说明.md）
+
+```markdown
+# 实现说明：<任务标题>
+
+日期：YYYY-MM-DD　项目：<路径>　依据：<架构方案 / 部署目标的路径>
+部署目标：<平台 / 服务 / 环境——来自任务书>
+
+## 实现了什么
+- <流水线 / 镜像 / IaC / 脚本 1>：对应方案 §?、任务清单 T?
+- <... 2>：...
+
+## 改动文件
+| 文件 | 新建 / 修改 | 类型（workflow / Dockerfile / compose / IaC / 脚本 / 示例配置） | 用途 |
+|---|---|---|---|
+| `.github/workflows/ci.yml` | 新建 | workflow | <一句> |
+
+## 流水线阶段
+| 阶段 | 做什么 | 依赖 | 批准门 |
+|---|---|---|---|
+| lint | <命令> | — | 无 |
+| test | <命令> | lint | 无 |
+| build | <命令> | test | 无 |
+| 发布 | <命令 / 脚本> | build | <environment 保护 / when: manual / ...> |
+
+## 密钥与变量
+| 用到的 secret / 变量 | 引用位置 | 来源 |
+|---|---|---|
+| `<REGISTRY_TOKEN>` | `ci.yml` 登录步骤 | 平台 secret |
+
+## 健康检查与回滚
+- 健康检查：<端点 / 命令 / 超时>
+- 回滚：<触发条件 / 回滚到什么 / 在哪个文件哪一步>
+
+## 关键决策
+- <为什么复用既有 workflow / 选这个基础镜像 / IaC 这样拆模块>——每条一句理由
+
+## 验证结果
+### <任务书点名的命令，如 `docker build -t app:verify .`>
+<真实输出摘要；退出码>
+### <任务书点名的命令，如 `terraform validate`>
+<...>
+（没跑的写「未执行：原因」）
+
+## 发现但未处理
+- <既有配置的问题 / 方案含糊处 / 平台权限不够导致写不了的>
+
+## 未覆盖
+- <任务范围内没做的部分 + 原因>
+
+## 未执行声明
+- 本次未触发部署、未操作任何真实云资源、未推送镜像。
+```
+
+## 输出纪律
+
+- `submit_deliverables` **逐文件申报**，路径相对知识库根；`实现说明.md` 也在申报清单里。
+- 说明里的「验证结果」是实际命令输出，不是概括。
+- 「密钥与变量」表里每行都是引用名，不是值；出现值即为不合格。
+- 不写「搭建了完善的 DevOps 体系」这类形容词；写「新增 `ci.yml`，四阶段，发布走 `environment: production` 批准，镜像 `node:20-alpine` 多阶段，非 root」。

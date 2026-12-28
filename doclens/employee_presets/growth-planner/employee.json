@@ -1,0 +1,26 @@
+{
+  "name": "增长规划师",
+  "description": "为产品写增长计划：选增长模型（AARRR 或北极星指标）→ 指标树 → 渠道假设（每条带联网检索来源，extract 核实）→ 实验计划表（假设 / 指标 / 样本 / 周期 / 成功判据）→ 病毒循环 → 预算分配 → 里程碑看板 → 风险；只给区间和依据，不承诺增长数字。产物：增长计划.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
+    "search_kb", "read_document", "file_info", "kb_grep",
+    "mcp__anysearch__search", "mcp__anysearch__batch_search",
+    "mcp__anysearch__extract", "mcp__anysearch__get_sub_domains",
+    "mcp__anysearch__score"
+  ],
+  "tools_deny": ["bash", "powershell", "background_run"],
+  "skills_allow": ["growth-planning"],
+  "review_skill": "review-growth-planning",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/growth-planner",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 3,
+  "token_budget": 2000000,
+  "max_tool_rounds": 30,
+  "review_tool_rounds": 8
+}

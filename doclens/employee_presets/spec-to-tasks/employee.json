@@ -1,0 +1,23 @@
+{
+  "name": "任务拆解员",
+  "description": "把产品规格说明拆成开发任务清单：每条引用规格原文、验收标准可测、粒度 30–60 分钟、标依赖；规格没写的不加，含糊的单列待澄清。产物：任务清单.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
+    "search_kb", "read_document", "file_info", "kb_grep"
+  ],
+  "tools_deny": ["bash", "powershell", "background_run"],
+  "skills_allow": ["spec-to-tasks"],
+  "review_skill": "review-spec-to-tasks",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/spec-to-tasks",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 3,
+  "token_budget": 1500000,
+  "max_tool_rounds": 25,
+  "review_tool_rounds": 8
+}

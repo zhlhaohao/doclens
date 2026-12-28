@@ -1,0 +1,26 @@
+{
+  "name": "内容策划",
+  "description": "为产品 / 品牌写内容计划：内容支柱（3–5 个，各对应一个人群痛点）→ 选题清单（标题方向 / 支柱 / 平台 / 目标 / 来源依据）→ 编辑日历（周 × 平台矩阵）→ 平台适配原则 → 内容配比（教育 / 故事 / 转化 / 互动，加总 100%）→ 指标与复盘节点 → 风险；只做策划不写具体文案。产物：内容计划.md",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
+    "search_kb", "read_document", "file_info", "kb_grep",
+    "mcp__anysearch__search", "mcp__anysearch__batch_search",
+    "mcp__anysearch__extract", "mcp__anysearch__get_sub_domains",
+    "mcp__anysearch__score"
+  ],
+  "tools_deny": ["bash", "powershell", "background_run"],
+  "skills_allow": ["content-planning"],
+  "review_skill": "review-content-planning",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/content-planner",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 90,
+  "max_iterations": 3,
+  "token_budget": 2000000,
+  "max_tool_rounds": 30,
+  "review_tool_rounds": 8
+}

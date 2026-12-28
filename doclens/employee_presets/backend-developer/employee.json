@@ -1,0 +1,23 @@
+{
+  "name": "后端开发",
+  "description": "按后端架构方案实现服务端代码：按方案的数据模型建 migration / model，按 API 契约实现端点（请求响应与错误码对得上方案），路由薄 / 服务层厚 / 数据访问隔离，参数化查询，跑任务书点名的 test / migration 命令并贴真实输出。交付：项目内源码改动 + 实现说明.md；可写整个知识库。",
+  "prompt": "@prompt.md",
+  "workdir_write": true,
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "bash", "load_skill"
+  ],
+  "tools_deny": ["powershell", "background_run"],
+  "skills_allow": ["backend-implementation"],
+  "review_skill": "review-backend-implementation",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/backend-developer",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 85,
+  "max_iterations": 4,
+  "token_budget": 3000000,
+  "max_tool_rounds": 40,
+  "review_tool_rounds": 10
+}
