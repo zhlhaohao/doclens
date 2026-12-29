@@ -31,5 +31,5 @@
   "max_iterations": 4,
   "token_budget": 3000000,
   "max_tool_rounds": 40,
-  "review_tool_rounds": 12
+  "review_tool_rounds": 14
 }
