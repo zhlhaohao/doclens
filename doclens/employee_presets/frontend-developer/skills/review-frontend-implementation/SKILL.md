@@ -36,7 +36,8 @@ metadata:
   ① 说明「视觉自检」节存在且引用了 `screenshots/` 下的图片；用 `inspect_image` 看 1 张。
      没有截图 → 记本项（说明里写了「未能启动截图：原因」的，记 issues 但本项给通过，同时分数封顶 85）。
   ② `grep` 样式 / 主题文件里的 `SystemColors`（`HighlightColor` / `WindowColor` / `HighlightTextColor` 等）——
-     **非 HighContrast 主色板里出现即记本项**。
+     **非 HighContrast 主色板里出现即记本项**；`read_file` 读 DESIGN.md 契约（任务书给的路径或默认路径）的 `colors:`，
+     抽查项目 token 里的主色 / 文字色是否来自契约 hex——**与契约明显不符且未说明理由记本项**。
   ③ 截图里主按钮**前景与背景模糊难辨**（如白字配淡蓝底）、元素明显重叠遮挡、或整页像裸 HTML 一样只有默认控件堆叠 → 记本项，summary 写明看到的现象。
 
 ## 2. 质量项（每条 −10；抽 1–2 个文件核）

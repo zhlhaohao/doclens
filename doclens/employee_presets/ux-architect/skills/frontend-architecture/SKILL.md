@@ -78,32 +78,34 @@ description: 把规格、任务清单与品牌规范转成前端架构方案：�
 | 阴影 | `--shadow-card` | 0 1px 2px rgba(0,0,0,.06) | 同左 | 卡片 |
 | 动效 | `--duration-fast` | 150ms | 150ms | 悬停反馈 |
 
-### 2.3 值的要求（硬约束——决定界面是不是「系统默认控件拼接」）
+### 2.3 设计契约（token 值的唯一来源）
 
-- **颜色值必须是具体 hex**（`#RRGGBB`），且给全这一组（light / dark 都要有）：
-  页面底色、卡片表面、边框、主文字、次要文字、**主按钮背景 + 主按钮前景（文字）**、
-  次按钮背景 + 前景、危险按钮背景 + 前景、成功 / 警告 / 错误色、链接色。
-- **禁止把系统默认色当作设计色板**：`SystemColors.*`、`HighlightColor`、`WindowColor`、
-  `HighlightTextColor`、`WindowTextColor`、`ControlColor` 这类值——它们随用户主题变，
-  配出来就是「白字配淡蓝底」。系统色只用于**可访问性回退**（`HighContrast` 模式），不进主色板。
-- **每组「前景 + 背景」必须给对比度数字**：普通文字 ≥ 4.5:1，大字与图标 ≥ 3:1。
-  给一个 hex 却算不出对比度的，写「对比度待核」并换一组已知达标的组合。
-- **间距与字号给具体数值阶梯**，不要只写 token 名（间距 4 / 8 / 12 / 16 / 24；字号 12 / 14 / 16 / 20 / 24）。
-- **关键页面给线框**：主页面 / 设置页用 ASCII 或 Mermaid 画线框，标出主操作位置、留白比例、卡片边界。
+token 的**名字与分层**由你设计（按项目技术栈），token 的**值**来自 `DESIGN.md` 契约文件——**不在方案里自创色值与数值**。
 
-### 2.4 关键 token 示例（≤20 行；示例必须用具体 hex，不要占位符）
-```css
-:root {
-  --color-surface: #F8FAFC;          /* 页面底色 */
-  --color-card: #FFFFFF;             /* 卡片表面 */
-  --color-border: #E2E8F0;           /* 边框 */
-  --color-text-primary: #0F172A;     /* 主文字 */
-  --color-text-secondary: #475569;   /* 次要文字 */
-  --color-action-primary-bg: #2563EB;
-  --color-action-primary-fg: #FFFFFF; /* 与上面对比度约 5.2:1 */
-  --space-4: 1rem;                   /* 16px */
-}
-[data-theme="dark"] { --color-surface: #0F172A; --color-card: #1E293B; --color-text-primary: #F1F5F9; }
+契约文件定位（按优先级）：
+1. 任务书指定的 `DESIGN.md` 路径；
+2. 项目根或 `docs/` 下的 `DESIGN.md`；
+3. 默认：`doclens/web_v2/frontend/docs/DESIGN.md`（编排者会在任务书里给绝对路径）。
+
+契约格式是 YAML frontmatter（`colors:` / `typography:` / `spacing:` / `rounded:` / `components:`）+ 正文原则。
+取值规则：
+- 色板 → 照抄契约 `colors:` 的 key 与 hex（`primary` / `on-primary` / `ink` / `canvas` / `hairline` 等），**映射到项目 token 名**（`--color-action-primary-bg: {契约 colors.primary}`）并列出对照表；
+- 字号 / 字重 / 行高 → 取自契约 `typography:`；间距 → 契约 `spacing:`；圆角 → 契约 `rounded:`；组件样式 → 契约 `components:` 里的 `backgroundColor` / `textColor` / `padding` / `rounded`。
+- **禁止自创色值**，禁止把 `SystemColors.*`（`HighlightColor` / `WindowColor` 等系统色）当主色板（HighContrast 回退除外）。
+- 契约里**没有**的类别（如阴影 `shadow` 或状态色未定义）才允许你补——补的值单独列「契约外补充」表并说明理由。
+- 给出关键「前景 + 背景」组合的对比度数字（普通文字 ≥4.5:1）；关键页面给线框（ASCII 或 Mermaid）标主操作位置。
+
+### 2.4 契约 → 项目 token 映射示例（≤20 行；hex 从契约文件抄，不自己编）
+```text
+--color-canvas            ← {colors.canvas}
+--color-surface-soft      ← {colors.surface-soft}
+--color-border            ← {colors.hairline}
+--color-text-primary      ← {colors.ink}
+--color-text-secondary    ← {colors.slate}
+--color-action-primary-bg ← {colors.primary}     # 与 on-primary 对比度见契约正文 / 自算
+--color-action-primary-fg ← {colors.on-primary}
+--radius-control          ← {rounded.lg}
+--space-base              ← {spacing.base}
 ```
 
 ### 2.5 主题切换方案
