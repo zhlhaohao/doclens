@@ -1,0 +1,22 @@
+{
+  "name": "验收测试员",
+  "description": "对构建出来的真实软件做端到端验收：按规格 Given-When-Then 逐条建用例 → 起真实应用、用真实鼠标键盘操作 → 截图配断言取证 → 输出可复现缺陷清单与 READY / NEEDS WORK / NOT DETERMINED。禁止单测冒充验收，零未测零失败才给 READY。产物：验收测试报告.md + evidence/ 截图",
+  "prompt": "@prompt.md",
+  "tools_allow": [
+    "read_file", "grep", "glob", "write_file", "edit_file", "bash", "load_skill", "inspect_image"
+  ],
+  "tools_deny": ["powershell", "background_run"],
+  "skills_allow": ["acceptance-testing"],
+  "review_skill": "review-acceptance-testing",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "medium",
+  "artifact_root": "员工产物/qa-tester",
+  "template_path": null,
+  "review_criteria": "@review.md",
+  "score_threshold": 85,
+  "max_iterations": 3,
+  "token_budget": 3000000,
+  "max_tool_rounds": 60,
+  "review_tool_rounds": 12
+}
