@@ -9,6 +9,12 @@ export function watchStatusLabel(
   const nStr = n != null ? ` ${n}` : "";
   if (!w || !w.running) return { cls: "", label: `${nStr} ○监控关` };
   if (w.reindexing) return { cls: "busy", label: `${nStr} ⟳更新中…` };
+  if (w.paused) {
+    return {
+      cls: "warn",
+      label: w.changed_count > 0 ? `${nStr} ⏸暂停·待更新 ${w.changed_count}` : `${nStr} ⏸对话暂停`,
+    };
+  }
   if (w.changed_count > 0) return { cls: "warn", label: `${nStr} ·待更新 ${w.changed_count}` };
   return {
     cls: w.last_success === false ? "warn" : "dot",

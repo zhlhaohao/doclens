@@ -186,6 +186,7 @@ export interface WatcherStatus {
   enabled?: boolean;            // 仅 /api/status 返回；/api/watch/status 顶层才有
   running: boolean;
   reindexing: boolean;
+  paused?: boolean;             // 对话期监控暂停（有在途对话轮次时不自动 reindex）
   changed_count: number;
   last_reindex_at: number | null;
   last_doc_count: number | null;

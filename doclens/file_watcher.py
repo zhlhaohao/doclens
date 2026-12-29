@@ -17,6 +17,8 @@ import threading
 import logging
 from typing import ClassVar
 
+from doclens.web_v2 import chat_runner
+
 logger = logging.getLogger(__name__)
 
 try:
@@ -247,6 +249,7 @@ class FileWatcher:
     DEFAULT_STATUS: ClassVar[dict] = {
         "running": False,
         "reindexing": False,
+        "paused": False,
         "changed_count": 0,
         "last_reindex_at": None,
         "last_doc_count": None,
@@ -348,6 +351,7 @@ class FileWatcher:
             return {
                 "running": self._running,
                 "reindexing": self._reindexing,
+                "paused": chat_runner.active_count() > 0,
                 "changed_count": self._changed_count,
                 "last_reindex_at": self._last_reindex_at,
                 "last_doc_count": self._last_doc_count,
@@ -361,14 +365,43 @@ class FileWatcher:
         _on_change、启动线程的 start、停止线程的 stop），无锁时存在「stop
         清 None 后新 Timer 仍被创建并 start」「双线程同时通过 if 检查各建
         一个 Timer 互相覆盖泄漏一个仍在计时」两类竞态。
+
+        对话期监控暂停（chat_runner 有在途轮次）时不挂定时器——observer
+        照常收事件、累加 changed_count，补跑由 on_chat_activity_changed()
+        在最后一个轮次结束时统一触发。
         """
         with self._state_lock:
             if self._timer:
                 self._timer.cancel()
+                self._timer = None
+            if chat_runner.active_count() > 0:
+                return
             timer = threading.Timer(self._debounce, self._do_reindex)
             timer.daemon = True
             self._timer = timer
             timer.start()
+
+    def on_chat_activity_changed(self, active: bool) -> None:
+        """chat_runner 在途轮次集合变化回调（active=True 进入对话期，False 全部结束）。
+
+        - 进入对话期（或轮次间切换仍 active）：取消已挂防抖定时器，避免
+          「上一轮结束刚挂定时器、下一轮已开始」窗口内触发自动 reindex。
+        - 全部结束（active=False）：若暂停期间累计了文件变化或存在 _pending_rerun，
+          重挂防抖补一轮增量 reindex；_do_reindex 内仍二次检查 active_count
+          防与新一轮注册竞态。
+        """
+        if not self._running:
+            return
+        if active:
+            with self._state_lock:
+                if self._timer:
+                    self._timer.cancel()
+                    self._timer = None
+            return
+        with self._state_lock:
+            should_resume = self._changed_count > 0 or self._pending_rerun
+        if should_resume:
+            self._reset_debounce_timer()
 
     def _on_change(self, file_path: str):
         """收到文件变化事件，累加计数 + 重置防抖定时器"""
@@ -386,8 +419,16 @@ class FileWatcher:
         补账语义：reindex 进行中又有事件触发防抖到期时，不在此处早退丢弃——
         记 _pending_rerun=True，由 _on_reindex_complete 在清位后重挂防抖补
         一轮，避免「长 reindex + 持续编辑」下变化被静默吞掉且不可自愈。
+
+        对话期监控暂停：chat_runner 仍有在途轮次时不启动本轮 reindex，
+        记 _pending_rerun=True 留给轮次全部结束时补跑。
         """
         logger.debug("_do_reindex called")
+        if chat_runner.active_count() > 0:
+            logger.debug("_do_reindex: chat active, defer reindex")
+            with self._state_lock:
+                self._pending_rerun = True
+            return
         with self._state_lock:
             if self._reindexing:
                 logger.debug("_do_reindex: already reindexing, mark pending rerun")
@@ -426,6 +467,9 @@ class FileWatcher:
             self._pending_rerun = False
         if self._on_reindex_done:
             self._on_reindex_done(success, doc_count, failed_count, indexed_files)
-        if rerun:
+        if rerun and chat_runner.active_count() == 0:
             logger.info("FileWatcher 补跑：reindex 期间有新变化，重挂防抖")
             self._reset_debounce_timer()
+        elif rerun:
+            with self._state_lock:
+                self._pending_rerun = True

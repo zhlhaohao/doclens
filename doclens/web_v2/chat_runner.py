@@ -32,6 +32,22 @@ _active: Dict[str, asyncio.Task] = {}
 _emitters: Dict[str, object] = {}
 
 
+def _notify_watch_activity(active: bool) -> None:
+    """在途轮次集合跨 0 边界变化时通知 FileWatcher（对话期监控暂停）。
+
+    懒导入 deps 避免模块循环；watcher 未启动时静默跳过，异常不外溢到对话主链路。
+    """
+    try:
+        from doclens.web_v2 import deps
+        from doclens.web_v2.watch_broker import get_watch_broker
+        watcher = deps.get_watcher()
+        if watcher is not None:
+            watcher.on_chat_activity_changed(active)
+        get_watch_broker().broadcast("status", deps.watch_snapshot(), immediate=True)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("notify watcher chat activity failed: %s", exc)
+
+
 def try_register(session_id: str, task: asyncio.Task, emitter=None) -> bool:
     """原子注册：同会话已有活跃 task 则拒绝（返回 False，调用方应取消
     新 task 并以 409 拒绝请求）。注册成功同时挂 done_callback 自动注销
@@ -41,13 +57,19 @@ def try_register(session_id: str, task: asyncio.Task, emitter=None) -> bool:
     GET /api/chat/trace 拉取实时 tool_calls 快照，消除「后台跑了几轮、
     前端 pane 静止」的事件真空（2026-10-27 插话事故）。
     """
+    notify_enter = False
     with _lock:
         existing = _active.get(session_id)
         if existing is not None and not existing.done():
             return False
+        prev_active = sum(1 for t in _active.values() if not t.done())
         _active[session_id] = task
         if emitter is not None:
             _emitters[session_id] = emitter
+        notify_enter = prev_active == 0
+
+    if notify_enter:
+        _notify_watch_activity(True)
 
     def _cleanup(_t, sid=session_id):
         unregister(sid, _t)
@@ -60,9 +82,13 @@ def try_register(session_id: str, task: asyncio.Task, emitter=None) -> bool:
 
 def unregister(session_id: str, task: asyncio.Task) -> None:
     """注销（仅当登记的就是这个 task 才移除——防串号覆盖后来的注册）。"""
+    notify_exit = False
     with _lock:
         if _active.get(session_id) is task:
             del _active[session_id]
+            notify_exit = not any(not t.done() for t in _active.values())
+    if notify_exit:
+        _notify_watch_activity(False)
 
 
 def is_running(session_id: Optional[str]) -> bool:
@@ -167,4 +193,7 @@ def get_thinking_snapshot(session_id: str) -> str:
 def clear_all() -> None:
     """清空登记表（仅供测试隔离；运行时勿用——不取消 task，只解除引用）。"""
     with _lock:
+        had_active = bool(_active)
         _active.clear()
+    if had_active:
+        _notify_watch_activity(False)
