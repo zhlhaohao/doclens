@@ -108,11 +108,11 @@ def _fake_world(tmp_path: Path, monkeypatch, *, score_plan: list, usage_per_turn
     agent = SimpleNamespace(runtime=runtime, workdir=str(workdir))
     monkeypatch.setattr("doclens.web_v2.deps.get_agent", lambda: agent)
     monkeypatch.setattr("doclens.web_v2.deps.get_sessions_store", lambda: store)
-    monkeypatch.setattr(er, "_preset_or_none", lambda pid: {
+    monkeypatch.setattr("doclens.web_v2.employee_llm.preset_or_none", lambda pid: {
         "protocol": "openai_compat", "base_url": "https://x", "model_id": f"m-{pid}", "api_key": "k",
         "context_window": 128_000, "vision": False,
     } if pid else None)
-    monkeypatch.setattr(er, "_make_provider", lambda preset, depth: SimpleNamespace(model=preset["model_id"]))
+    monkeypatch.setattr("doclens.web_v2.employee_llm.make_provider", lambda preset, depth: SimpleNamespace(model=preset["model_id"]))
     seen = {"turns": [], "review_idx": 0}
 
     class _FakeSA:
@@ -880,8 +880,8 @@ def test_absorb_fallback_updates_next_turn_model(tmp_path, monkeypatch):
 
 
 def test_pick_review_provider_returns_preset(monkeypatch):
-    monkeypatch.setattr(er, "_preset_or_none", lambda pid: {"ds": PRESET_DS}.get(pid))
-    monkeypatch.setattr(er, "_make_provider", lambda p, d: f"provider:{p['model_id']}")
+    monkeypatch.setattr("doclens.web_v2.employee_llm.preset_or_none", lambda pid: {"ds": PRESET_DS}.get(pid))
+    monkeypatch.setattr("doclens.web_v2.employee_llm.make_provider", lambda p, d: f"provider:{p['model_id']}")
     prov, model, preset = er._pick_review_provider({"review_model_presets": ["ds"]}, "low",
                                                    "wprov", "wmodel", PRESET_GLM)
     assert prov == "provider:deepseek-flash" and model == "deepseek-flash" and preset is PRESET_DS
@@ -1176,7 +1176,7 @@ def test_loop_sources_counted_across_turns_and_capped(tmp_path, monkeypatch):
             em.tool_calls.append({"name": "mcp__arxiv__download", "input": {"arxiv_id": "9.9"}})
         return out, em
 
-    monkeypatch.setattr(er, "_run_turn", _fake_run_turn)
+    monkeypatch.setattr("doclens.web_v2.employee_turns.run_turn", _fake_run_turn)
     brief = er.build_brief(task, w.artifact_dir, False, 90, "三节齐全", 3)
     w.store.ensure_message_user(w.state.session_id, brief)
     asyncio.run(er._loop(w.state, CFG, task, brief, "x", requirements=[ARXIV_3()]))
@@ -1368,7 +1368,7 @@ def test_work_preset_empty_falls_back_to_runtime_config(monkeypatch):
 
 def test_work_preset_explicit_id_still_used(monkeypatch):
     """非空 id 仍按 id 解析（不走跟随），查不到则视为配置错误。"""
-    monkeypatch.setattr(er, "_preset_or_none", lambda pid: {"glm": PRESET_GLM}.get(pid))
+    monkeypatch.setattr("doclens.web_v2.employee_llm.preset_or_none", lambda pid: {"glm": PRESET_GLM}.get(pid))
     preset, follows = er._work_preset_for({"model_preset_id": "glm"})
     assert follows is False and preset is PRESET_GLM
     missing, follows2 = er._work_preset_for({"model_preset_id": "gone"})

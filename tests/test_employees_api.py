@@ -49,7 +49,7 @@ async def _call(coro):
 
 
 def test_crud_mapping(monkeypatch):
-    monkeypatch.setattr(er, "_preset_or_none", lambda pid: {"x": 1} if pid == "p1" else None)
+    monkeypatch.setattr("doclens.web_v2.employee_llm.preset_or_none", lambda pid: {"x": 1} if pid == "p1" else None)
     monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
                         lambda kind=None: [{"id": "p1", "kind": "llm"}])
     created = asyncio.run(api.create_employee(_req()))

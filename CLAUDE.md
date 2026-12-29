@@ -69,7 +69,7 @@ doclens/                          # 业务宿主：分层见「模块边界」
 │   ├── references.py · refs_{curator,parser}.py   # 引用解析（**`refs_retry.py` 已退化为单常量 `FALLBACK_TOAST`**，原重试逻辑在 AP-26 删除；策展三路见 ADR-0107）
 │   ├── auth_{gate,middleware,challenge,credentials,password,rate_limit}.py · swap_middleware.py
 │   ├── sessions_store.py · session_backup.py · rewind_tracker.py · conversation_turn.py · turn_extensions.py · chat_runner.py · chat_interrupt.py · round_finalizer.py
-│   ├── employee_{service,runner,tools,chat_extension,requirements}.py · employees_store.py   # 数字员工
+│   ├── employee_{service,runner,common,prompts,tooling,llm,turns,tools,chat_extension,requirements}.py · employees_store.py   # 数字员工（runner 为主循环/派活入口 + 兼容再导出，其余为拆分出的子模块）
 │   ├── config_store.py · config_validator.py · presets_store.py · mcp_servers_store.py · workdir_store.py
 │   ├── watch_broker.py · runtime_vitals.py · preview_synthesizer.py · fallback_resolver.py · path_safety.py · skill_refs.py · syntax_tokens.py · tmp_workspace.py
 │   ├── quota_probe.py · probe_vision.py · probe_max_tokens.py
