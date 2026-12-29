@@ -97,7 +97,7 @@ treesearch/                       # 索引引擎（平铺包，只认 TREESEARCH
 
 planify/                          # AI 框架（平铺包，只认 PLANIFY_*）——详见 planify/docs/ARCHITECTURE.md
 ├── bootstrap.py · main.py · cli.py · cli_history.py · prompts.py
-├── streaming/                    # runner（主循环）· emitter · interjection · waiter · types
+├── streaming/                    # runner（StreamingAgent 主循环 872 行 + 兼容再导出，拆分自 2363 行）· runner_helpers（常量/纯函数/ProgressTicker）· context_injection / compaction_runner / tool_executor / fallback_handler / loop_steps（5 个 Mixin）· emitter · interjection · waiter · types
 ├── core/                         # config · runtime · runtime_manager · llm/（Provider 抽象）· client · encoding · logging_*
 ├── tools/                        # registry · basic · guard · process_guard · protocols · grep · glob_tool · file_tasks · team_tools · user_interaction · webfetch · baidu_weather · weather_tool · lunar
 ├── managers/                     # task · background · teammate · todo
