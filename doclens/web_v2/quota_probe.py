@@ -4,8 +4,8 @@
 provider」），异步调各供应商额度接口，归一为两类展示数据：
 
 - 窗口限额（Coding Plan 订阅）：已用百分比窗口
-  （GLM 国内/Z.AI、Kimi、MiniMax-general；Kimi 仅展示 5h 与 Code 月度；
-  不展示周额度与会员共享月度额度）
+  （GLM 国内/Z.AI、Kimi、MiniMax-general；Kimi 仅展示 5h 与月度额度，
+  不展示周额度）
 - 账户余额（按量付费）：DeepSeek ``GET /user/balance``
 
 移植自 llm-quota.py（GLM/Kimi/MiniMax 解析逻辑），改为纯异步 httpx。
@@ -265,11 +265,12 @@ def _kimi_reset_ms(detail: dict) -> Optional[int]:
 
 
 def _parse_kimi(payload: dict) -> QuotaInfo:
-    """Kimi Code：limits[]=5h；usages.limit_month_code=Code 月度额度。
+    """Kimi Code：limits[]=5h；usages.limit_month_total=官网「总使用量」月度额度。
 
     个人会员已取消周限额；不读取旧 usage，避免显示无效周 0%。
+    官网用量页顶部「总使用量」（Kimi+Code 合计）对应 limit_month_total；
+    limit_month_code 只是其中的 Code 分段，不能拿来当总月度用量展示。
     新额度响应可能只给 remaining 或 used_ratio，缺失字段不得当作 0%。
-    不读取 limit_month_total（会员共享额度，不属于 Code 专项展示）。
     """
     windows: list[QuotaWindow] = []
 
@@ -296,13 +297,13 @@ def _parse_kimi(payload: dict) -> QuotaInfo:
 
     # Kimi 个人会员已取消周限额；不再读取旧 usage，避免无周额度时显示 0%。
 
-    # 新响应的 Code 月度额度：used_ratio 为 0~1 的已用比例。
+    # 官网「总使用量」（Kimi+Code 合计）对应 limit_month_total。
     usages = payload.get("usages")
-    monthly = usages.get("limit_month_code") if isinstance(usages, dict) else None
+    monthly = usages.get("limit_month_total") if isinstance(usages, dict) else None
     if isinstance(monthly, dict) and (ratio := _to_float(monthly.get("used_ratio"))) is not None:
         windows.append(
             QuotaWindow(
-                label="Code 月度",
+                label="月度",
                 percentage=max(0.0, min(100.0, ratio * 100.0)),
                 next_reset_ms=_kimi_reset_ms(monthly),
             )

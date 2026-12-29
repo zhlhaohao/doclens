@@ -778,22 +778,18 @@ export class ModelPresetsSection extends ToastFlashMixin(LitElement) {
     `;
   }
 
-  /** 桌面端重置时间：当天只显示 HH:mm（省空间），跨天补「M/D 」前缀。 */
+  /** 距重置的剩余时长：≥1 天显示「X 天」，不足 1 天显示「X 小时」（至少 1）。 */
   private _fmtReset(ms: number): string {
-    const d = new Date(ms);
-    const hh = String(d.getHours()).padStart(2, "0");
-    const mm = String(d.getMinutes()).padStart(2, "0");
-    const today = new Date();
-    const sameDay =
-      d.getFullYear() === today.getFullYear() &&
-      d.getMonth() === today.getMonth() &&
-      d.getDate() === today.getDate();
-    return sameDay ? `${hh}:${mm}` : `${d.getMonth() + 1}/${d.getDate()} ${hh}:${mm}`;
+    const remainMs = ms - Date.now();
+    if (remainMs <= 0) return "即将重置";
+    const days = Math.floor(remainMs / 86_400_000);
+    if (days >= 1) return `${days} 天`;
+    return `${Math.max(1, Math.ceil(remainMs / 3_600_000))} 小时`;
   }
 
   /** 套餐额度渲染（仅 LLM 行，2026-10-27 决议）。
-   * 桌面端「5h 已用 X% 重置 HH:mm · 周 已用 Y%」/ 移动端「5hX% 周Y%」双形态
-   * CSS 切换；重置时间仅桌面显示（移动端空间不足）；≥90% 红色警示；
+   * 桌面端「5h 已用 X% 剩余 N 天」/ 移动端「5hX%」双形态
+   * CSS 切换；重置倒计时仅桌面显示（移动端空间不足）；≥90% 红色警示；
    * DeepSeek 显示余额（is_available=false 红）。
    * 返回 nothing = 未知供应商（调用方回退静态元信息行）。 */
   private _renderQuota(p: Preset) {
@@ -817,17 +813,17 @@ export class ModelPresetsSection extends ToastFlashMixin(LitElement) {
       return html`${data.windows.map((w, i) => {
         const pct = Math.round(w.percentage);
         const high = pct >= 90;
-        const isMonthlyCode = data.provider === "kimi" && w.label === "Code 月度";
-        const shownPct = isMonthlyCode ? Math.round(100 - w.percentage) : pct;
-        const tag = isMonthlyCode ? "Code 月度" : w.label === "每周" ? "周" : w.label.replace(/\s*小时$/, "h");
+        const isMonthly = data.provider === "kimi" && w.label === "月度";
+        const shownPct = isMonthly ? Math.round(100 - w.percentage) : pct;
+        const tag = isMonthly ? "月度" : w.label === "每周" ? "周" : w.label.replace(/\s*小时$/, "h");
         return html`${i > 0
             ? html`<span class="q-full"> · </span><span class="q-tag"> </span>`
             : nothing}<span class="q-full">${tag}
-            ${isMonthlyCode ? "剩余" : "已用"} </span><span class="q-tag">${isMonthlyCode ? "月余" : tag}</span><span
+            ${isMonthly ? "剩余" : "已用"} </span><span class="q-tag">${isMonthly ? "月余" : tag}</span><span
             class="q-pct ${high ? "q-high" : ""}"
             >${shownPct}%</span
           >${w.next_reset_ms
-            ? html`<span class="q-reset"> 重置 ${this._fmtReset(w.next_reset_ms)}</span>`
+            ? html`<span class="q-reset">（还剩 ${this._fmtReset(w.next_reset_ms)}）</span>`
             : nothing}`;
       })}`;
     }

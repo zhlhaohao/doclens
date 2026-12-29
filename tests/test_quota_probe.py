@@ -178,7 +178,7 @@ def test_parse_kimi_old_member():
 
 
 def test_parse_kimi_new_member_no_weekly():
-    """新会员：取消每周额度，显示 5h + Code 月度，不展示共享月度。"""
+    """新会员：显示 5h + 官网「总使用量」对应的月度额度，不显示周额度。"""
     payload = {
         "limits": [
             {
@@ -187,15 +187,15 @@ def test_parse_kimi_new_member_no_weekly():
             }
         ],
         "usages": {
-            "limit_month_code": {"used_ratio": 0.25, "reset_time": "2026-12-31T00:00:00Z"},
-            "limit_month_total": {"used_ratio": 0.9},
+            "limit_month_total": {"used_ratio": 0.658, "reset_time": "2026-12-31T09:58:50Z"},
+            "limit_month_code": {"used_ratio": 0.5208},
         },
     }
     info = quota_probe._parse_kimi(payload)
     assert info.kind == "windows"
-    assert [w.label for w in info.windows] == ["5 小时", "Code 月度"]
+    assert [w.label for w in info.windows] == ["5 小时", "月度"]
     assert info.windows[0].percentage == pytest.approx(20.0)
-    assert info.windows[1].percentage == pytest.approx(25.0)
+    assert info.windows[1].percentage == pytest.approx(65.8)
     assert info.windows[1].next_reset_ms is not None
 
 

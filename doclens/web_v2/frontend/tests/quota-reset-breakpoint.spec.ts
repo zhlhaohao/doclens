@@ -23,7 +23,7 @@ const code = readFileSync(SRC, "utf-8");
 describe("套餐额度重置时间的断点行为", () => {
   it("重置时间元素不带 q-full 类（否则被 1023px 档一并隐藏）", () => {
     // 标记侧
-    expect(code).toContain('<span class="q-reset"> 重置');
+    expect(code).toContain('<span class="q-reset">（还剩');
     expect(code).not.toContain('class="q-full q-reset"');
     expect(code).not.toContain("q-full q-reset");
   });
