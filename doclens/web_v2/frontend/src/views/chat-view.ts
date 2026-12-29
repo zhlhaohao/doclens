@@ -82,8 +82,8 @@ export function applyStreamEvent(messages: ChatMessage[], ev: ChatStreamEvent): 
     return [...head, { ...last, content: last.content + ev.text }];
   }
   if (ev.type === "thinking") {
-    // 正文已开始即不再累积（前端「正文首 token 撤思考」同一语义的写入侧）
-    if (last.content !== "") return messages;
+    // 全程累积供「思考内容」弹窗查看（2026-12-29 起取消正文开始后丢弃的
+    // 截断，与后端 _thinking_full 口径一致）；双行滑窗仅在 content==="" 时渲染
     return [...head, { ...last, thinking: (last.thinking ?? "") + ev.delta }];
   }
   if (ev.type === "progress") {

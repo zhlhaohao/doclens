@@ -123,6 +123,9 @@ function mapItem(it: RawItem): ChatMessage | null {
       .map((r: any) => ({ path: String(r?.path ?? "") }))
       .filter((r: Reference) => r.path.length > 0);
     const msg: ChatMessage = { role: "assistant", content: payload.content ?? "" };
+    if (typeof payload.thinking === "string" && payload.thinking.trim()) {
+      msg.thinking = payload.thinking;
+    }
     if (tool_steps.length) msg.tool_steps = tool_steps;
     if (references.length) msg.references = references;
     // assistant 也带 seq：折叠数统计（含 AI 回答）与 mergeTimeline 插入定位都依赖

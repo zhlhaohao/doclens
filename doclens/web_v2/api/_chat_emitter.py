@@ -98,9 +98,14 @@ class ChatEventEmitter(EventEmitter):
         # 思考流尾部环形缓冲（2026-12-04）：恢复态（无本地 SSE 流）时前端
         # 经 GET /api/chat/trace 轮询取尾——数字员工派活 emitter 的 queue=None
         # （无 SSE 消费端），不缓冲的话占位只能显示静态「后台继续生成」。
-        # ephemeral：不落库；正文首 token 到达后前端自行撤下思考流。
+        # ephemeral 滑窗缓冲；全文另存 _thinking_full 随展示层落库。正文首 token 到达前端撤下滑窗。
         self._thinking_buf: list[str] = []
         self._thinking_chars: int = 0
+        # 思考内容全文（2026-12-29）：全程累积 thinking_delta，回合结束随
+        # message_ai.thinking 落库，专供「思考内容」弹窗查看（不进 LLM 回放/
+        # 会话搜索/正文）。与 _thinking_buf（滑窗 4K 尾部）互不干扰。
+        self._thinking_full: list[str] = []
+        self._thinking_open: bool = False
 
     #: 思考流尾部缓冲上限（字符）——前端滑窗只展示末尾两行，4K 足够
     THINKING_TAIL_CHARS = 4096
@@ -176,6 +181,10 @@ class ChatEventEmitter(EventEmitter):
         """思考流尾部缓冲全文（GET /api/chat/trace 恢复态快照数据源）。"""
         return "".join(self._thinking_buf)
 
+    def get_thinking_full(self) -> str:
+        """本回合全部思考增量的拼接全文（落库 message_ai.thinking 用）。"""
+        return "".join(self._thinking_full)
+
     def get_display_text(self) -> str:
         """获取带工具调用标注的完整显示文本"""
         parts = []
@@ -192,6 +201,12 @@ class ChatEventEmitter(EventEmitter):
         return "".join(parts)
 
     async def emit(self, event: StreamEvent) -> None:
+        # 非思考事件（正文/工具调用/工具结果等）打断当前思考段，下一段思考前补空行
+        if event.event_type not in (
+            StreamEventType.THINKING, StreamEventType.PROGRESS, StreamEventType.HEARTBEAT
+        ):
+            self._thinking_open = False
+
         if event.event_type == StreamEventType.TEXT:
             content = event.data.get("content", "")
             if content:
@@ -316,10 +331,14 @@ class ChatEventEmitter(EventEmitter):
                 )
 
         elif event.event_type == StreamEventType.THINKING:
-            # 思考流增量（2026-10-05）：直推 SSE（前端滑窗展示），不积累
-            # 不落库——ephemeral，正文首 token 到达前端即撤下
+            # 思考流增量（2026-10-05）：直推 SSE（前端滑窗展示）+ 全程累积
+            # _thinking_full 供落库（思考弹窗）；_thinking_buf 仅留 4K 尾部供滑窗快照
             delta = str(event.data.get("delta", ""))
             if delta:
+                if not self._thinking_open and self._thinking_full:
+                    delta = "\n\n" + delta
+                self._thinking_open = True
+                self._thinking_full.append(delta)
                 # 尾部缓冲：段列表 + 字符计数，超限从头部丢弃整段；
                 # 单段自身超限时截取其尾部（否则 while 永不收敛）
                 self._thinking_buf.append(delta)

@@ -31,6 +31,17 @@ describe("mapSessionItemsToMessages（迁移后再导出兼容）", () => {
     expect(msgs[0].seq).toBe(0);
     expect(msgs[1].seq).toBe(1);
   });
+
+  it("maps non-empty payload.thinking onto assistant message; omits empty/missing", () => {
+    const msgs = mapSessionItemsToMessages([
+      user(0, "q1"),
+      item(1, "message_ai", { content: "a1", thinking: "完整思考" }),
+      item(2, "message_ai", { content: "a2", thinking: "  " }),
+      ai(3, "a3"),
+    ]);
+    expect(msgs.map((m) => m.thinking)).toEqual([undefined, "完整思考", undefined, undefined]);
+    expect(msgs.map((m) => m.content)).toEqual(["q1", "a1", "a2", "a3"]);
+  });
 });
 
 describe("buildChatTimeline", () => {

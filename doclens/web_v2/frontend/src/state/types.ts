@@ -68,9 +68,10 @@ export interface PendingSkillChat {
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
-  /** 思考流（2026-10-05）：流式期间累积的模型推理文字——ephemeral，
-   *  仅「思考中」占位阶段展示（双行尾部滑窗），正文首 token 到达即
-   *  停止更新并随占位撤下；不落库，刷新后不存在。 */
+  /** 思考文字（2026-10-05 流式累积；2026-12-29 起落库持久化）：
+   *  流式期间实时累积（含正文开始后的后续轮次思考），回合结束由后端
+   *  落库到 message_ai.thinking——供「思考内容」弹窗全文查看；双行尾部
+   *  滑窗仍只在占位阶段（正文为空）展示，思考文字本身不进 LLM 回放。 */
   thinking?: string;
   /** 生成进度心跳（2026-12-07）：长思考/长生成期间的存活信号——ephemeral，
    *  仅占位阶段展示「{模型} · M 秒 · N tokens」，正文首 token 到达即撤；

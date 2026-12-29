@@ -966,6 +966,7 @@ export class ChatMessageEl extends LitElement {
       <div class="bubble">
         ${showTrace
           ? html`<chat-tool-trace .steps=${traceSteps}
+                                 .thinking=${this.message?.thinking ?? ""}
                                  .expandOverride=${this.traceExpandOverride}
                                  .interjectPending=${this.interjectPending}
                                  .generating=${this.generating}></chat-tool-trace><div class="trace-sep"></div>`

@@ -77,6 +77,64 @@ describe("<chat-tool-trace>", () => {
     expect(el.shadowRoot!.querySelector(".steps")).toBeNull();
   });
 
+  it("shows thinking button on the right and opens c-dialog without toggling steps", async () => {
+    const el = await fixture(html`<chat-tool-trace .steps=${[done]} .thinking=${"第一段推理\n\n第二段推理"}></chat-tool-trace>`) as ChatToolTrace;
+    await el.updateComplete;
+    const summary = el.shadowRoot!.querySelector(".summary")!;
+    // 文字左侧不再直接放 sparkles 图标（arrow 之后紧跟文本）
+    const arrow = summary.querySelector(".arrow")!;
+    // 文字左侧不再放 sparkles 图标：arrow 之后紧跟文本节点，sparkles 只在右侧按钮里
+    expect(arrow.nextSibling?.nodeType).toBe(Node.TEXT_NODE);
+    expect(arrow.nextSibling?.textContent).toContain("思考过程");
+    const btn = summary.querySelector(".thinking-btn") as HTMLButtonElement;
+    expect(btn).toBeTruthy();
+    expect(btn.querySelector('doclens-icon[name="sparkles"]')).toBeTruthy();
+    // 右侧按钮统一收在 .summary-actions 里右对齐，thinking-btn 紧挨 copy-btn 左侧
+    const actions = summary.querySelector(".summary-actions")!;
+    expect(actions.contains(btn)).toBe(true);
+    expect(btn.nextElementSibling?.classList.contains("copy-btn")).toBe(true);
+    btn.click();
+    await el.updateComplete;
+    await (el.shadowRoot!.querySelector("c-dialog") as any)?.updateComplete;
+    // 点击按钮不触发展开工具步骤
+    expect(el.shadowRoot!.querySelector(".steps")).toBeNull();
+    const dlg = el.shadowRoot!.querySelector("c-dialog");
+    expect(dlg).toBeTruthy();
+    expect(dlg!.shadowRoot!.querySelector("dialog")?.open).toBe(true);
+    expect(dlg!.querySelector(".thinking-body")?.textContent).toBe("第一段推理\n\n第二段推理");
+    // 关闭
+    (dlg!.querySelector(".close-btn") as HTMLButtonElement).click();
+    await el.updateComplete;
+    expect(el.shadowRoot!.querySelector("c-dialog")).toBeNull();
+  });
+
+  it("copies only the thinking text from inside the dialog", async () => {
+    const writeSpy = vi.fn().mockResolvedValue(undefined);
+    if (!navigator.clipboard) {
+      Object.defineProperty(navigator, "clipboard", { value: {}, configurable: true, writable: true });
+    }
+    Object.defineProperty(navigator.clipboard, "writeText", { value: writeSpy, configurable: true, writable: true });
+
+    const el = await fixture(html`<chat-tool-trace .steps=${[done]} .thinking=${"纯思考文字\n第二行"}></chat-tool-trace>`) as ChatToolTrace;
+    await el.updateComplete;
+    (el.shadowRoot!.querySelector(".thinking-btn") as HTMLButtonElement).click();
+    await el.updateComplete;
+    const dlg = el.shadowRoot!.querySelector("c-dialog")!;
+    (dlg.querySelector(".dlg-copy-btn") as HTMLButtonElement).click();
+    await new Promise((r) => setTimeout(r, 0));
+    await el.updateComplete;
+    expect(writeSpy).toHaveBeenCalledWith("纯思考文字\n第二行");
+    expect(dlg.querySelector(".dlg-copy-btn")?.textContent?.trim()).toBe("已复制");
+  });
+
+  it("hides thinking button when thinking is empty or whitespace", async () => {
+    const el1 = await trace([done]);
+    expect(el1.shadowRoot!.querySelector(".thinking-btn")).toBeNull();
+    const el2 = await fixture(html`<chat-tool-trace .steps=${[done]} .thinking=${"   "}></chat-tool-trace>`) as ChatToolTrace;
+    await el2.updateComplete;
+    expect(el2.shadowRoot!.querySelector(".thinking-btn")).toBeNull();
+  });
+
   it("truncates long output with expand-all toggle", async () => {
     const long: ToolStep = {
       tool_use_id: "t1", name: "read_document", input: {},

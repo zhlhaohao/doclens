@@ -213,10 +213,14 @@ def persist_round(
     if emitter.error:
         text = f"{text}\n\n⚠️ {emitter.error}" if text else f"⚠️ {emitter.error}"
 
-    # 6. 展示层 message_ai + 计数
-    if text:
+    # 6. 展示层 message_ai + 计数（thinking 仅随条目附带，供思考内容弹窗查看）
+    thinking = emitter.get_thinking_full() if hasattr(emitter, "get_thinking_full") else ""
+    if text or thinking:
         try:
-            store.append_message_ai(session_id, text, display_tool_calls(emitter.tool_calls))
+            store.append_message_ai(
+                session_id, text or "", display_tool_calls(emitter.tool_calls),
+                thinking=thinking or None,
+            )
             store.update_count_and_time(session_id, store.count_live_messages(session_id))
         except Exception as e:  # noqa: BLE001
             logger.warning("persist display ai failed for %s: %s", session_id, e)

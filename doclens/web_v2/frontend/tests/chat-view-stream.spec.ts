@@ -26,11 +26,11 @@ describe("applyStreamEvent", () => {
     expect(s1[1].thinking).toBe("推理");
   });
 
-  it("stops accumulating thinking after first body token (ephemeral)", () => {
+  it("continues accumulating thinking after body tokens arrive (persisted full text)", () => {
     const s1 = applyStreamEvent(base, { type: "thinking", delta: "思考" });
     const s2 = applyStreamEvent(s1, { type: "token", text: "答案" });
-    const s3 = applyStreamEvent(s2, { type: "thinking", delta: "迟到思考" });
-    expect(s3[1].thinking).toBe("思考");
+    const s3 = applyStreamEvent(s2, { type: "thinking", delta: "后续思考" });
+    expect(s3[1].thinking).toBe("思考后续思考");
     expect(s3[1].content).toBe("答案");
   });
 

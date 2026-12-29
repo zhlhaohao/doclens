@@ -1454,18 +1454,24 @@ class SessionsStore(_StorePart):
         return self._append_item(session_id, "message_user", payload)
 
     def append_message_ai(
-        self, session_id: str, content: str, tool_calls: list
+        self, session_id: str, content: str, tool_calls: list,
+        thinking: Optional[str] = None,
     ) -> None:
         """统一后端落库的展示层 AI 条目（ADR-0028）：seq 按 MAX 续排。
 
         payload 与历史前端写入同构：content（策展文本）+ tool_calls
         （emitter 积累形态，含 duration_ms，未完成对由调用方过滤）+
         references（恒 []——references SSE 事件后端本无产生点，历史前端
-        写入也恒为空，等价）。调用方负责 message_count 刷新。
+        写入也恒为空，等价）。thinking（2026-12-29）非空时附带——仅展示层
+        思考弹窗消费，不进 content、不进 LLM 回放、不进会话搜索。
+        调用方负责 message_count 刷新。
         """
-        self._append_item(session_id, "message_ai", {
+        payload: dict = {
             "content": content, "tool_calls": tool_calls, "references": [],
-        })
+        }
+        if thinking:
+            payload["thinking"] = thinking
+        self._append_item(session_id, "message_ai", payload)
 
     def append_raw_messages(self, session_id: str, messages: list[dict]) -> None:
         """追加一轮的原始消息序列（按 runner 轮内真实累积结构逐字节保存）。

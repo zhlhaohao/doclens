@@ -4,7 +4,10 @@ import type { TemplateResult } from "lit";
 import type { ToolStep } from "../state/types";
 import { isAssignmentTool } from "../utils/assignment-cards";
 import { copyText, createCopiedFlash } from "../utils/clipboard";
+import { dialogHeadStyles } from "../styles/dialog-frame";
 import "./spinner";
+import "./c-dialog";
+import "./icon";
 
 const TOOL_ICON: Record<string, string> = {
   search: "search",
@@ -210,7 +213,9 @@ export function buildFullText(steps: ToolStep[]): string {
 
 @customElement("chat-tool-trace")
 export class ChatToolTrace extends LitElement {
-  static styles = css`
+  static styles = [
+    dialogHeadStyles,
+    css`
     :host {
       display: block;
       /* 边框减层（2026-10-05）：旧三层 hairline 叠框（bubble → host → step）
@@ -283,8 +288,15 @@ export class ChatToolTrace extends LitElement {
     }
     .res .more, .arg .more { color: var(--cortex-primary); cursor: pointer; display: inline-block; margin-top: 3px; }
     .running-text { color: var(--cortex-primary); font-size: var(--cortex-fs-xs); }
-    .copy-btn {
+    .summary-actions {
       margin-left: auto;
+      display: inline-flex;
+      align-items: center;
+      gap: var(--cortex-space-2);
+    }
+    .copy-btn {
+      /* 右对齐统一由 .summary-actions 容器承担 */
+      margin-left: 0;
       /* 背景融入 .summary 容器（transparent + 无边框），仅 hover/已复制 给轻反馈 */
       background: transparent;
       border: none;
@@ -359,9 +371,61 @@ export class ChatToolTrace extends LitElement {
     .interject-btn:hover { background: var(--cortex-surface); }
     .interject-btn.sent { color: var(--cortex-text-subtle); cursor: default; }
     .interject-btn.sent:hover { background: transparent; }
-  `;
+    .thinking-btn {
+      background: transparent;
+      border: none;
+      padding: 4px 6px;
+      border-radius: var(--cortex-radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      color: var(--cortex-text-muted);
+      font-family: var(--cortex-font);
+      line-height: 1.2;
+    }
+    .thinking-btn:hover { background: var(--cortex-surface); color: var(--cortex-primary); }
+    .thinking-head-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: var(--cortex-space-2);
+    }
+    .dlg-copy-btn {
+      background: transparent;
+      border: 1px solid var(--cortex-border);
+      border-radius: var(--cortex-radius-sm);
+      padding: 3px 10px;
+      cursor: pointer;
+      font-size: var(--cortex-fs-xs);
+      font-family: var(--cortex-font);
+      color: var(--cortex-text-muted);
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .dlg-copy-btn:hover { background: var(--cortex-surface-muted); color: var(--cortex-primary); }
+    .dlg-copy-btn.copied { color: var(--cortex-success); border-color: var(--cortex-success); }
+    .thinking-body {
+      box-sizing: border-box;
+      width: min(680px, calc(100vw - 80px));
+      max-height: 60vh;
+      overflow-y: auto;
+      margin: 0;
+      padding: var(--cortex-space-4) var(--cortex-space-6);
+      font-size: var(--cortex-fs-sm);
+      line-height: 1.6;
+      color: var(--cortex-text);
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  `];
 
   @property({ attribute: false }) steps: ToolStep[] = [];
+  /** 模型思考内容全文（2026-12-29）：仅非空时显示 sparkles 查看钮，
+   *  点击打开弹窗展示纯思考文字（与工具步骤展开互不干扰）。 */
+  @property({ attribute: false }) thinking = "";
+  @state() private _thinkingOpen = false;
+  @state() private _thinkingCopied = false;
+  private _thinkingCopyTimer?: number;
   /** 全局展开指令（chat-stream 三钮组中间钮下发）：true/false 强制本 trace
    *  的展开态并压过流式自动展开/收起；null = 自动管理。
    *  指令生效期间视同「已手动切换」（自动行为停摆），指令清空后解冻。 */
@@ -388,6 +452,10 @@ export class ChatToolTrace extends LitElement {
 
   disconnectedCallback(): void {
     this._copiedFlash.dispose();
+    if (this._thinkingCopyTimer !== undefined) {
+      clearTimeout(this._thinkingCopyTimer);
+      this._thinkingCopyTimer = undefined;
+    }
     super.disconnectedCallback();
   }
 
@@ -639,19 +707,69 @@ export class ChatToolTrace extends LitElement {
     return html`
       <div class="summary" @click=${this._toggle}>
         <doclens-icon class="arrow" name=${this._expanded ? "chevron-down" : "chevron-right"}></doclens-icon>
-        <doclens-icon name="sparkles"></doclens-icon> 思考过程 · <span class="count">${this.steps.length} 步</span>
-        ${showInterjectBtn
-          ? html`<button class="interject-btn ${this.interjectPending ? "sent" : ""}"
-              ?disabled=${this.interjectPending}
-              @click=${this._onInterjectClick}
-              title=${this.interjectPending ? "已插入，等待当前步骤完成后送达" : "插话：在生成中途向 AI 提问，不打断任务"}>
-              ${this.interjectPending ? "已插入" : "插话"}
-            </button>`
-          : nothing}
-        <button class="copy-btn ${this._copied ? "copied" : ""}" @click=${this._onCopy} title=${this._copied ? "已复制" : "复制全文"}>${this._copied ? html`<doclens-icon name="check"></doclens-icon> 已复制` : html`<doclens-icon name="copy"></doclens-icon>`}</button>
+        思考过程 · <span class="count">${this.steps.length} 步</span>
+        <span class="summary-actions" @click=${(e: Event) => e.stopPropagation()}>
+          ${showInterjectBtn
+            ? html`<button class="interject-btn ${this.interjectPending ? "sent" : ""}"
+                ?disabled=${this.interjectPending}
+                @click=${this._onInterjectClick}
+                title=${this.interjectPending ? "已插入，等待当前步骤完成后送达" : "插话：在生成中途向 AI 提问，不打断任务"}>
+                ${this.interjectPending ? "已插入" : "插话"}
+              </button>`
+            : nothing}
+          ${this.thinking.trim()
+            ? html`<button class="thinking-btn" title="查看思考内容" aria-label="查看思考内容"
+                @click=${this._openThinking}>
+                <doclens-icon name="sparkles"></doclens-icon>
+              </button>`
+            : nothing}
+          <button class="copy-btn ${this._copied ? "copied" : ""}" @click=${this._onCopy} title=${this._copied ? "已复制" : "复制全文"}>${this._copied ? html`<doclens-icon name="check"></doclens-icon> 已复制` : html`<doclens-icon name="copy"></doclens-icon>`}</button>
+        </span>
       </div>
       ${this._expanded ? html`<div class="steps">${this.steps.map((s) => this._renderStep(s))}</div>` : null}
+      ${this._thinkingOpen
+        ? html`<c-dialog ?open=${this._thinkingOpen} minWidth="640"
+            @cancel=${this._closeThinking}
+            @close=${this._closeThinking}>
+            <div class="head">
+              <h3>思考内容</h3>
+              <div class="thinking-head-actions">
+                <button class="dlg-copy-btn ${this._thinkingCopied ? "copied" : ""}" @click=${this._onCopyThinking}>
+                  ${this._thinkingCopied ? "已复制" : "复制"}
+                </button>
+                <button class="close-btn" aria-label="关闭" @click=${this._closeThinking}>✕</button>
+              </div>
+            </div>
+            <div class="thinking-body">${this.thinking}</div>
+          </c-dialog>`
+        : nothing}
     `;
+  }
+
+  private _openThinking(e: Event) {
+    e.stopPropagation();
+    this._thinkingOpen = true;
+  }
+
+  private _closeThinking = () => {
+    this._thinkingOpen = false;
+    this._thinkingCopied = false;
+    if (this._thinkingCopyTimer !== undefined) {
+      clearTimeout(this._thinkingCopyTimer);
+      this._thinkingCopyTimer = undefined;
+    }
+  };
+
+  private async _onCopyThinking(e: Event) {
+    e.stopPropagation();
+    if (await copyText(this.thinking)) {
+      this._thinkingCopied = true;
+      if (this._thinkingCopyTimer !== undefined) clearTimeout(this._thinkingCopyTimer);
+      this._thinkingCopyTimer = window.setTimeout(() => {
+        this._thinkingCopied = false;
+        this._thinkingCopyTimer = undefined;
+      }, 1500);
+    }
   }
 }
 

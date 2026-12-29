@@ -9,7 +9,7 @@
 //   install 零预缓存，activate 清本应用旧缓存并接管，但不强制刷新受控页面。
 //   发起升级的页面由 update-overlay 清缓存后自行 reload；其他标签页下次导航更新，
 //   避免 SW 激活打断其他页面的输入和请求。
-const CACHE_VERSION = "doclens-48ad8b0c-my5itxvq";
+const CACHE_VERSION = "doclens-59a81655-my8g8tmx";
 const CACHE_PREFIX = "doclens-static-";
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
