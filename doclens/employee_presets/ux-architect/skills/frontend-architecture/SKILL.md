@@ -72,23 +72,41 @@ description: 把规格、任务清单与品牌规范转成前端架构方案：�
 ### 2.2 语义 token 清单
 | 类别 | token | light 值 | dark 值 | 用途 |
 |---|---|---|---|---|
-| 色 | `--color-surface` | | | 页面底色 |
-| 字 | `--font-size-body` | — | — | 正文 |
-| 间距 | `--space-4` | | | 16px 档 |
-| 阴影 | `--shadow-card` | | | 卡片 |
-| 动效 | `--duration-fast` | | | 悬停反馈 |
+| 色 | `--color-surface` | `#F8FAFC` | `#0F172A` | 页面底色 |
+| 字 | `--font-size-body` | 14px | 14px | 正文 |
+| 间距 | `--space-4` | 16px | 16px | 常规内边距 |
+| 阴影 | `--shadow-card` | 0 1px 2px rgba(0,0,0,.06) | 同左 | 卡片 |
+| 动效 | `--duration-fast` | 150ms | 150ms | 悬停反馈 |
 
-### 2.3 关键 token 示例（≤20 行）
+### 2.3 值的要求（硬约束——决定界面是不是「系统默认控件拼接」）
+
+- **颜色值必须是具体 hex**（`#RRGGBB`），且给全这一组（light / dark 都要有）：
+  页面底色、卡片表面、边框、主文字、次要文字、**主按钮背景 + 主按钮前景（文字）**、
+  次按钮背景 + 前景、危险按钮背景 + 前景、成功 / 警告 / 错误色、链接色。
+- **禁止把系统默认色当作设计色板**：`SystemColors.*`、`HighlightColor`、`WindowColor`、
+  `HighlightTextColor`、`WindowTextColor`、`ControlColor` 这类值——它们随用户主题变，
+  配出来就是「白字配淡蓝底」。系统色只用于**可访问性回退**（`HighContrast` 模式），不进主色板。
+- **每组「前景 + 背景」必须给对比度数字**：普通文字 ≥ 4.5:1，大字与图标 ≥ 3:1。
+  给一个 hex 却算不出对比度的，写「对比度待核」并换一组已知达标的组合。
+- **间距与字号给具体数值阶梯**，不要只写 token 名（间距 4 / 8 / 12 / 16 / 24；字号 12 / 14 / 16 / 20 / 24）。
+- **关键页面给线框**：主页面 / 设置页用 ASCII 或 Mermaid 画线框，标出主操作位置、留白比例、卡片边界。
+
+### 2.4 关键 token 示例（≤20 行；示例必须用具体 hex，不要占位符）
 ```css
 :root {
-  --color-surface: <品牌底色>;
-  --color-text-primary: <品牌主文字色>;
-  --space-4: 1rem;
+  --color-surface: #F8FAFC;          /* 页面底色 */
+  --color-card: #FFFFFF;             /* 卡片表面 */
+  --color-border: #E2E8F0;           /* 边框 */
+  --color-text-primary: #0F172A;     /* 主文字 */
+  --color-text-secondary: #475569;   /* 次要文字 */
+  --color-action-primary-bg: #2563EB;
+  --color-action-primary-fg: #FFFFFF; /* 与上面对比度约 5.2:1 */
+  --space-4: 1rem;                   /* 16px */
 }
-[data-theme="dark"] { --color-surface: <深色底>; --color-text-primary: <深色底上的主文字色>; }
+[data-theme="dark"] { --color-surface: #0F172A; --color-card: #1E293B; --color-text-primary: #F1F5F9; }
 ```
 
-### 2.4 主题切换方案
+### 2.5 主题切换方案
 | 项 | 规则 |
 |---|---|
 | 状态 | light / dark / system |

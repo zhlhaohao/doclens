@@ -4,10 +4,22 @@
   "prompt": "@prompt.md",
   "workdir_write": true,
   "tools_allow": [
-    "read_file", "grep", "glob", "write_file", "edit_file", "bash", "load_skill"
+    "read_file",
+    "grep",
+    "glob",
+    "write_file",
+    "edit_file",
+    "bash",
+    "inspect_image",
+    "load_skill"
   ],
-  "tools_deny": ["powershell", "background_run"],
-  "skills_allow": ["frontend-implementation"],
+  "tools_deny": [
+    "powershell",
+    "background_run"
+  ],
+  "skills_allow": [
+    "frontend-implementation"
+  ],
   "review_skill": "review-frontend-implementation",
   "model_preset_id": "",
   "review_model_presets": [],
@@ -19,5 +31,5 @@
   "max_iterations": 4,
   "token_budget": 3000000,
   "max_tool_rounds": 40,
-  "review_tool_rounds": 10
+  "review_tool_rounds": 12
 }
