@@ -83,9 +83,10 @@ description: 把规格、任务清单与品牌规范转成前端架构方案：�
 token 的**名字与分层**由你设计（按项目技术栈），token 的**值**来自 `DESIGN.md` 契约文件——**不在方案里自创色值与数值**。
 
 契约文件定位（按优先级）：
-1. 任务书指定的 `DESIGN.md` 路径；
+1. 任务书指定的 `DESIGN.md` 路径（含编排者确认过的默认契约路径）；
 2. 项目根或 `docs/` 下的 `DESIGN.md`；
-3. 默认：`doclens/web_v2/frontend/docs/DESIGN.md`（编排者会在任务书里给绝对路径）。
+3. 两处都没有 → 明确写进方案的「待澄清」：「未提供设计契约，以下色板为本方案提议，待用户确认」，
+   并只在这一节给建议值；不悄悄套用别的产品的默认契约。
 
 契约格式是 YAML frontmatter（`colors:` / `typography:` / `spacing:` / `rounded:` / `components:`）+ 正文原则。
 取值规则：

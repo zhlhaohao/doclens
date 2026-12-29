@@ -78,7 +78,7 @@ employee_presets/
       review-paper/SKILL.md           # 评审技能
 ```
 
-### Agency Agents 改写的软件开发流水线预置（2026-12-28，17 个）
+### Agency Agents 改写的软件开发流水线预置（2026-12-28，19 个）
 
 由 `~/github/agency-agents` 的 agent 经 `agency-to-employee` 技能改写而来，配套 `startup-mvp`
 编排技能（阶段 -1 → 6）。每个预置同样 5 文件；评审技能 H1–H4 / Q1–Q5 / N1–N4，每项可工具核实。
@@ -128,7 +128,7 @@ copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各�
    是指向它的符号链接，只此一份）。
 3. `model_preset_id` 留空 = 跟随主会话模型。多只同时打同一模型可能撞限流，需要时给部分实例配不同预设。
 4. 编排技能 `employee-orchestrator` 的选人规则：用户点名工蜂即直派；没有专用员工明确对应时派工蜂兜底。
-   **派工蜂必须传 `acceptance_criteria`**——它没有固有的产物要求，免检通过下验收标准是唯一的质量闸门。
+   **派工蜂必须传 `acceptance_criteria`**——它没有固定的产物契约，明确的验收标准是质量标尺（工蜂预置 2026-12-15 起默认 `unconditional_pass=false`，正常按分数门槛评审返工；若用户显式开启免检通过，验收标准更是唯一约束）。
 
 员工库按运行形态分两份独立文件（开发版 `~/.cortex/digital_employees.json`、发行版 `~/.doclens/`），
 互不同步，哪一版要用工蜂就得在哪一份里建。
@@ -144,7 +144,7 @@ copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各�
 | 暂缓 | presentation-designer | 技能核心是 Office 工具操作流程，md-only 下无意义 |
 | 不迁 | plugin-builder（Pi Bot 产品绑定）、general-assistant（空壳）、default（团队兜底） | |
 | **非 Pi Bot 来源** | paperbanana | 2026-12-07 新建，**不来自 `planify/roles/` 迁移**——按论文 arXiv 2601.23265（PaperBanana）的方法自建：图种分流（方法示意图走即梦生图 / 统计图走 matplotlib）、提示词规避数学符号（即梦渲染不了花体/下标/⊕⊗，纯文本标签实测 19/19 正确）、`inspect_image` 看图通道（ADR-0073）。真机验收 8 项全过，未达标的根因是即梦画不了细粒度箭头方向 |
-| **非 Pi Bot 来源** | worker-bee（工蜂） | 2026-12-12 自建，**不来自迁移**——通用型数字员工的具名实例（ADR-0134）：不预设产物类型，接其他员工专业领域之外的任务。三处与专用员工相反：免检通过（评审照跑但不设门槛、不返工）、全库可写、全量授权。**多实例**（`工蜂-N` 同配置可互换），与其他「一员工一目录」的预置不同，实例化见上 |
+| **非 Pi Bot 来源** | worker-bee（工蜂） | 2026-12-12 自建，**不来自迁移**——通用型数字员工的具名实例（ADR-0134）：不预设产物类型，接其他员工专业领域之外的任务。核心授权是**全库可写 + 全量授权**；**免检通过**为可选开关（2026-12-15 起预置默认 `false`，正常按分数门槛返工）。**多实例**（`工蜂-N` 同配置可互换），与其他「一员工一目录」的预置不同，实例化见上 |
 
 ## 环境相关字段（模板不能直接导入）
 
@@ -160,7 +160,7 @@ copywriter 与 social-media 的 `copy-framework` 是同一文件，本目录各�
 - 只认预置目录内的**相对文件名**：含 `/`、`\`、`..` 一律 `PRESET_INVALID`；缺文件 / 空文件同。
 - **只对预置生效**：用户经 API 直接创建员工时 `@` 开头按字面值，不展开。
 - 其他字段不展开（`description` / `artifact_root` 等照旧）。
-- 全部 8 个预置已改为文件引用（2026-12-28）。**新预置一律用文件引用**——Markdown 直接写，不用在 JSON 里转义换行与引号；
+- 全部 27 个预置均已改为文件引用（`@prompt.md` / `@review.md`）。**新预置一律用文件引用**——Markdown 直接写，不用在 JSON 里转义换行与引号；
 也便于与外部 agent 人设文件（如 agency-agents 的 `.md`）逐段对照。
 
 ### `review_criteria` 与评审技能的分界
