@@ -822,16 +822,41 @@ _MD_EXTS = (".md", ".markdown")
 _ATX_HEADING_RE = re.compile(r"^(#{1,6})\s*(.*?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 
-# 代码签名摘要（2026-12-09）：py/ts 超过行数阈值且无 offset/limit 首读时，返回
-# 顶层符号（类 / 函数 / 方法 / interface）+ 行范围，模型按行号精读目标符号，
-# 不再从第 1 行开始分几十块通读。发行版实测 runner.py 在 8 个会话里被分块
-# 通读 40+ 次、chat-view.ts 50 次——每次新会话都重新建立同一份结构认知。
-# 签名从代码现算，不存在地图过时问题。行数阈值按「一次读完更好」划：
-# 500 行以内不触发。
+# 代码签名摘要（2026-12-09 初版；2026-12-29 改为「会话内首次读必附骨架」）：
+# 原规则只在「不传 offset/limit 首读」时返回摘要，实测模型几乎总是直接带
+# offset/limit 开片段窗（employee_runner.py 176/176、chat-view.ts 49/49），摘要
+# 触发率为 0，模型拿不到全局结构、围着目标函数反复补读相邻小窗。
+# 现规则：py/ts 超 500 行时——
+#   1. 不传 offset/limit：只返回结构摘要（与原行为一致，避免整读撑爆上下文）；
+#   2. 传了 offset/limit：正常返回片段正文；且当本会话尚未读过该文件（或文件
+#      mtime 已变）时，在正文前附一次结构摘要，会话内后续片段读不再重复附。
+# 会话键取 ContextVar 的 session_id；未设置 session_id 时（单测/独立 CLI）退化为
+# 每次带窗读取都附骨架，保证单测互不污染。
 CODE_OUTLINE_THRESHOLD_LINES = 500
 CODE_OUTLINE_MAX_WORDS = 4000
 _PY_EXTS = (".py",)
 _TS_EXTS = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".mts", ".cts")
+
+_outline_seen_lock = threading.Lock()
+# (session_id, resolved_path_str) -> 附骨架时的文件 mtime_ns；文件改后重附一次
+_outline_seen: dict[tuple[str, str], int] = {}
+
+
+def _already_outlined_or_mark(sid: str, fp: Path, *, mark: bool) -> bool:
+    """查询/标记该 (会话, 文件) 是否已附过骨架（按 mtime 失效）。有界防膨胀。"""
+    try:
+        mtime = fp.stat().st_mtime_ns
+    except OSError:
+        mtime = 0
+    key = (sid, str(fp))
+    with _outline_seen_lock:
+        if _outline_seen.get(key) == mtime:
+            return True
+        if mark:
+            if len(_outline_seen) >= 4096:
+                _outline_seen.clear()
+            _outline_seen[key] = mtime
+        return False
 
 
 def _py_outline(path: str, lines: list[str], total: int) -> str:
@@ -1090,9 +1115,10 @@ def run_read(
         lines = content.splitlines()
         total = len(lines)
 
-        # 超长 Markdown 首读（无 offset/limit）→ 结构摘要（见常量注释）
+        ext = path.lower().rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] else ""
+        # 超长 Markdown / 代码首读（无 offset/limit）→ 结构摘要
+        outline = ""
         if offset is None and limit is None:
-            ext = path.lower().rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] else ""
             if ext in ("md", "markdown"):
                 full_words = sum(_line_equivalence_words(l) for l in lines)
                 if full_words > MD_OUTLINE_THRESHOLD_WORDS:
@@ -1107,6 +1133,17 @@ def run_read(
                 outline = _ts_outline(path, lines, total)
                 if outline:
                     return outline
+        elif ext in ("py", "ts", "tsx", "js", "mjs", "cjs", "mts", "cts") and total > CODE_OUTLINE_THRESHOLD_LINES:
+            # 带 offset/limit 的片段读：正常返回正文，但本会话首次读该文件时先附一次骨架。
+            # 无 session_id（单测/离线脚本）不写入共享表，每次带窗读都附骨架。
+            sid = get_current_session_id()
+            if not sid or not _already_outlined_or_mark(sid, file_path, mark=False):
+                if ext == "py":
+                    outline = _py_outline(path, lines, total)
+                else:
+                    outline = _ts_outline(path, lines, total)
+                if outline and sid:
+                    _already_outlined_or_mark(sid, file_path, mark=True)
 
         start = max(offset or 1, 1)
         if start > total:
@@ -1141,6 +1178,8 @@ def run_read(
                 f"\n\n（内容已截断：已显示第 {start}-{next_offset - 1} 行 / 共 {total} 行。"
                 f"使用 offset={next_offset} 续读后续内容。）"
             )
+        if outline:
+            out = f"{outline}\n\n--- 以下为本次读取内容（L{start}–{start + len(shown) - 1}）---\n{out}"
         return out
     except Exception as e:
         error_msg = f"Error: {e}".encode("utf-8", errors="replace").decode("utf-8")

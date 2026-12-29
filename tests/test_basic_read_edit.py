@@ -311,7 +311,8 @@ def test_read_big_py_returns_outline(workdir):
 def test_read_big_py_with_limit_reads_body(workdir):
     _write_big(workdir, "big.py", "def a():\n    pass\n")
     out = run_read("big.py", workdir, limit=2)
-    assert out == "1\tdef a():\n2\t    pass"
+    assert "[Python 结构摘要]" in out  # 无 session_id 时每次带窗读均附骨架
+    assert out.endswith("--- 以下为本次读取内容（L1–2）---\n1\tdef a():\n2\t    pass")
 
 
 def test_read_small_py_not_affected(workdir):
@@ -366,7 +367,46 @@ def test_read_big_ts_returns_outline(workdir):
 def test_read_big_ts_with_offset_reads_body(workdir):
     _write_big(workdir, "big.ts", "export const A = 1;\n")
     out = run_read("big.ts", workdir, offset=1, limit=1)
-    assert out == "1\texport const A = 1;"
+    assert out.endswith("--- 以下为本次读取内容（L1–1）---\n1\texport const A = 1;")
+
+
+def test_read_big_code_session_first_window_prepends_outline_once(workdir):
+    """有 session_id 时：同会话首次带窗读附骨架，第二次不附；别的会话仍附；mtime 变了再附。"""
+    from planify.skills.access_state import (
+        reset_current_session_id,
+        set_current_session_id,
+    )
+
+    src = "def target_func():\n" + "".join(f"    x{i} = {i}\n" for i in range(520)) + "\n    return 1\n"
+    (workdir / "big.py").write_text(src, encoding="utf-8")
+
+    token = set_current_session_id("sess-outline-1")
+    try:
+        out1 = run_read("big.py", workdir, offset=522, limit=2)
+        assert out1.startswith("[Python 结构摘要] big.py")
+        assert "def target_func(...)" in out1
+        assert out1.endswith("--- 以下为本次读取内容（L522–523）---\n522\t\n523\t    return 1")
+
+        out2 = run_read("big.py", workdir, offset=1, limit=5)
+        assert "结构摘要" not in out2
+        assert out2.startswith("1\tdef target_func():")
+
+        # 文件被修改（mtime 变化）后再读 → 重新附骨架
+        import os
+
+        st = (workdir / "big.py").stat()
+        os.utime(workdir / "big.py", ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+        out3 = run_read("big.py", workdir, offset=1, limit=1)
+        assert "[Python 结构摘要]" in out3
+    finally:
+        reset_current_session_id(token)
+
+    token = set_current_session_id("sess-outline-2")
+    try:
+        out_other = run_read("big.py", workdir, offset=2, limit=2)
+        assert "[Python 结构摘要]" in out_other
+    finally:
+        reset_current_session_id(token)
 
 
 def test_read_code_outline_is_fast(workdir):
