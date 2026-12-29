@@ -170,7 +170,7 @@ ADR 全文在 `docs/adr/`（`ADR-00xx`）。按包分组，编号后括号内为
 
 **两个层叠陷阱（ADR-0111）**：① 预览 overlay **不得设 z-index**——z-index 会创建层叠上下文，把 `document.body` 下的 pdf-viewer portal 压死（2026-09-29 移动端灰屏真根因）；② 全屏**不用原生 Fullscreen API**——portal 在 body 下会被排除导致 PDF 白屏，改 CSS 覆盖层 + body class 联动。
 
-**组件规模红线**：单组件文件 >1000 行即视为 God Object 信号，动手拆 `utils/*-controller.ts`（职责域外迁）或 `styles/*.ts`（样式公共块）。**当前 5 个文件仍越线**：chat-view 2266 / preview-pane 2043 / files-view 1758 / md-viewer 1583 / settings-view 1146（chat-view 曾降到 1651，已回涨 615 行）。历史实例：preview-pane 2226→2063（外观/交互/阅读三域外迁 + 3 个 controller）；file-list 992→1000（**职责域减了不等于行数减了**）。**无守卫测试**（建议补源码契约测试，仿 `content-width.spec.ts`）。
+**组件规模红线**：单组件文件 >1000 行即视为 God Object 信号，动手拆 `utils/*-controller.ts`（职责域外迁）或 `styles/*.ts`（样式公共块）。**当前 4 个文件仍越线**：preview-pane 2043 / files-view 1758 / md-viewer 1583 / settings-view 1146（chat-view 已于 2026-12-29 拆到 ~950 行，外迁 `chat-stream-reducer` / `chat-recovery-controller` / `chat-send-controller` / `chat-assignment-controller` / `chat-preview-pane-controller` / `chat-header-actions` + `views/chat-dialog-host`）。历史实例：preview-pane 2226→2063（外观/交互/阅读三域外迁 + 3 个 controller）；file-list 992→1000（**职责域减了不等于行数减了**）。**无守卫测试**（建议补源码契约测试，仿 `content-width.spec.ts`）。
 
 **已弃用**：Shoelace（ADR-0112；2026-07 Meta 改造 commit `9c8bc3a9` 后全仓零 `<sl-*>` 标签，2026-11-17 清 import + `--sl-*` token + npm 依赖）。图标走 `components/icon.ts`（lucide-static 内联），弹窗走 `<c-dialog>`。**勿再引入**。
 

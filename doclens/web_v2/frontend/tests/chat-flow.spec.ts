@@ -393,7 +393,7 @@ describe("<chat-view> 对话流程集成（AP-12 安全网）", () => {
       id: "s-bg", type: "chat" as const, title: "后台", preview: "",
       updated_at: new Date().toISOString(), message_count: 1,
     };
-    (el as any)._suppressLifecycleRecovery = false; // 本地流已退场，后台只剩轮询
+    (el as any)._recovery.suppressLifecycleRecovery = false; // 本地流已退场，后台只剩轮询
     actions.setChatState({
       state: "focus", currentSession: session, streaming: true,
       messages: [{ role: "assistant", content: "" }],
