@@ -15,7 +15,7 @@ metadata:
 
 ## 铁律（先读这个）
 
-1. **抽查不是审计**。整次评审**最多 12 次工具调用**（含 `load_skill`）。流程固定：`load_skill` → 读 `实现说明.md` → `git status --short` 核改动面 → 跑 **1 条**任务书点名的验证命令 → **用 `inspect_image` 看 1 张产物截图**（必做，见 H5）→ 抽读 **1–2 个**文件 → `submit_review`。
+1. **抽查不是审计**。整次评审**最多 14 次工具调用**（含 `load_skill`）。流程固定：`load_skill` → 读 `实现说明.md` → `git status --short` 核改动面 → 跑 **1 条**任务书点名的验证命令 → **用 `inspect_image` 看 1 张产物截图**（必做，见 H5）→ 抽读 **1–2 个**文件 → `submit_review`。
 2. **先提交，再完善**。抽完立即 `submit_review`。禁止用自然语言总结代替提交。
 3. **验证命令只跑任务书点名的**（评审指令会列出）；没点名就跑项目的 build（有脚本时）。**不自己发明命令**，不跑会改文件 / 装依赖 / 启动服务的命令。
 4. **先认清技术栈**：前端可能是 Web（HTML/TS）也可能是桌面（WPF XAML / WinForms / Qt）。**按项目实际技术栈检查**——XAML 项目里查 `<Button>` + `Command` / 语义属性，不要拿 HTML 的 `<label for>` / `alt` 去扣。
