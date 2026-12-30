@@ -21,15 +21,25 @@
 
 ```
 doclens/web_v2/
-├── employee_runner.py        派活执行：_TurnRunner（work/review 回合）/ _loop / _loop_review_first /
-│                             prepare_dispatch(:2401，KIND_START 在 :2489 落库) / start_prepared_dispatch
-│                             产物目录：assignment_dir(:388，流水线/单次派活双形态) · write_task_note(:441 写 _task.md)
-│                             工具与看图：resolve_tools(:315) · INJECTED_TOOLS(:124 现为空集) · build_vision_injection(:973)
-│                             兜底模型：_employee_fallback / _EmployeeFallback / _absorb_fallback（ADR-0061 修订）
-│                             活跃计数：active_count(:1245，供自更新 prepare 自报 busy 与 running 查询)
-│                             申报/评审捕获：_SubmitDeliveryCatcher / _SubmitReviewCatcher(:1682)
-│                             纯函数层：build_brief / build_system_extra / build_review_order / build_fix_order /
-│                             build_rework_order / build_figure_rules / build_budget_warning / bind_write_boundary
+├── employee_runner.py        派活主循环与生命周期门面（拆分后保留主循环/受理入口 + 全量兼容再导出）：
+│                             _loop / _loop_work_first / _loop_review_first、prepare_dispatch / start_prepared_dispatch /
+│                             dispatch、mark_interrupted_on_startup；外部 `import employee_runner as runner` 的引用路径不变
+├── employee_common.py        常量（KIND_* / MODE_* / PHASE_* / FORBIDDEN_TOOLS / 产物目录常量）、ReviewResult / DispatchError /
+│                             AssignmentState、活动注册表 _active 与 _lock、active_count / running_for / get_active / stop / kill_shells_hook
+├── employee_prompts.py       纯函数与留档：assignment_dir（流水线/单次派活双形态，ADR-0140）/ write_task_note（_task.md）/
+│                             task_hash / origin_session_id / slugify / build_brief / build_system_extra（含出图规则）/
+│                             build_review_order / build_fix_order / build_rework_order / build_budget_warning / format_measures /
+│                             rework_lines_from_measures / sum_usage / write_assignment_record / validate_delivery_declaration
+├── employee_tooling.py       resolve_tools / is_writing_tool / FORBIDDEN_TOOLS 与 INJECTED_TOOLS（现空集）判定 /
+│                             bind_write_boundary（写边界与 arXiv 落盘参数约束）/ tool_catalog / build_vision_injection /
+│                             build_skill_allowlist_handler / internal_skill_loader / internal_load_skill_handler /
+│                             check_internal_skills（技能引用工具授权校验）/ copy_template
+├── employee_llm.py           make_provider / preset_or_none / active_preset / work_preset_for（空 id 跟随主会话）/
+│                             EmployeeFallback（记住 chosen_preset 供下轮重建）与 employee_fallback / run_turn（单回合落库+
+│                             ChatEventEmitter attach/detach + 断流 fallback_resolver）/ loaded_skill_marker / pick_review_provider
+├── employee_turns.py         TurnRunner（work/review 回合参数、_absorb_fallback 换预设重算、度量 _measure 与 _cap_if_unmet
+│                             封顶、授权不可完成要求豁免、预算 spent、turn_log 留档）/ SubmitDeliveryCatcher / SubmitReviewCatcher /
+│                             review_result_from_input
 ├── employee_service.py       统一服务（主会话工具 / HTTP 查询与停止共用）；归属投影 _origin_ref / _assignment_fact /
 │                             enrich_session_list（含 orchestration 标注）/ enrich_session_detail / orchestration_active；
 │                             request_id 幂等键校验与每请求键锁（_request_key: ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$）；
@@ -65,7 +75,8 @@ frontend/src/
 ├── components/employees-section.ts    员工管理：七个运行参数行内编辑（含模型下拉与 unconditional_pass 开关）/ 从预置新增 / 真删除；无启用开关
 ├── components/history-item.ts · history-list.ts   历史徽标
 ├── views/chat-timeline.ts             摘出 <review-order> <rework-order> <pre-review-order> <fix-order> 挂到对应卡片
-├── views/chat-view.ts                 _assignmentPollTimer / _syncAssignmentPoll / _origin 面包屑
+├── views/chat-view.ts                 派活视图接线（_syncAssignmentPoll 等薄转发到 controller，_origin getter 转发）
+└── utils/chat-assignment-controller.ts  派活卡轮询（_assign.pollTimer / syncPoll / poll）、assignmentStopping、origin 面包屑状态与渲染
 └── utils/chat-history-controller.ts   有归属且未加星的派活会话折叠为子行
 ```
 
@@ -85,16 +96,16 @@ frontend/src/
 
 ## 产物目录与任务原文（ADR-0117 / ADR-0140）
 
-`assignment_dir`（`employee_runner.py:388-428`）按 `origin_scope` 分两种形态：
+`assignment_dir`（`employee_prompts.py`，经 `employee_runner` re-export）按 `origin_scope` 分两种形态：
 
 1. **流水线形态**（主会话编排派活，`origin_scope="session:<id>"`，ADR-0140）：
    `<workdir>/员工产物/<会话id后6位>/<员工名清洗段>/<request_id>/`
-   - **忽略员工的 `artifact_root`**，根固定 `PIPELINE_ARTIFACT_ROOT = "员工产物"`；会话 id 取 **ULID 后 6 位**（`sid[-6:]`，纯随机段；源码 :140 注释曾误写「前6位」，以 :400-419 代码为准）。
+   - **忽略员工的 `artifact_root`**，根固定 `PIPELINE_ARTIFACT_ROOT = "员工产物"`；会话 id 取 **ULID 后 6 位**（`sid[-6:]`，纯随机段；`employee_common.py` 的 `PIPELINE_SESSION_DIR_LEN` 注释与代码均取后 6 位）。
    - `request_id` 清洗后为空或冲突时回落 `<YYYYMMDD>-<hash6>` / 追加 `-2`、`-3`。下游员工只需「会话目录 + 上游员工名 + request_id」即可定位上游产物。
    - **写入边界不变**：员工仍只能写自己的 `artifact_dir`；同一 `<会话后6位>/` 下其他员工的目录对它**可读不可写**。
 2. **单次派活形态**（无 `session:` 来源）：`<artifact_root>/<YYYYMMDD>-<hash6>`（`artifact_root` 绝对路径直接用，相对路径拼到 workdir 下）。更早的 `<YYYYMMDD>-<中文 slug>` 目录只兼容读取。
 
-每次派活建目录时还会写 `_task.md`（`write_task_note`，:441-462）：记录任务全文、员工名/id、`request_id`、`origin_scope`、开始时间。目录名只有哈希/编号语义不足时靠它还原上下文；写失败只 warning 不阻断派活。
+每次派活建目录时还会写 `_task.md`（`write_task_note`，`employee_prompts.py`）：记录任务全文、员工名/id、`request_id`、`origin_scope`、开始时间。目录名只有哈希/编号语义不足时靠它还原上下文；写失败只 warning 不阻断派活。
 
 ## 自动化编排（ADR-0138）
 
@@ -128,7 +139,7 @@ doclens/web_v2/frontend/src/views/automation-view.ts   #/automation 全屏面板
 
 ### 回合与落库顺序
 
-- **START 事件在 `prepare_dispatch` 落，不在 `_loop` 开头**（`employee_runner.py:2489` 写 `KIND_START`，随后 dispatch 落 brief/预检指令）。`ensure_message_user` 幂等只看「末条是否同内容 user」——START 或工具/事件条目之后 ensure 可能重复落用户消息；`_run_turn` 不自行 ensure，由 `_loop` 统一负责。
+- **START 事件在 `prepare_dispatch` 落，不在 `_loop` 开头**（`employee_runner.py` 的 `prepare_dispatch` 落 START，随后落 brief/预检指令；`employee_turns.py` 的 `TurnRunner.work/review` 经 `ensure` 参数控制是否 `ensure_message_user`）。`ensure_message_user` 幂等只看「末条是否同内容 user」——START 或工具/事件条目之后 ensure 可能重复落用户消息；`TurnRunner` 不自行 ensure，由 `_loop` 统一控制（首轮与预检传 `ensure=False`）。
 - **预检 / 修复指令连续落库、中间不跑模型**：dispatch 先落 brief 再落预检指令，不靠模型自觉等预检；预检指令已由 dispatch 落库时调 `review(ensure=False)`。
 - 会话条目**回合结束才落库**；中途看进度用 `GET /api/chat/trace?session_id=`。
 

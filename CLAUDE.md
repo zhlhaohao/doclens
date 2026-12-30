@@ -58,8 +58,54 @@ python -m playwright install chromium --only-shell   # webfetch 二级降级需�
 └── 员工产物/ · 周报/ · 论文/      # 知识库内容（非代码）；**周报/ 与 论文/ 不入库**（2026-12-23 起 `.gitignore`，历史提交可回溯）
 ```
 
-### 三个 Python 包的内部结构
+### 任务 → 文件速查表（先按表读目标文件，勿先在大目录盲翻）
 
+只记职责归属、不记行数（行数用 `wc -l` 现查）；专题详情见 `docs/digital-employee.md` 与 `planify/docs/ARCHITECTURE.md`。
+
+| 要改什么 | 主入口 / 子模块位置（均在 `doclens/web_v2/` 或 `planify/streaming/` 下） |
+|---|---|
+| 员工派活主循环、受理/启动、结局留档 | `doclens/web_v2/employee_runner.py`（`_loop` / `prepare_dispatch`） |
+| 员工工作/评审回合执行、度量封顶、预算累计 | `employee_turns.py`（`TurnRunner`） |
+| 员工提示词、评审/返工指令、产物目录与交付申报核验 | `employee_prompts.py` |
+| 员工工具授权、写入边界、看图 handler 注入、内部技能校验 | `employee_tooling.py` |
+| 员工模型预设/跟随主会话/额度兜底/单回合 `run_turn` | `employee_llm.py` |
+| 派活常量、`AssignmentState`/`ReviewResult`、活动注册表与 `stop` | `employee_common.py` |
+| 流式主循环顺序（退避/插话/压缩/交卷/护栏/熔断调度） | `planify/streaming/runner.py`（`run_stream`） |
+| 循环单步实现：轮询退避、插话汇报、microcompact/bg/inbox 注入、工具预算熔断 | `loop_steps.py`（`StreamLoopStepsMixin` + `ToolBudgetState`） |
+| LLM 单次流式事件消费（`ProgressTicker`）、429/5xx 重试外循环 | `runner.py`（`_astream_once` / `_stream_llm_call`；`_astream_once` 受测试 `getsource` 约束勿迁出类） |
+| 工具执行、门禁 confirm、只读/`task` 并发 gather | `tool_executor.py` |
+| 兜底模型切换与半截回复修补 | `fallback_handler.py` |
+| 头部/尾部 skill 与 AGENTS.md 注入、回合末压缩、历史消息清洗 | `context_injection.py` / `compaction_runner.py` |
+| `CONTEXT_MARKER` / 画图指引 / 轮询与签名纯函数 / `ProgressTicker` | `runner_helpers.py` |
+| 前端流事件→`messages` 纯 reducer、usage/compaction 聚合 | `frontend/src/utils/chat-stream-reducer.ts` |
+| 前端断流恢复、5s 轮询、退避重试、会话库恢复校验 | `chat-recovery-controller.ts` |
+| 前端提交门控（视觉门/斜杠/兜底提醒）、SSE 消费循环、停止顺序、插话提交 | `chat-send-controller.ts` |
+| 前端派活卡轮询与双向锚点跳转 | `chat-assignment-controller.ts` |
+| 前端预览宽度/分割条、引用/PST 打开、预览返回栈与事件回调 | `chat-preview-pane-controller.ts` |
+
+> **改流式主循环勿重排的四条顺序不变量**（每条均对应历史事故/ADR）：
+> ① 前端停止先 `await stopChat` 再 `abort`（颠倒会把主动停止判成断开放生继续烧 token，ADR-0028）；
+> ② 插话汇报成功后追加 user `interjection_ack_message()`（不以 assistant 结尾防 DeepSeek/GLM prefill 400），槽位只查不建（ADR-0048）；
+> ③ 回合末 `_finalize_round_compaction` 只在终答流完后、`emit_done` 前执行，中断/异常出口不压（ADR-0056）；
+> ④ 轮询退避禁止在 `asyncio.wait_for` 参数位求值 `threading.Event.wait`（阻塞事件循环），走 `run_in_executor`。
+
+## 大文件拆分与兼容契约（拆分 God Object 前必读）
+
+1. **按状态耦合度选形态**：纯函数/无状态 → 普通子模块 + 门面 `re-export`；共享大量 `self` 属性的有状态大类（如 `StreamingAgent`）→ **同包 Mixin 继承**，保留原私有方法名（Mixin 继承不违反「禁止跨文件 import `_name`」红线），让 `agent._xxx()` 白盒直调零破坏。
+2. **批量改名防误伤基类钩子**：替换标识符后先查 `super().` 调用——如 `QuotaFallbackResolver._make_provider` 是父类钩子，把 `EmployeeFallback._make_provider` 批量改成 `make_provider` 会让兜底覆盖静默失效（`__init__` 注入别名仍走旧路径）。
+3. **跨文件 import 走公共名**：子模块之间互相 import 必须用去下划线的公共名；门面模块可保留 `_old = new` 别名供旧调用方/测试兼容（但避免同一名字重复 import 造成 F811）。
+4. **动手前先查测试三类耦合面**（用 `grep` 查目标类名/模块名在 `tests/`、`frontend/tests/` 的引用）：
+   - `monkeypatch.setattr(门面模块, "_fn", ...)`：若 `_fn` 的实际调用点已迁到子模块内部，patch 门面不再生效——把测试打桩改到定义所在子模块的公共函数名；若希望门面打桩仍生效，门面内部须经模块级别名调用；
+   - 前端 `(el as any)._xxx` 读写：视图保留 **getter/setter 成对转发**到 controller（setter 内调 `requestUpdate()`）；只需写或读的测试兼容属性注意不要留 TS 报错的未用 private 声明；
+   - `vi.spyOn(el, "_loadSession")`：controller 内部不得直调自身持有的 `loadSession` 引用，必须经 `opts.loadSession = (s) => this._loadSession(s)` **回调到实例方法**间接寻址。
+5. **`inspect.getsource` 源码字面断言（`tests/test_progress_heartbeat.py`）**：`StreamingAgent.__init__` 须含 `_round_progress_chars`/`_round_progress_t0`；`run_stream` 方法体内须直接出现 `_round_progress_chars = 0` 与 `_round_progress_t0 = time.monotonic()`（勿抽进辅助函数）；`_astream_once` 须留在 `StreamingAgent` 本类（含 `self._round_progress_chars += progress_ticker.chars` 与 `thinking_depth=getattr(self.provider, "thinking_depth", None)`）。再拆 `runner.py` 前必查这三处。
+6. **收尾硬清单**（本清单源于 2026-12-29 三次拆分的漏项复盘）：
+   - 子模块之间同步公共名后跑同名回归 + 引用者回归 + `pytest tests/test_architecture.py -q`；
+   - **同步更新本文件的「结构树 / 任务速查表 / 越线文件清单」与专题代码地图（`docs/digital-employee.md`、`planify/docs/ARCHITECTURE.md`）中的模块归属**（不留旧行号与旧文件名指针）；
+   - 前端改动执行 `npm run build`（三步含 SW `CACHE_VERSION`），且 **`doclens/web_v2/static/` 构建产物与源码一起 `git add` 提交**（ADR-0126 构建即交付；后端服务的是入库静态产物）；
+   - 不擅自 commit/push/发版，提交前用 `git status` 核对不夹带他人未提交改动。
+
+### 三个 Python 包的内部结构
 ```
 doclens/                          # 业务宿主：分层见「模块边界」
 ├── web_v2/                       # Web UI
@@ -178,7 +224,9 @@ ADR 全文在 `docs/adr/`（`ADR-00xx`）。按包分组，编号后括号内为
 
 改代码必须按触及层跑回归；pytest 一律 `../cortex/.venv/Scripts/python.exe -m pytest`。方案全貌见 `tests/e2e/e2e-search-test-plan.md`。
 
-- **同名约定（第一回归位）**：改谁先跑 `tests/test_<模块名>.py` / `frontend/tests/<组件名>.spec.ts`，再跑引用者的测试。
+- **前端全量测试已知基线**：`npm run test`（cwd=`frontend`）当前有 3 个与聊天无关的既有样式单一真相源失败（`badge-styles.spec.ts` 与 `empty-state-styles.spec.ts` 均报 `automation-view.ts` 自定义 `.badge`/`.empty`，`spinner.spec.ts` 报 `file-tree.ts` 自定义 `@keyframes file-tree-spin`）。跑全量看到这几项时先核对非本次改动文件，修样式公共块违规的独立任务除外。
+
+- **同名约定（第一回归位）**：改谁先跑 `tests/test_<模块名>.py` / `frontend/tests/<组件名>.spec.ts`，再跑引用者的测试（新拆出的 `chat-stream-reducer.ts` 已配 `tests/chat-stream-reducer.spec.ts`；`chat-recovery/send/assignment/preview-pane` 等 controller 的集成回归跑下方流程级 `chat-flow.spec.ts` + 视图 spec）。
 - **模块映射表**：
 
 | 触及的代码 | 必跑回归 |
@@ -186,7 +234,7 @@ ADR 全文在 `docs/adr/`（`ADR-00xx`）。按包分组，编号后括号内为
 | 后端搜索链路（`web_v2/api/`、`scoring*`、`ripgrep.py`、`index_manager.py`） | `pytest tests/test_web_search_api_matrix.py tests/test_web_preview_formats.py tests/test_web_search_grouping.py -q` |
 | treesearch 引擎（`treesearch/**`） | `pytest tests/test_lazy_search.py tests/test_search_preset_params.py tests/test_grep_corpus_bypass.py -q` |
 | treesearch 解析器（`parsers/**`） | 对应格式测试：`pytest tests/test_docx_parser.py tests/test_anydoc_parser.py tests/test_pdf_native_preview_api.py tests/test_pst_parser.py -q` |
-| planify LLM/流式/压缩（`streaming/`、`context/`、`core/llm/`） | `pytest tests/test_stream_usage.py tests/test_thinking_stream.py tests/test_compact.py tests/test_anthropic_provider.py -q` |
+| planify LLM/流式/压缩（`streaming/`、`context/`、`core/llm/`） | `pytest tests/test_stream_usage.py tests/test_thinking_stream.py tests/test_compact.py tests/test_anthropic_provider.py -q`；改 `run_stream` 循环步骤/预算/交卷/兜底/插话时补跑 `pytest tests/test_tool_round_budget.py tests/test_interjection.py tests/test_required_terminal_tool.py tests/test_fallback_switch.py tests/test_llm_retry.py tests/test_progress_heartbeat.py tests/test_cleanup_messages.py tests/test_guard_pipeline.py -q` |
 | planify 工具层（`tools/**`） | `pytest tests/test_grep_tool.py tests/test_glob_tool.py tests/test_basic_read_edit.py tests/test_guard.py tests/test_guard_pipeline.py tests/test_process_guard.py tests/test_tool_blacklist.py tests/test_tool_whitelist.py tests/test_tool_translator.py tests/test_tool_round_budget.py tests/test_tool_duplicate_names.py tests/test_file_tasks_update_guard.py -q` |
 | shell 危险命令守卫（`planify/tools/basic.py` 的 `is_dangerous_command` / `register_protected_rm_paths`、`doclens/config.py` 注册） | `pytest tests/test_dangerous_command_guard.py tests/test_shell_timeout.py -q` |
 | planify 流式互斥/子代理/后台（`streaming/interjection`、`subagent/`、`managers/`、`tools/baidu_weather`） | `pytest tests/test_interjection.py tests/test_subagent_tools.py tests/test_subagent_round_budget.py tests/test_teammate_manager.py tests/test_background_tree_kill.py tests/test_shell_tree_kill.py tests/test_shell_timeout.py tests/test_ask_user_question.py -q` |

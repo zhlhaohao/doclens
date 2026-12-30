@@ -110,23 +110,44 @@ doclens 以 `CortexAgent.initialize` 为官方装配根（ADR-0053）。
 
 ### 2. 执行层：三个 runner
 
-| | `agent/runner.py`（373 行） | `streaming/runner.py`（2234 行，**主力**） | `subagent/runner.py`（494 行） |
+| | `agent/runner.py` | `streaming/runner.py`（**主力**；主循环精简，按职责组合 5 个 Mixin） | `subagent/runner.py` |
 |---|---|---|---|
 | 模型 | 同步 | 全 asyncio | 同步、一次性 |
-| LLM | `provider.chat()` | `provider.astream()`（`_astream_once` :1487-1638） | `client.chat()`，≤30 轮 |
+| LLM | `provider.chat()` | `provider.astream()`（`_astream_once` 在本类内消费流） | `client.chat()`，≤30 轮 |
 | 工具 | 顺序，async handler 用 `asyncio.run` | 协程直接 await / 同步走 `asyncio.to_thread`（传播 contextvars） | 固定表 `bash`+`read_file`（+Explore 裁剪） |
 | 并发 | 无 | `task` ≥2 gather / 只读 ≥2 gather（ADR-0080） | 由主代理并发调度 |
 | 中断 | 无 | 循环顶 + 插话 + 每事件 + 退避唤醒 | 无 |
 | 压缩 | **仍循环内 auto_compact（与 ADR-0056 冲突）** | microcompact（0.8 门控）+ **回合末** auto compact | 无 |
 | 预算 | 无 | 三机制 + 轮询退避 + 交卷契约（ADR-0076） | 三机制，**同参 3 轮抑制执行** + `[round-limit-reached]` |
 
-每轮循环（streaming）：**退避 → 中断检查 → 插话检查点 → microcompact → 后台通知 → lead 收件箱 →
-LLM 调用 → 工具执行 → tool_result 打包成一条 user 消息回传**（Anthropic 协议约定）。
+每轮循环（streaming）实际顺序：纯轮询退避（可唤醒）→ 中断检查 → 插话消费汇报 → microcompact 门控 →
+后台通知 drain → lead 收件箱 → LLM 调用 → 结构化交卷/纯文字退出护栏与回合末压缩 → 工具执行 →
+`CHAT_ASK_RESULT_PREFIX` 对话式提问终止检查 → 工具预算熔断检查 → tool_result 作为一条 user 消息进入下轮
+（Anthropic 协议约定）。**子代理 `subagent/runner.py` 是独立精简循环，不继承/不复用 `StreamingAgent`**——改主循环不影响子代理。
+
+#### `StreamingAgent` 代码地图（Mixin 组合，外部接口不变）
+
+`StreamingAgent` 定义在 `streaming/runner.py`（含 `__init__`、`run_stream` 调度主循环、`_astream_once`、
+`_stream_llm_call` 重试外循环），并继承以下 5 个 Mixin（均在 `planify/streaming/` 下）：
+
+| 模块 / 类型 | 承载的方法 / 内容 |
+|---|---|
+| `runner.py`（`StreamingAgent` 本体） | `run_stream`（顺序调度主循环）、`_astream_once`（流事件消费 + `ProgressTicker` 心跳）、`_stream_llm_call`（首字节前退避重试与兜底外循环）；顶部 re-export 全部原模块级常量/纯函数 |
+| `loop_steps.py`（`StreamLoopStepsMixin` + `ToolBudgetState` dataclass） | `_prepare_stream_turn`（轮首复位与头部注入）、`_append_user_message`、`_poll_backoff_wait`（退避与中断/插话/后台唤醒）、`_consume_interjection_turn`（插话 suppress_tools 汇报与 user ack）、`_run_loop_compact_and_bg`（microcompact + bg drain + inbox）、`_handle_tool_budget`（纯轮询免计/软硬阈值/同参提醒，返回 `next`/`enter_submission`/`done`） |
+| `context_injection.py`（`ContextInjectionMixin`） | `get_system_prompt`、`_inject_head_context`、`_scratch_files_guidance`、`_inject_loaded_skill_bodies`、`_append_injection_ack` |
+| `compaction_runner.py`（`RoundCompactionMixin`） | `_finalize_round_compaction`（回合末自动压缩与 `compact_phase` notice）、`_cleanup_messages`、`_log_request_payload`、`_make_serializable`、`_round_error_text` / `_user_facing_error` |
+| `tool_executor.py`（`ToolExecutionMixin`） | `_execute_tools`（解析 tool_use、`asyncio.to_thread` 跑同步 handler、KeyError 缺参提示、外部访问门禁 confirm、`task`≥2 与只读≥2 并发 gather、`emit_tool_result`） |
+| `fallback_handler.py`（`FallbackSwitchMixin`） | `_eval_pending_work_check`、`_try_fallback_switch`（resolver 查询、半截回复 `_take_partial_text` + `<model-switch>` 消息修补、provider/model 更新与 fallback notice）、`_emit_fallback_notice` |
+| `runner_helpers.py` | `CONTEXT_MARKER`、`DIAGRAM_GUIDANCE`、`MODEL_SWITCH_TAG` / `model_switch_message`、`find_named_file`、`_poll_backoff_s` / `_is_pure_poll_round` / `_is_wait_round` / `_round_signature`、`is_retryable_llm_error` / `fallback_trigger_reason`、`_refresh_or_insert_context`、`ProgressTicker` |
+
+**源码字面断言约束**：`tests/test_progress_heartbeat.py` 用 `inspect.getsource` 检查 `__init__`、`run_stream`
+（含 `_round_progress_chars = 0` 两行重置）、`_astream_once`（含回合累计与 `thinking_depth=getattr(...)`），
+这三处勿随意迁出 `StreamingAgent` 或抽成纯外部函数。
 
 **旧 Agent 的两处冲突**（ADR-0082 §9）：循环内同步 auto_compact（:153-166）、
 Todo nag 插在 tool_result **首位**（:296-299，违反「提醒在 tool_result 之后」的配对教训）。
 
-### 3. streaming 事件系统（`streaming/`，6 文件 / 3765 行）
+### 3. streaming 事件系统（`streaming/`）
 
 - `types.py`（580 行）：`EventEmitter` 协议 + **11 种事件类型**（TEXT / TOOL_CALL / TOOL_RESULT / ASK_USER /
   DONE / ERROR / HEARTBEAT / USAGE / **NOTICE / THINKING / PROGRESS**）+ `StreamingConfig`（预算 / 退避 /
@@ -138,7 +159,7 @@ Todo nag 插在 tool_result **首位**（:296-299，违反「提醒在 tool_resu
   `submit_response` 保持同步签名供 CLI/宿主线程调用。
 - `interjection.py`（136 行）：会话级**单槽位**插话（ADR-0048），写入不排队、槽位已占返回 False。
 - 关键取舍：`provider.astream()` 是 **async 迭代器**，用 `async with aclosing(...)` + `async for` 消费
-  （`runner.py:1526-1535`），每事件前查中断（:1537-1539）。
+  （`runner.py` 的 `_astream_once`），每事件前查中断。
 
 ### 4. 工具系统（`tools/`，15 文件 / 5290 行）
 
