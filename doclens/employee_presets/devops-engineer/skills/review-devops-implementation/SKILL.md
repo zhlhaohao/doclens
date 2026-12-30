@@ -38,6 +38,11 @@ metadata:
   ③ **README 无真实密钥**：检查 README 示例配置里有没有形似真实 token 的字符串（正常占位符 `${API_KEY}` / `<your-key>` 不扣）；
   ④ `AGENTS.md` 含**模块目录说明 + 边界/禁区规则 + 验证命令**三节内容；纯宣传文字、无具体目录或规则记本项。
 
+- **H6 安装包脚本真实可执行、产物不造假**（任务要求打包 `Setup.exe` / `.msi` 时适用）：
+  ① 安装脚本文件（如 `installer/*.iss` 或 `Package.wxs`）与打包入口（`eng/package.cmd` 等）存在且非空；
+  ② 跑打包脚本（任务书点名的命令）能真实生成产物：产物文件**大小合理且文件头匹配格式**（`Setup.exe` 与 `.msi` 都是 PE / MSI OLE 头——`.msi` 是 `D0 CF 11 E0`，exe 是 `MZ`；**绝不允许把 zip 改名 `.exe` 冒充安装包**），`.iss` 用 `ISCC` 编译退出码 0；
+  ③ `.iss` 里 `[Files]` 源目录指向真实 publish 输出而非手填错路径，`DefaultDirName` 合法；声明自包含时 publish 目录里确有运行时文件（如 `coreclr.dll` / `hostfxr.dll`），避免做出「安装完缺运行时打不开」的包。
+
 ## 2. 质量项（每条 −10；抽读 Dockerfile + workflow 发布阶段）
 
 - **Q1 本地验证真实通过**：跑任务书点名的 1 条命令（`docker build` / `terraform validate` / `helm lint` / YAML 语法）。**失败记本项**，错误摘要写进 issues；说明里声称通过但实际失败 → summary 置顶「说明与实际不符」。命令因环境跑不起来（本机无 docker / terraform）→ 不记本项，checks 写「未能核实」，进 issues 让员工补证。

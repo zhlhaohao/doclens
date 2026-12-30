@@ -60,6 +60,28 @@ description: 按架构方案写 CI/CD、部署脚本、IaC（有部署目标时�
      - **模块边界与禁区**（从架构方案提取：如「UI 层禁止 DllImport / 直接调 HttpClient / 引明文 Key」「密钥解密只允许在两处」——写具体的文件或命名空间）；
      - **必跑验证命令**（改完代码必须跑哪几条、各自测什么）；
      - 编码与提交纪律（沿用项目语言与样式约定；不顺手改任务外文件；不改测试断言来掩盖 bug）。
+10. **Windows 安装包打包（任务要求 `Setup.exe` / `.msi` / 安装程序时）**——给桌面软件做可分发的安装程序，不只是拷文件：
+
+   - **产物形态优先级**：用户指定 `.msi` 就只做 `.msi`（WiX），指定 `Setup.exe` 就只做 `Setup.exe`（Inno Setup）；没指定 → **默认优先交付 `Setup.exe`（Inno Setup 6）**，WiX 未安装不强制做 `.msi`（在说明写「未装 WiX，本版交付 Setup.exe；需 MSI 再装 WiX」）。
+   - **发布模式（必须明确写进脚本与说明，不能默认 framework-dependent 让用户装完打不开）**：
+     - 用户未指定 → **自包含（self-contained）优先**：`dotnet publish -c Release -r win-x64 --self-contained true`（目标机不装 .NET 运行时也能跑；体积大约 70–150MB 正常）；
+     - 用户明确要小体积框架依赖 → 在脚本参数 `-SelfContained:$false` 支持，并在 README 写明目标机需先装 .NET 运行时版本。
+     - 非 .NET 项目（Electron / Python 等）用项目既有打包器（electron-builder / PyInstaller），再套安装程序。
+   - **Inno Setup 6 交付物（项目内，入库）**：
+     - `installer/<产品名>.iss`：固定脚本（不要只写死临时路径，路径相对 `.iss` 文件位置，用 `{#SourcePath}` / `SourceDir` 参数化），至少含：
+       - `[Setup]`：`AppName` / `AppVersion`（与项目版本一致）/ `DefaultDirName={autopf}\<AppName>` / `DefaultGroupName` / `PrivilegesRequired=lowest`（优先 per-user 免管理员安装到 `{localappdata}\Programs\<AppName>`，适合普通用户）/ `UninstallDisplayIcon` / `OutputDir=dist`；
+       - `[Files]`：打包 publish 目录全部递归文件（`Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs`）；
+       - `[Icons]`：开始菜单快捷方式（必须）+ 桌面快捷方式（用 `[Tasks]` 让用户勾选，默认不强制塞桌面）；
+       - `[Run]`：安装完成后可选「立即启动」（postinstall nowait）；
+       - 卸载干净：卸载时清程序目录，**用户个人数据 / 配置 / 加密的 API Key 默认保留**（避免误删用户凭据），如要清配置走可勾选任务；
+       - 中文 UI：装不装中文语言包 `ChineseSimplified` 看 Inno 目录有没有，没有就默认 `english`（别因语言包名不存在编译失败）。
+     - `eng\package.cmd`（或 `.ps1` + `.cmd` 包装）：一键构建 Release → publish（自包含）→ 定位 `ISCC.exe`（按顺序查：`PATH` → `C:\Program Files (x86)\Inno Setup 6\ISCC.exe` → `C:\Program Files\Inno Setup 6\ISCC.exe`）→ 找到则编译出 `dist\<产品名>-<版本>-Setup.exe`。
+   - **本机缺工具时的处理**：
+     - 找不到 `ISCC.exe`：任务允许安装工具（任务书没禁装）→ 下载 Inno Setup 官方安装包（`https://jrsoftware.org/download.php/is.exe`）用 `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART` 静默安装后编译（下载链接与安装结果写进说明，不用来路不明第三方镜像）；**不让装/装失败** → 改走 WiX（若已装 `wix`）或在说明里如实写「已写好 `.iss` 与脚本，本机无 ISCC 未生成二进制」并在说明贴出验证脚本可运行到的阶段，**绝不伪造 Setup.exe（改后缀的 zip 假称 exe 是严重欺骗）**。
+     - `.msi`（WiX）：用 `dotnet tool install --global wix`（或项目 local tool）+ WiX v4+ 项目（`Package.wxs`），`wix build` 生成 `dist\<产品名>.msi`。
+   - **安装包必须本地真实验证**：生成后核文件存在且非空（Setup.exe 一般 ≥20MB 若自包含），并在临时目录做一次「试解压 / 静默安装到临时目录再卸载」验证（Inno：`Setup.exe /VERYSILENT /DIR=<临时目录> /NORESTART /TASKS=`，验完运行一次再卸载，卸载测试在临时目录做，不动用户已装版本）。
+   - **不签名**：没有用户明确给的代码签名证书时不伪造签名；在 README「安装与卸载」节写明「未签名的 Windows 首次运行可能出现 SmartScreen 提示，点『更多信息 → 仍要运行』」，并在 README 补安装与卸载说明。
+
 10. **写 `实现说明.md`**：按模板写到产物目录，`git status --short` 列出改动文件，调用 `submit_deliverables` 申报**每一个**改动 / 新建文件 + 说明文件。
 
 ## 原则
