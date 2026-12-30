@@ -16,13 +16,37 @@ description: 对构建产物做端到端验收测试：把规格验收标准逐�
 3. **零未测才给 READY**：`READY` 的前提是规格范围内**失败 = 0 且 未测 = 0**。有失败 → `NEEDS WORK`；失败 0 但有未测 / 阻塞 → `NOT DETERMINED`。**绝不给有条件 READY**。
 4. **不改源码**：不碰被测项目的 `src/` / 代码文件，测试脚本只写在你的产物目录 `tmp/` 下。测完关掉你拉起的进程（除非用户要求留着看），清理你写的临时配置（或记录路径交用户）。
 
+## 步骤 0：先测「桌面是否锁屏 / 能否收合成输入」（2 次工具调用内出结论，跳过不许测）
+
+**真机教训**：一旦 Windows 屏幕锁屏（Win+S / 自动锁屏）或处于安全桌面：
+- `SendInput` 返回 0、`GetLastError = 5`（拒绝访问），`SetCursorPos` 失败——**不是应用坏了，是输入桌面不让你注入**；
+- 全屏 BitBlt / WGC 抓出来**全黑只有光标**，而 `PrintWindow` 只能抓到标题栏抓不到客户区；
+- 你若花几十轮去调抓屏工具，会把预算耗光交不出报告（本员工真机首轮+次轮因此 0 分）。
+
+**开工前必跑一个 10 行脚本**（`tmp/probe_input.py`，经 `bash` 执行）：
+1. 检查前台可见的 `LogonUI` 窗口或锁屏界面（`uiautomation` 根控件下是否有 `桌面名称` 或 `LogonUI`）；
+2. 试一次无害的 `SetCursorPos` 到当前光标位置 + 读回坐标：若位置没变 / `GetLastError=5` → **判定环境输入受阻**。
+**一旦判定受阻**：
+- **立刻放弃合成鼠标键盘与全屏像素截图**，不要换第三个、第四个抓屏工具；
+- 改用 **UIA 驱动**：`uiautomation` 找控件 → `btn.GetInvokePattern().Invoke()` / `text.GetValuePattern().SetValue(...)`（UIA 走消息管道，锁屏下仍能用——真机里测试连接就是通过 UIA 点的，从「正在测试」变成「✓ 连接成功」）；
+- 截窗用 C# 或 Python 里 `Windows.Graphics.Capture` 抓**单个窗口 hwnd**（锁屏下 WGC 窗口捕获仍可能有标题栏/部分渲染），截不到完整客户区就把用例标「**未测 / 部分受阻（环境锁屏，已用 UIA 部分验证）**」并在报告里写明环境阻塞原因，结论写 `NOT DETERMINED`——**这是正确的诚实结论，不是你测试失败**。
+- 探测脚本把**鼠标键盘绝对失败**和**应用不响应**分清：你没法注入键盘时，不能记「快捷键不生效」为产品 bug，只能记「未测：环境锁屏阻止合成输入」。
+
 ## 工具箱（Windows 桌面应用怎么真机驱动）
 
 用 `bash` 写 Python 或 PowerShell 脚本（放产物目录 `tmp/` 下）执行：
 
-- **用 Python `ctypes` 为主**（通过 `bash` 跑 `python tmp/xxx.py`，不依赖 PowerShell 工具）：
-  - 截屏：`PIL.ImageGrab.grab()`（`pillow` 一般已装，先 import 试一下）或 `ctypes.windll.user32` `PrintWindow` / `BitBlt`；截窗口区域先取 `GetWindowRect`。
-  - 看窗口在不在 / 标题 / 位置 / 进程：`ctypes.windll.user32` 的 `FindWindowW` / `GetWindowTextW` / `EnumWindows` + `tasklist`（bash 直接跑）。
+- **ctypes 64 位绑定是前提（不声明必踩坑）**：Python 默认 `ctypes` 函数返回 `int`（32 位）——**`hwnd` / `hdc` / `hbitmap` 句柄会被截断，导致 `GetDC` 报错 6（句柄无效）或 `PrintWindow` 黑图**。所有用到的 `user32` / `gdi32` 函数必须显式声明 `argtypes` 与 `restype`（句柄类 `restype = wintypes.HANDLE`）。
+- **DPI 感知必须在进程最开头设**：主屏若开了 125% / 150% / 200%+ 缩放，`GetWindowRect` 返回物理像素而截图 API 按虚拟坐标缩放会错位。**脚本第一行就调** `ctypes.windll.shcore.SetProcessDpiAwareness(2)`（或 `user32.SetProcessDPIAware()`），之后所有坐标统一用物理像素，并注意**宿主的「运行脚本 python」每次新起进程，DPI 设置不跨脚本持久**——每个脚本开头都要设。
+- **截屏方法按下面顺序试（单次最多花 6 轮，试不通立刻换下一个，绝不死磕抓屏 API）**：
+  1. **窗口级 `PrintWindow(hwnd, hdc, 2)`（`PW_RENDERFULLCONTENT`）**——不依赖全屏桌面抓屏，绕过屏幕复制拦截；抓窗口句柄内容最稳。但**硬件加速 / 分层透明窗口**可能客户区空白（标题栏有、内容白）。
+  2. **DPI 感知后的全屏 `BitBlt` + `CAPTUREBLT`**（`SRCCOPY | 0x40000000`）或 `mss` 库 `mss.mss().grab(monitor)`（`mss` 自带 GDI 封装并处理坐标，先 `import mss` 试）。
+  3. **PIL `ImageGrab.grab()`**（有些机器上直接 `OSError: screen grab failed`，报错就跳过，不排查 PIL 源码）。
+  4. **退路——UIA 控件树断言（不依赖截图！）**：用 `uiautomation`（本机已装，测试环境先 `import uiautomation as uia` 确认）直接读窗口控件树：`按钮.Name`、`IsEnabled`、`BoundingRectangle`、`TogglePattern.ToggleState`、`ValuePattern.Value`。**UIA 能证明按钮是否存在、是否可点、文本是什么、状态有没有变**——截图只是辅助，**UIA 断言拿不到像素时同样算行为证据**（报告注明「UIA 断言，非视觉截图」）。
+  - **窗口级 vs 全屏**：测「截图选区是否截到选区窗自身」这类必须全屏像素的场景，全屏 BitBlt 不通就**用 UIA 找屏幕上的选区窗口句柄 + 结果窗文本**代替，并在报告注明「全屏抓屏受环境拦截，以 UIA 窗口枚举与文本断言取证」。
+
+- **看窗口在不在 / 标题 / 位置 / 进程**：`FindWindowW` / `GetWindowTextW` / `EnumWindows`（含 `GetWindowThreadProcessId` 按 PID 过滤——**同一标题可能开多个窗口**）+ `tasklist` 看 PID 存活。
+- **防把脚本 bug 当产品 bug**：`err 6`（句柄无效）/ `err 5`（拒绝访问）/ `OSError` 是你脚本或权限问题，不是产品 bug——只有**确认输入确实送达窗口**（如 UIA 找到按钮并 `Invoke()` / `Click()`，或窗口已激活后键盘已聚焦）而界面状态没按规格变化，才记产品缺陷。
 - **鼠标点击**：Python `ctypes` `SetCursorPos(x, y)` + `mouse_event(0x0002 / 0x0004)`（左键按下 / 抬起）。坐标 = 窗口矩形左上角 + 控件偏移——先用一张初始截图定位控件大致位置，点击后再截图确认**点击真的生效了**（点击后画面没变化 = 点击未生效，这就是缺陷线索）。
 - **键盘输入**：`keybd_event`（或 `SetForegroundWindow` 后 `WScript.Shell.SendKeys`）——中文输入不可靠时用 ASCII（API 地址 / 模型名 / 英文文本）。
 - **全局热键**：`SendInput` 模拟 `Ctrl`+`Alt`+按键（不要用手工敲的猜测，脚本按下再截图看选区窗出没出现）。
@@ -35,12 +59,24 @@ description: 对构建产物做端到端验收测试：把规格验收标准逐�
 
 1. **读输入与构建**：`read_file` 读任务给的规格（重点：用户故事的 Given-When-Then、非目标、异常退路）与实现说明。用 `bash` 确认构建产物存在（或跑任务书指定的构建命令）。
 2. **列用例表**（写进报告前先在草稿里列）：把规格每条用户故事 / 验收标准映射为 1–n 条用例 `AC-01..AC-N`，每条写：操作步骤 / 预期（引用规格原文）/ 所需前置（如有效 API Key）。
-   - 必含三类：**主流程**（按规格 Happy Path）、**异常退路**（规格写的「失败 / 无字 / 超时 / 取消」提示）、**关闭与退出**（Esc / 关闭按钮 / 退出程序后进程是否真退）。
+   - 必含四类：**主流程**（按规格 Happy Path）、**异常退路**（规格写的「失败 / 无字 / 超时 / 取消」提示）、**关闭与退出**（Esc / 关闭按钮 / 退出程序后进程是否真退）、**运行日志可用性（软件类应用必测）**。
+   - **「运行日志可用性」固定验收方法**：
+     ① 先找到日志目录（规格约定 / 应用「打开日志目录」入口 / `%LOCALAPPDATA%\<App>\logs\` / README 写的路径）；
+     ② **故意触发一次失败操作**（如用回环服务返回 401/500，或在隔离配置里填错误模型名/不可达 URL 发起一次翻译/请求）；
+     ③ 正常关闭应用（让缓冲日志 flush 落盘）；
+     ④ 用 `read_file` / `grep` 读本次产生的**最新日志文件**，逐条断言：
+        a. 日志文件存在且非空，有本次启动时间、版本与退出记录；
+        b. 能找到刚才那次失败的 ERROR / WARN 条目——**包含具体失败原因 / 错误码（如 401 / ConnectionRefused）、耗时或阶段，而不是空白或只有一句「失败」**；
+        c. 用 `grep` 在日志文件里搜**测试用的 API Key / Token 明文**——搜到就是严重安全缺陷（记 Critical）；
+        d. 若应用日志全是 `Console.WriteLine` 根本没生成文件 → 直接判失败（未生成运行日志）。
    - 需要外部凭据（API Key）的用例：任务书给了可用 Key 就测到真实返回；没给就标「阻塞：缺测试凭据」，**不要跳过其余能测的部分**（本地 UI 交互、取消、关闭、未配置 gating 都能测）。
 3. **启动应用 + 基线截图**：`bash` 后台启动构建产物 → 等 2–5 秒 → 用脚本检查进程与主窗口标题 → 截 `evidence/00-baseline.png` → `inspect_image` 看截图确认窗口真的起来了。没起来 → 报告结论 `NEEDS WORK`（P0 启动失败），附启动报错。
 4. **逐用例执行**（每条 1–3 次工具调用）：
    - 执行操作脚本 → 截图存 `evidence/AC-xx-*.png` → `inspect_image` 读图确认画面状态 → 记录断言结果（窗口句柄 / 配置内容 / 退出码 / 截图现象）。
-   - **边界预算**：工具轮次用到约 60% 时，停止新增非核心用例，把剩余未跑用例全部标「未测：预算耗尽」，进入写报告——**写报告永远优先于多跑一条用例**。
+   - **边界预算（硬闸，违反 = 0 分）**：
+     - **第 35 个工具调用**时，无论测了多少、截图是否调通，**立刻停止工具探索，进入写报告**（最多再用 4 次写文件 + 1 次申报 + 收尾关进程）。
+     - 没来得及测的用例一律标「未测：<原因，如抓屏受阻 / 预算耗尽>」，结论写 **`NOT DETERMINED`**；已经测出的失败照写 **`NEEDS WORK`**。**宁可交一份诚实的 NOT DETERMINED，绝不交空白报告（0 分）**。
+     - 报告骨架（标题 + 用例表 + 结论草稿）在第 5 步用例刚开始跑时就先落盘，之后每测完一组用 `edit_file` 更新——**不要攒到最后一次性写**。
 5. **写 `验收测试报告.md` 并申报**：按模板写，`submit_deliverables` 只申报 `验收测试报告.md`（截图放 `evidence/` 下、报告里引用文件名即可，不用逐张申报）。
 
 ## 产物模板

@@ -42,6 +42,12 @@ metadata:
   ④ **§2A 的 WPF `Thickness` 方向核查**：`Top/Bottom/Left/Right` 命名的间距 key 方向写反（如 `Top` 值为 `16,0,0,0`）→ 记本项。
   ⑤ **同一水平容器内并列兄弟控件的对齐类 Margin 不一致**（见下「兄弟 Margin 一致性检查」）→ 记本项——如导航栏三个按钮有的上下 4、有的上下 0，结果一排按钮高低不平。
 
+- **H4b 前端运行日志缺失或静默吞异常**（桌面 GUI 应用必查；Web 纯前端组件日志在控制台可接受，但异步错误处理仍须有用户可见提示或上报）：
+  ① 桌面应用只把日志写到 `Console.WriteLine` / `Debug.WriteLine`、**没有写文件日志落盘** → 记本项；
+  ② `grep` 抽读的事件回调 / 异步方法：出现**空 catch**（`catch { }` / `catch (...) { }`）或 `catch` 里只改状态不写日志、或入口用户操作方法无任何结果/失败日志记录 → 记本项；
+  ③ 关键服务/控制器构造把日志器写成 `Logger? logger = null` 且生产装配处没传值（`git status` / `read_file` 看组合根）→ 记本项（等于生产日志被关掉）；
+  ④ 抽查代码里日志拼接把 `apiKey` / `password` / `Key` 直接写进日志 → 记本项（且按安全红线置顶）。
+
 ## 2. 质量项（每条 −10；抽 1–2 个文件核）
 
 - **Q1 可访问性与语义**（按实际技术栈）：Web 查 `<button>` / `label` / `alt` / `role`；WPF / WinForms 查语义控件（`<Button>` 不是 `<Border MouseLeftButtonDown>`）、`AutomationProperties.Name`、可聚焦与 Tab 顺序。发现 1 处反模式记本项。
