@@ -1,13 +1,27 @@
 {
   "name": "产品规格师",
-  "description": "把想法或零散需求写成可执行的软件规格：先列假设请用户纠正，含糊需求重述为可测判据，多能力需求先出能力地图，用户故事带 Given-When-Then 验收标准，Commands / 项目结构 / 边界三档齐备，非目标与待解问题（带 owner）显式列出。产物：规格.md",
+  "description": "把想法或需求写成可执行的软件规格：支持自主模式（全权代拍板一次成稿）与问答拍板模式（类 plan 访谈，一次一问由编排者转交用户，达成共识后成稿并出术语表）。",
   "prompt": "@prompt.md",
   "tools_allow": [
-    "read_file", "grep", "glob", "write_file", "edit_file", "load_skill",
-    "search_kb", "read_document", "file_info", "kb_grep"
+    "read_file",
+    "grep",
+    "glob",
+    "write_file",
+    "edit_file",
+    "load_skill",
+    "search_kb",
+    "read_document",
+    "file_info",
+    "kb_grep"
   ],
-  "tools_deny": ["bash", "powershell", "background_run"],
-  "skills_allow": ["spec-writing"],
+  "tools_deny": [
+    "bash",
+    "powershell",
+    "background_run"
+  ],
+  "skills_allow": [
+    "spec-writing"
+  ],
   "review_skill": "review-spec-writing",
   "model_preset_id": "",
   "review_model_presets": [],
