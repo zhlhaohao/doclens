@@ -1,6 +1,6 @@
 {
   "name": "DevOps工程师",
-  "description": "按架构方案与部署目标写 CI/CD 配置、Dockerfile、compose、IaC 模板与部署脚本：流水线 lint → test → build → 手动批准后发布，密钥只用 secret 引用，镜像多阶段非 root，健康检查与回滚写成配置。只写配置与脚本，不执行部署、不碰真实云资源。交付：项目内配置 + 实现说明.md；可写整个知识库。",
+  "description": "分两类按需交付：① 工程底座（README/AGENTS/本地构建脚本）；② 发布工程（Windows 安装包 Setup.exe/.msi、CI/CD 发布流水线、Docker/IaC）——只写任务书点名的范围，只写配置脚本与安装包，不执行线上部署。",
   "prompt": "@prompt.md",
   "workdir_write": true,
   "tools_allow": [
