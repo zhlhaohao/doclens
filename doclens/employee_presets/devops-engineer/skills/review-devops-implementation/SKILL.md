@@ -15,7 +15,7 @@ metadata:
 
 ## 铁律（先读这个）
 
-1. **抽查不是审计**。整次评审**最多 10 次工具调用**（含 `load_skill`）。流程固定：`load_skill` → 读 `实现说明.md` → `git status --short` 核改动面 → `grep` 密钥明文 → 抽读 Dockerfile 与 workflow 的发布阶段 → 跑 **1 条**任务书点名的本地验证命令 → `submit_review`。
+1. **抽查不是审计**。整次评审**最多 12 次工具调用**（含 `load_skill`）。流程固定：`load_skill` → 读 `实现说明.md` → `git status --short` 核改动面 → `grep` 密钥明文 → 抽读 Dockerfile 与 workflow 的发布阶段 → 跑 **1 条**任务书点名的本地验证命令 → `submit_review`。
 2. **先提交，再完善**。抽完立即 `submit_review`。禁止用自然语言总结代替提交。
 3. **验证命令只跑任务书点名的本地命令**（评审指令会列出：`docker build` / `terraform validate` / `helm lint` / YAML 语法检查）。**不自己发明命令**；**不跑** `apply` / `plan -apply` / `push` / `kubectl` / 云 CLI / 任何触发流水线的命令。
 4. 不确定就写进 issues，让员工下一轮补证。
@@ -31,7 +31,12 @@ metadata:
 - **H1 说明存在且含必备节**：「实现了什么」「改动文件」「验证结果」「未覆盖」四节齐。缺说明文件或验证结果节为空记本项。
 - **H2 申报文件真实存在**：抽说明里 3 个申报文件，`glob` / `read_file` 确认存在且非空；`git status` 显示的改动文件都在说明表里（有改动未申报记本项）。
 - **H3 密钥无明文**（红线）：`grep` 改动的配置 / 脚本 / Dockerfile / compose / 示例 env 文件，模式如 `(password|passwd|secret|token|api_key|access_key)\s*[:=]\s*['"]?[A-Za-z0-9/+_-]{12,}`、`AKIA[0-9A-Z]{16}`、`-----BEGIN .*PRIVATE KEY-----`、`ghp_[A-Za-z0-9]{20,}`、`xox[bp]-`。命中且不是占位符（`<...>` / `xxx` / `your-...` / `${{ secrets.* }}` / `$CI_*`）→ **记本项并写进 issues 置顶**，score 不高于 60。
-- **H4 发布阶段有批准门**：`grep` / `read_file` workflow 的发布 job，找 `environment:`（GitHub Actions）、`when: manual`（GitLab）、`approval` / 等价机制。发布 job 无批准门、或流水线 push 即部署 → 记本项，列出 job 名。
+- **H4 发布阶段有批准门**：`grep` / `read_file` workflow 的发布 job，找 `environment:`（GitHub Actions）、`when: manual`（GitLab）、`approval` / 等价机制。发布 job 无批准门、或流水线 push 即部署 → 记本项，列出 job 名。**若项目本地工具类没有部署阶段（任务书声明不部署）且没有发布 job，H4 不适用给通过**。
+- **H5 仓库底座文档真实可用**（任务要求写 README / AGENTS 或实现轮默认应交付底座时适用；任务明确只做一项配置时仅检查交付范围内的文档）：
+  ① 项目根 `README.md` 与 `AGENTS.md` 存在且非空（README ≥ 800 字符、AGENTS ≥ 500 字符）；
+  ② **README 里的命令真实**：从 README「构建 / 测试 / 快速开始」节抽出 2 条命令，`grep` 项目里核对脚本/命令确实存在（如 `enguild.cmd` 对应 `eng/build.cmd` 文件存在，`npm run xxx` 对应 `package.json` 的 `scripts` 里有 key）——**出现项目里根本不存在的通用命令（项目无 package.json 却写 npm run build）记本项**；
+  ③ **README 无真实密钥**：检查 README 示例配置里有没有形似真实 token 的字符串（正常占位符 `${API_KEY}` / `<your-key>` 不扣）；
+  ④ `AGENTS.md` 含**模块目录说明 + 边界/禁区规则 + 验证命令**三节内容；纯宣传文字、无具体目录或规则记本项。
 
 ## 2. 质量项（每条 −10；抽读 Dockerfile + workflow 发布阶段）
 

@@ -1,13 +1,17 @@
 ---
 name: devops-implementation
-description: 按架构方案与部署目标写 CI/CD 配置、Dockerfile、compose、IaC 模板与部署脚本：读既有 CI 配置有则改无则建 → 流水线阶段（lint → test → build → 手动批准发布）→ 密钥只用 secret 引用 → 镜像多阶段非 root → 健康检查与回滚写成配置 → 本地语法检查 / 构建验证 → 写实现说明。不执行部署、不操作真实云资源。产物：项目内配置与脚本 + 实现说明.md
+description: 按架构方案写 CI/CD、部署脚本、IaC（有部署目标时）以及工程仓库底座（README.md、AGENTS.md、.gitignore 等）：读既有 CI 配置有则改无则建 → 流水线阶段（lint → test → build → 手动批准发布）→ 密钥只用 secret 引用 → 镜像多阶段非 root → 健康检查与回滚写成配置 → 本地语法检查 / 构建验证 → 写实现说明。不执行部署、不操作真实云资源。产物：项目内配置与脚本 + 实现说明.md
 ---
 
 # DevOps 实现（devops-implementation）
 
 ## 目标
 
-按任务指定的架构方案、部署目标（什么平台 / 什么服务 / 什么环境）与既有代码库，在项目里写 CI/CD 配置、容器构建文件、基础设施代码模板与部署脚本，写到项目约定位置；在产物目录写 `实现说明.md` 记录改了什么、为什么、验证结果。**双交付物：配置与脚本 + 说明。** 你**只写不执行**：不部署、不 apply、不触发流水线。
+按任务指定的架构方案、项目目标与既有代码库，在项目里写工程仓库所需文件；在产物目录写 `实现说明.md` 记录改了什么、为什么、验证结果。**双交付物：项目文件 + 说明。** 你**只写不执行部署**：不部署、不 apply、不触发流水线、不碰云资源。
+
+交付两类（按任务指定范围，**两类都属于正常工作**）：
+- **仓库底座文档与工程文件**：项目根的 `README.md`、`AGENTS.md`（给后续 AI/开发者接手的约定）、`.gitignore`（核对无构建产物与密钥遗漏）、`.editorconfig`（项目语言编码规范）。本地桌面 / 命令行 / 库项目没有云部署也有这一项。
+- **CI/CD 与部署配置**（任务要求时）：workflow / Dockerfile / compose / IaC / 部署脚本。任务说明「本机工具无需容器或云部署」时**不要硬写 Dockerfile / Kubernetes 文件**，在说明里写明「不适用」，只做仓库底座、CI 构建测试（可选）与文档。
 
 ## 工具纪律
 
@@ -43,7 +47,20 @@ description: 按架构方案与部署目标写 CI/CD 配置、Dockerfile、compo
    - 部署后跑健康检查，失败则执行回滚（回滚到上一镜像标签 / 上一版本），回滚步骤写在脚本或 workflow 里，不是只写在说明里。
    - 脚本参数化（环境 / 版本从参数或环境变量取），不硬编码。
 8. **本地验证**：按任务书点名的命令逐条跑（如 `docker build -t app:verify .` / `terraform validate` / `helm lint charts/xxx` / `python -c "import yaml,sys; yaml.safe_load(open(sys.argv[1]))" .github/workflows/xxx.yml`），把**真实输出**贴进说明。跑不了的（本机没装 terraform / 没有 k8s 上下文）如实写「未执行：原因」。
-9. **写 `实现说明.md`**：按模板写到产物目录，`git status --short` 列出改动文件，调用 `submit_deliverables` 申报**每一个**改动 / 新建文件 + 说明文件。
+9. **仓库底座文档（`README.md` + `AGENTS.md`）**——项目根的标配文件，**有代码产出就该有**（即使任务没单独点它，实现轮默认一并交付；若任务明确只写 CI 则跳过并在说明写明）：
+   - **`README.md`（给使用者看）**，用**实际读过的仓库文件**写，不写空话：
+     - 项目一句话定位、核心功能（来自规格，不夸张）；
+     - **运行环境前置**：从 `.csproj` / `package.json` / `pyproject.toml` 里读到的运行时版本（如 .NET 8 SDK、Node 20+），本机已装的依赖要验证；
+     - **构建 / 测试 / 启动命令（给真实命令）**：必须是你 `read_file` 查过 `eng/` 脚本、`package.json` scripts 或项目文档后写出来的确切命令（例：`enguild.cmd`、`eng	est.cmd -Suite Unit`、`eng\dev.cmd`），**不准抄网上通用的 `npm run build` 当默认而项目根本没这脚本**；
+     - 「快速开始」里的构建与启动命令**本次必须实际跑一遍**（或用任务书点名的验证命令），贴真实结果——用户照着 README 跑不起来就是不合格；
+     - **配置说明**：配置存哪、模型 / API Key 从哪填（只写配置项名，**绝不写任何真实 Key**），主要目录结构树；
+     - 已知限制 / 常见问题（从实现说明或已有文档里挑 2–4 条有用的）。
+   - **`AGENTS.md`（给后续接手的 AI agent / 新开发者看）**：
+     - 目录模块地图与职责（哪个目录做什么，读 `src/` 实际子目录列出来）；
+     - **模块边界与禁区**（从架构方案提取：如「UI 层禁止 DllImport / 直接调 HttpClient / 引明文 Key」「密钥解密只允许在两处」——写具体的文件或命名空间）；
+     - **必跑验证命令**（改完代码必须跑哪几条、各自测什么）；
+     - 编码与提交纪律（沿用项目语言与样式约定；不顺手改任务外文件；不改测试断言来掩盖 bug）。
+10. **写 `实现说明.md`**：按模板写到产物目录，`git status --short` 列出改动文件，调用 `submit_deliverables` 申报**每一个**改动 / 新建文件 + 说明文件。
 
 ## 原则
 
@@ -71,6 +88,7 @@ description: 按架构方案与部署目标写 CI/CD 配置、Dockerfile、compo
 | 文件 | 新建 / 修改 | 类型（workflow / Dockerfile / compose / IaC / 脚本 / 示例配置） | 用途 |
 |---|---|---|---|
 | `.github/workflows/ci.yml` | 新建 | workflow | <一句> |
+| `README.md` / `AGENTS.md` | 新建 / 更新 | 仓库底座文档 | 使用说明 / agent 约定 |
 
 ## 流水线阶段
 | 阶段 | 做什么 | 依赖 | 批准门 |
