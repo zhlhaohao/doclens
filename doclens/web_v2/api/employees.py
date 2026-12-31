@@ -3,8 +3,8 @@
 - CRUD：``/api/employees``——设置页「数字员工」tab 的新增 / 编辑 / 删除都走这里。
   编辑只暴露七个运行参数（工作模型、评审模型、思考深度、分数阈值、消耗预算、最大迭代数、免检通过开关）。
 - 新增 = 从预置拷贝：``GET /api/employees/presets`` 列预置，``POST /api/employees/presets/{preset}``
-  创建（单实例预置已入库则 409；工蜂可反复新增，名字自动 -N；预置技能覆盖进内部技能库）。
-- 删除 = 真删除：没有停用态（2026-12-14 取消 enabled）；有进行中派活时 409；**不删技能**。
+  创建（单实例预置已入库则 409；工蜂可反复新增，名字自动 -N；技能留在预置目录内直接加载，不复制）。
+- 删除 = 真删除：没有停用态（2026-12-14 取消 enabled）；有进行中派活时 409。
 - 工具 / 技能目录：``/api/employees/tools``、``/api/employees/skills``（表单勾选用）
 - 派活查询与停止：``/api/assignments/{id}``（派活卡轮询；派活本身只经编排技能，ADR-0133）
 - 进行中的派活：``GET /api/employees/{id}/running``
@@ -64,7 +64,7 @@ async def list_presets():
 
 @router.post("/employees/presets/{preset}", response_model=Employee, status_code=201)
 async def create_from_preset(preset: str):
-    """从预置新增员工：拷配置、算名字、装技能（覆盖）、入库。单实例已入库 → 409。"""
+    """从预置新增员工：拷配置、展开引用、入库；技能留在预置目录直接加载。单实例已入库 → 409。"""
     try:
         created = employees_store.create_from_preset(preset)
     except employees_store.EmployeeError as e:
@@ -86,7 +86,7 @@ async def tools_catalog():
 
 @router.get("/employees/skills", response_model=SkillCatalogResponse)
 async def skills_catalog():
-    """内部技能库目录（名字 + 描述）——员工的工作技能与评审技能只能从这里选。"""
+    """员工可用技能目录（各预置 ``skills/`` 聚合）——员工技能的唯一来源。"""
     from doclens.web_v2 import employee_runner
 
     loader = employee_runner.internal_skill_loader()

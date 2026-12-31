@@ -190,7 +190,7 @@ async def _loop(state: AssignmentState, cfg: dict, task: str, first_message: str
         base_handlers = bind_write_boundary(base_handlers, artifact_dir, workdir)
     loader = internal_skill_loader()
     if loader is None:
-        raise DispatchError("内部技能库不存在", "SKILL_MISSING", 400)
+        raise DispatchError("员工技能目录不存在（预置目录为空）", "SKILL_MISSING", 400)
     base_handlers["load_skill"] = build_skill_allowlist_handler(
         _internal_load_skill_handler(loader, runtime), skill_names,
     )
@@ -475,7 +475,7 @@ def prepare_dispatch(employee: dict, task: str, origin_scope: str, request_id: s
             raise DispatchError("未配置评审技能", "SKILL_MISSING", 400)
         loader = internal_skill_loader()
         if loader is None:
-            raise DispatchError("内部技能库不存在", "SKILL_MISSING", 400)
+            raise DispatchError("员工技能目录不存在（预置目录为空）", "SKILL_MISSING", 400)
 
         agent = get_agent()
         workdir = Path(agent.workdir)

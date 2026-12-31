@@ -8,7 +8,6 @@ Git 同步，不随知识库切换而变。出厂为空、不预置。
 """
 import json
 import os
-import shutil
 import threading
 import uuid
 from datetime import datetime
@@ -92,25 +91,30 @@ def _llm_preset_ids() -> set[str]:
 
 
 _FILENAME = "digital_employees.json"
-#: 内部技能库目录名（与员工库同位；ADR-0065 内部技能）
-INTERNAL_SKILLS_DIRNAME = "employee_skills"
+#: 预置目录名（全局数据目录 ``~/.doclens`` / ``~/.cortex`` 下，唯一来源）
+PRESETS_DIRNAME = "employee_presets"
 
 
-def internal_skills_dir():
-    """内部技能库路径（机器级，与员工库同位）。不存在时返回路径但不创建。"""
-    return get_global_cortex_dir() / INTERNAL_SKILLS_DIRNAME
+def _iter_preset_skill_dirs() -> list[Path]:
+    """全部预置 ``skills/`` 下含 ``SKILL.md`` 的技能目录（按路径排序，确定序）。"""
+    root = presets_dir()
+    if not root.is_dir():
+        return []
+    out: list[Path] = []
+    for pdir in sorted(root.iterdir()):
+        sdir = pdir / "skills"
+        if pdir.is_dir() and sdir.is_dir():
+            out.extend(sorted(d for d in sdir.iterdir() if d.is_dir() and (d / "SKILL.md").is_file()))
+    return out
 
 
 def internal_skill_names() -> set[str]:
-    """内部技能库里全部技能名（按 ``<技能名>/SKILL.md`` 一层发现）。"""
-    root = internal_skills_dir()
-    if not root.exists():
-        return set()
-    return {p.parent.name for p in root.glob("*/SKILL.md")}
+    """可见技能名集合 = 全部预置自带技能（技能只来自预置目录）。"""
+    return {d.name for d in _iter_preset_skill_dirs()}
 
 
 def _decorate(emp: dict) -> dict:
-    """补派生字段（预设缺失 / 内部技能缺失标记），去除非模型字段。"""
+    """补派生字段（预设缺失 / 员工技能缺失标记），去除非模型字段。"""
     out = {k: emp.get(k) for k in ("id", "name", "created_at", "updated_at", *_FIELDS)}
     # 工作模式缺省兜底（ADR-0071）：旧员工无此字段 = 先做后评，零迁移
     if not out.get("work_mode"):
@@ -237,8 +241,11 @@ MULTI_INSTANCE_PRESETS: frozenset[str] = frozenset({"worker-bee"})
 
 
 def presets_dir() -> Path:
-    """预置目录 = 包内 ``doclens/employee_presets/``，不依赖 cwd（发行版在 site-packages 里）。"""
-    return Path(__file__).resolve().parent.parent / "employee_presets"
+    """预置唯一来源目录 = 全局数据目录 ``~/.doclens/employee_presets``（开发 ``~/.cortex/``）。
+
+    不依赖包内文件或 cwd；预置自带技能留在各自 ``<预置>/skills/`` 内直接加载。
+    """
+    return get_global_cortex_dir() / PRESETS_DIRNAME
 
 
 def _preset_names(installed: list[dict]) -> list[str]:
@@ -309,28 +316,21 @@ def list_presets(installed: Optional[list[dict]] = None) -> list[dict]:
     return out
 
 
-def _install_preset_skills(preset: str) -> list[str]:
-    """把预置自带的技能拷进内部技能库，**覆盖**同名技能（2026-12-14 决议：技能跟包走）。
-
-    返回实际写入的技能名。单个技能拷贝失败不阻断——员工仍可创建，派活时
-    ``skills_missing`` 会如实报缺。
-    """
-    src_root = presets_dir() / preset / "skills"
-    if not src_root.is_dir():
-        return []
-    dst_root = internal_skills_dir()
-    dst_root.mkdir(parents=True, exist_ok=True)
-    written: list[str] = []
-    for src in sorted(p for p in src_root.iterdir() if p.is_dir()):
-        dst = dst_root / src.name
-        try:
-            if dst.exists():
-                shutil.rmtree(dst)
-            shutil.copytree(src, dst)
-            written.append(src.name)
-        except OSError:
-            continue
-    return written
+def preset_skill_dirs(preset: Optional[str] = None) -> list[Path]:
+    """预置技能目录列表（供运行时聚合加载器使用）。``preset`` 非空时限定单个预置。"""
+    root = presets_dir()
+    out: list[Path] = []
+    if preset:
+        candidates = [root / preset]
+    elif root.is_dir():
+        candidates = sorted(p for p in root.iterdir() if p.is_dir())
+    else:
+        candidates = []
+    for pdir in candidates:
+        sdir = pdir / "skills"
+        if sdir.is_dir():
+            out.append(sdir)
+    return out
 
 
 #: 允许用 ``@<文件名>`` 引用预置目录内 Markdown 文件的长文本字段（入库时内联展开）。
@@ -342,7 +342,7 @@ def _expand_preset_text(value: object, preset_dir: Path, field: str) -> object:
     """``@<文件名>`` → 读预置目录下该文件正文（Markdown 原样内联）；其他值原样返回。
 
     只认预置目录内的相对文件名——含路径分隔符或 ``..`` 一律拒绝，不让预置引用
-    目录外的文件。缺文件 / 空文件抛 ``PRESET_INVALID``，在装技能与入库**之前**失败，
+    目录外的文件。缺文件 / 空文件抛 ``PRESET_INVALID``，在入库**之前**失败，
     不留半成品。非字符串（含 None）原样返回，交由 ``EmployeeCreate`` 校验。
     """
     if not (isinstance(value, str) and value.startswith("@")):
@@ -360,7 +360,10 @@ def _expand_preset_text(value: object, preset_dir: Path, field: str) -> object:
 
 
 def create_from_preset(preset: str, installed: Optional[list[dict]] = None) -> dict:
-    """从预置新增一个员工：拷 employee.json → 算名字 → 展开文本引用 → 装技能（覆盖）→ 过模型校验入库。
+    """从预置新增一个员工：读 employee.json → 算名字 → 展开文本引用 → 过模型校验入库。
+
+    技能不复制：员工只引用技能名，运行时直接从预置目录 ``skills/`` 加载（同名多预置共存时
+    按预置目录名序先者胜），不存在其他技能目录。
 
     单实例预置已入库 → ``PRESET_ALREADY_INSTALLED``（409）；预置不存在 → ``PRESET_NOT_FOUND``（404）；
     ``prompt`` / ``review_criteria`` 的 ``@文件`` 引用不合法 → ``PRESET_INVALID``。
@@ -381,7 +384,6 @@ def create_from_preset(preset: str, installed: Optional[list[dict]] = None) -> d
         if field in raw:
             raw[field] = _expand_preset_text(raw[field], preset_dir, field)
     raw["name"] = item["next_name"]
-    _install_preset_skills(preset)
     try:
         return create_employee(EmployeeCreate(**raw))
     except TypeError as e:

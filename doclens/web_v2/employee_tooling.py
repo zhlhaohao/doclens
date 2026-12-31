@@ -273,15 +273,71 @@ def copy_template(template_path: Optional[str], artifact_dir: Path, workdir: Pat
     return True, names
 
 
-def internal_skill_loader():
-    """内部技能库的独立加载器（与公开技能的全局单例互不可见）。目录不存在 → None。"""
-    from planify.skills.skill_loader import SkillLoader
-    from doclens.web_v2.employees_store import internal_skills_dir
+class _PresetSkillsLoader:
+    """聚合各预置目录内 ``skills/`` 的只读技能加载器（唯一来源，无外部回退目录）。
 
-    root = internal_skills_dir()
-    if not root.exists():
+    同名冲突：多个预置带同名技能时按目录名排序先者胜（SkillLoader 打 warning）。
+    对外契约与 ``SkillLoader`` 兼容（``skills`` / ``load`` / ``descriptions`` /
+    ``set_disabled`` / ``rescan``）。
+    """
+
+    def __init__(self, sources: list[tuple[Path, object]]):
+        self._sources = sources  # [(skills_root, SkillLoader)]，前者优先级高
+        self.skills_dir = sources[0][0] if sources else Path(".")
+        self._disabled: frozenset[str] = frozenset()
+        self.skills: dict = {}
+        self.rescan()
+
+    def rescan(self) -> None:
+        for _, loader in self._sources:
+            loader.rescan()
+        merged: dict = {}
+        owners: dict[str, object] = {}
+        for _, loader in self._sources:
+            for name, info in loader.skills.items():
+                if name not in merged:
+                    merged[name] = info
+                    owners[name] = loader
+        self.skills = merged
+        self._owners = owners
+
+    def load(self, name: str) -> str:
+        owner = getattr(self, "_owners", {}).get(name)
+        if owner is not None:
+            return owner.load(name)
+        return f"Error: Unknown skill '{name}'. Available: {', '.join(self.skills.keys())}"
+
+    def set_disabled(self, names) -> None:
+        self._disabled = frozenset(names)
+        for _, loader in self._sources:
+            loader.set_disabled(names)
+
+    def is_disabled(self, name: str) -> bool:
+        return name in self._disabled
+
+    def is_user_invocable(self, name: str) -> bool:
+        return bool(self.skills.get(name, {}).get("user_invocable", True))
+
+    def descriptions(self) -> str:
+        items = [(n, s) for n, s in self.skills.items() if n not in self._disabled]
+        lines = [
+            f"  - {n}: {s['meta'].get('description', '-')} "
+            f"→ 调用 load_skill(\"{n}\") 获取详细指引"
+            for n, s in items
+        ]
+        return "\n".join(lines) + ("\n" if lines else "")
+
+
+def internal_skill_loader():
+    """员工技能加载器：只聚合预置目录下各 ``<预置>/skills/``。无预置目录 → None。"""
+    from planify.skills.skill_loader import SkillLoader
+    from doclens.web_v2.employees_store import presets_dir
+
+    root = presets_dir()
+    if not root.is_dir():
         return None
-    return SkillLoader(root, auto_refresh=False)
+    sources = [(root, SkillLoader(root, auto_refresh=False))]
+    return _PresetSkillsLoader(sources)
 
 
 #: 技能正文里引用工具名的正则（``mcp__server__tool`` 与裸工具名）。
@@ -298,14 +354,18 @@ def skill_referenced_tools(loader, skill_names: list[str]) -> dict[str, set[str]
     只收 ``mcp__*``（跨进程、不经写入边界、且宿主度量靠它计数）与已知内置
     工具名；普通英文单词不当作工具，避免技能正文里的「search」「read」误报。
     """
-    from doclens.web_v2.employees_store import internal_skills_dir
+    from pathlib import Path as _Path
 
-    root = internal_skills_dir()
+    skills_map = getattr(loader, "skills", {}) or {}
     out: dict[str, set[str]] = {}
     for name in skill_names:
-        body_path = root / name / "SKILL.md"
+        info = skills_map.get(name) or {}
+        body_path = _Path(info["base_dir"]) / "SKILL.md" if info.get("base_dir") else None
         try:
-            body = body_path.read_text(encoding="utf-8", errors="replace")
+            if body_path is not None and body_path.is_file():
+                body = body_path.read_text(encoding="utf-8", errors="replace")
+            else:
+                body = str(info.get("body") or "")
         except OSError:
             continue
         found = {m for m in _SKILL_TOOL_REF.findall(body)
@@ -327,7 +387,7 @@ def check_internal_skills(cfg: dict, loader, runtime=None) -> None:
     封顶 4 轮耗尽。派活前把「技能点名 → 授权 → 运行时注册」三层对齐，
     并在系统提示词里显式告知员工「这些工具可用」，可避免该误判。
     """
-    from doclens.web_v2.employees_store import internal_skills_dir
+    from doclens.web_v2.employees_store import presets_dir
 
     names = set(loader.skills.keys()) if loader is not None else set()
     wanted = list(cfg.get("skills_allow") or [])
@@ -337,7 +397,7 @@ def check_internal_skills(cfg: dict, loader, runtime=None) -> None:
     missing = [n for n in wanted if n not in names]
     if missing:
         raise DispatchError(
-            f"内部技能不存在：{', '.join(missing)}（内部技能库：{internal_skills_dir()}）",
+            f"员工技能不存在：{', '.join(missing)}（预置目录：{presets_dir()}）",
             "SKILL_MISSING", 400,
         )
 

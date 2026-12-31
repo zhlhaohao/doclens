@@ -184,7 +184,7 @@ describe("<employees-section> · 新增与删除", () => {
     await new Promise((r) => setTimeout(r, 0));
   });
 
-  it("预置对话框：单实例已入库置灰；工蜂可加并显示将得到 工蜂-4；明示会覆盖技能", async () => {
+  it("预置对话框：单实例已入库置灰；工蜂可加并显示将得到 工蜂-4；说明技能不复制", async () => {
     const add = [...el.shadowRoot!.querySelectorAll("button")].find((b) => b.textContent?.includes("新增员工"))!;
     add.click();
     await elementUpdated(el);
@@ -199,7 +199,7 @@ describe("<employees-section> · 新增与删除", () => {
     expect(beeBtn.disabled).toBe(false);
     expect(rows[1].textContent).toContain("工蜂-4");
     expect(rows[1].textContent).toContain("已有 2 只");
-    expect(el.shadowRoot!.textContent).toContain("覆盖");
+    expect(el.shadowRoot!.textContent).toContain("不复制");
   });
 
   it("点工蜂的新增 → POST 预置接口；对话框保持打开（多实例可连加）", async () => {

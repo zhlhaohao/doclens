@@ -64,7 +64,7 @@ export interface EmployeePreset {
   installed_as: string[];
   /** 点「新增」会得到的名字 */
   next_name: string | null;
-  /** 预置自带的技能（新增时会覆盖内部库同名技能） */
+  /** 预置自带的技能（留在预置目录内直接加载，不复制） */
   skills: string[];
 }
 

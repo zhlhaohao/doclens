@@ -189,7 +189,7 @@ class EmployeePresetItem(BaseModel):
     installed: bool = False           # 单实例预置：已入库不可再新增
     installed_as: list[str] = Field(default_factory=list)   # 该预置已入库的员工名（单实例 = 0/1 个，工蜂 = N 个）
     next_name: Optional[str] = None   # 点「新增」会得到的名字（单实例 = 基名；工蜂 = 工蜂-N）
-    skills: list[str] = Field(default_factory=list)         # 预置自带的技能（新增时会覆盖内部库同名技能）
+    skills: list[str] = Field(default_factory=list)         # 预置自带的技能（留在预置目录内直接加载，不复制）
 
 
 class EmployeePresetListResponse(BaseModel):
@@ -206,7 +206,7 @@ class Employee(EmployeeBase):
     # 派生状态（非存储字段，由 store 根据 LLM 预设存在性计算）
     model_missing: bool = Field(default=False, description="工作模型预设已不存在")
     review_model_missing: bool = Field(default=False, description="评审模型清单里有预设已不存在")
-    skills_missing: list[str] = Field(default_factory=list, description="引用了内部技能库里不存在的技能（工作技能或评审技能）")
+    skills_missing: list[str] = Field(default_factory=list, description="引用的技能不存在（预置目录中无此技能）")
     running: Optional["RunInfoOut"] = Field(default=None, description="进行中的派活（同员工串行提示）")
 
 

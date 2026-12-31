@@ -1,7 +1,7 @@
 """数字员工 API 层（路由函数直调 + 桩注入，不起 TestClient——对齐 test_manual_compact_api 先例）。
 
 覆盖：CRUD 映射（201/404/409）、工具/技能目录、派活的前置校验（404/400/409）、
-员工预置（列出 / 从预置新增 / 单实例判重 / 工蜂编号 / 技能覆盖 / 删除不删技能）、
+员工预置（列出 / 从预置新增 / 单实例判重 / 工蜂编号 / 技能不复制直接加载 / 删除不影响技能）、
 enabled 已取消（模型无该字段、旧 JSON 残留键忽略）、删除被进行中派活阻止、停止。
 """
 from __future__ import annotations
@@ -27,7 +27,7 @@ from doclens.web_v2.models.employee import (
 @pytest.fixture(autouse=True)
 def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(es, "get_global_cortex_dir", lambda: Path(tmp_path) / "global")
-    d = Path(tmp_path) / "global" / "employee_skills" / "rev-a"
+    d = Path(tmp_path) / "global" / "employee_presets" / "_test" / "skills" / "rev-a"
     d.mkdir(parents=True)
     (d / "SKILL.md").write_text(
         "---\nname: rev-a\ndescription: 评审技能\n---\n", encoding="utf-8",
@@ -83,7 +83,7 @@ def test_catalogs(monkeypatch, tmp_path):
     monkeypatch.setattr("doclens.web_v2.deps.get_agent", lambda: SimpleNamespace(runtime=runtime))
     monkeypatch.setattr(es, "get_global_cortex_dir", lambda: Path(tmp_path) / "cat")
     for n in ("alpha", "beta"):
-        d = Path(tmp_path) / "cat" / "employee_skills" / n
+        d = Path(tmp_path) / "cat" / "employee_presets" / "cat" / "skills" / n
         d.mkdir(parents=True)
         (d / "SKILL.md").write_text(
             f"---\nname: {n}\ndescription: {n} 技能\n---\n", encoding="utf-8",
@@ -139,6 +139,9 @@ def test_enabled_is_gone_and_legacy_key_ignored(monkeypatch):
 def _fake_presets(tmp_path: Path, monkeypatch) -> Path:
     """在临时目录造两个预置：单实例 researcher、多实例 worker-bee（各带一个技能副本）。"""
     root = tmp_path / "presets"
+    rev = root / "_test" / "skills" / "rev-a"
+    rev.mkdir(parents=True, exist_ok=True)
+    (rev / "SKILL.md").write_text("---\nname: rev-a\ndescription: 评审技能\n---\n", encoding="utf-8")
     for d, (name, skill) in {"researcher": ("研究员", "research-report"),
                              "worker-bee": ("工蜂", "general-work")}.items():
         (root / d / "skills" / skill).mkdir(parents=True)
@@ -216,43 +219,63 @@ def test_create_from_preset_single_instance_rejects_duplicate(tmp_path, monkeypa
     assert ei2.value.status == 404 and ei2.value.code == "PRESET_NOT_FOUND"
 
 
-def test_create_from_preset_worker_bee_numbers_and_skills_overwrite(tmp_path, monkeypatch):
-    """工蜂可反复新增，编号 +1；预置技能覆盖内部库同名技能（用户手改会被冲掉，是决议）。"""
-    _fake_presets(tmp_path, monkeypatch)
+def test_create_from_preset_worker_bee_numbers_and_skills_not_copied(tmp_path, monkeypatch):
+    """工蜂可反复新增，编号 +1；技能只来自预置目录，不生成任何额外技能库。"""
+    root = _fake_presets(tmp_path, monkeypatch)
     monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
                         lambda kind=None: [{"id": "p1", "kind": "llm"}])
-    # 内部库里已有一个「手改过」的 general-work
-    lib = es.internal_skills_dir() / "general-work"
-    lib.mkdir(parents=True)
-    (lib / "SKILL.md").write_text("---\nname: general-work\n---\n用户手改版\n", encoding="utf-8")
+    stray = Path(tmp_path) / "global" / "employee_skills" / "general-work"
+    stray.mkdir(parents=True)
+    (stray / "SKILL.md").write_text("---\nname: general-work\n---\n旧目录残留版本\n", encoding="utf-8")
 
     b1 = asyncio.run(api.create_from_preset("worker-bee"))
     b2 = asyncio.run(api.create_from_preset("worker-bee"))
     assert (b1.name, b2.name) == ("工蜂-1", "工蜂-2")
-    assert b2.skills_missing == []
-    assert "预置正文" in (lib / "SKILL.md").read_text(encoding="utf-8")       # 被覆盖
-    assert "用户手改版" not in (lib / "SKILL.md").read_text(encoding="utf-8")
+    # 工蜂预置自带 general-work，且与旧 employee_skills/ 里同名内容不同——预置版本胜出
+    assert (root / "worker-bee" / "skills" / "general-work" / "SKILL.md").is_file()
+    loader = er.internal_skill_loader()
+    assert "预置正文" in loader.load("general-work")
+    assert not (root / "worker-bee" / "skills" / "research-report").exists()
+    r = asyncio.run(api.create_from_preset("researcher"))
+    assert r.skills_missing == []
+    assert "research-report" in loader.skills and "rev-a" in loader.skills
+    assert "预置正文" in loader.load("research-report")
+
+
+def test_stray_employee_skills_dir_is_ignored(tmp_path, monkeypatch):
+    """残留的 employee_skills/ 目录不再作为技能来源：预置目录没有的技能报缺失。"""
+    root = _fake_presets(tmp_path, monkeypatch)
+    # 去掉带 rev-a 的测试辅助预置，只留一个不含 rev-only 的普通目录验证
+    import shutil as _sh
+    _sh.rmtree(root / "_test")
+    monkeypatch.setattr("doclens.web_v2.presets_store.list_presets", lambda kind=None: [])
+    legacy = Path(tmp_path) / "global" / "employee_skills" / "rev-only"
+    legacy.mkdir(parents=True)
+    (legacy / "SKILL.md").write_text("---\nname: rev-only\n---\n旧库\n", encoding="utf-8")
+    assert "rev-only" not in es.internal_skill_names()
+    loader = er.internal_skill_loader()
+    assert loader is not None and "rev-only" not in loader.skills
 
 
 def test_delete_employee_keeps_shared_skills(tmp_path, monkeypatch):
-    """删除不连带删技能：两只工蜂共用 general-work，删一只后另一只仍可用、技能仍在。"""
+    """删除不连带删预置技能：两只工蜂共用同一预置目录技能，删一只后另一只仍可用。"""
     _fake_presets(tmp_path, monkeypatch)
     monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
                         lambda kind=None: [{"id": "p1", "kind": "llm"}])
     b1 = asyncio.run(api.create_from_preset("worker-bee"))
     b2 = asyncio.run(api.create_from_preset("worker-bee"))
-    assert (es.internal_skills_dir() / "general-work" / "SKILL.md").exists()
     asyncio.run(api.delete_employee(b1.id))
     assert es.get_employee(b1.id) is None
-    assert (es.internal_skills_dir() / "general-work" / "SKILL.md").exists()
-    assert es.get_employee(b2.id)["skills_missing"] == []
+    assert (tmp_path / "presets" / "worker-bee" / "skills" / "general-work" / "SKILL.md").is_file()
+    assert es.get_employee(b2.id) is not None
 
 
-def test_presets_dir_resolves_inside_package():
-    """预置目录随包定位，不依赖 cwd（发行版在 site-packages）。"""
+def test_presets_dir_is_global_data_dir_not_package(tmp_path, monkeypatch):
+    """预置唯一来源 = 全局数据目录 employee_presets/，不依赖包内路径。"""
+    monkeypatch.setattr(es, "get_global_cortex_dir", lambda: tmp_path / "global")
     d = es.presets_dir()
-    assert d.name == "employee_presets" and d.parent.name == "doclens"
-    assert (d / "worker-bee" / "employee.json").is_file()
+    assert d == tmp_path / "global" / "employee_presets"
+    assert es.list_presets() == []
 
 
 def test_delete_blocked_and_stop_when_running(monkeypatch):

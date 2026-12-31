@@ -62,9 +62,9 @@ doclens/web_v2/
 │                             停止（POST /employees/{id}/stop；另复用 POST /chat/stop）。**无派活端点**（ADR-0133）
 └── chat_runner.py            attach_emitter / detach_emitter（派活会话思考流）
 
-doclens/employee_presets/     预置员工模板 **27 个目录**（2026-12-29 实测；随包分发 package-data）——设置页「新增员工」的拷贝源（ADR-0135）；
-                              预置不自动入库。2026-12-28 新增 19 个 Agency Agents 软件开发流水线预置，连同 8 个早期预置共 27 个
-~/.doclens/employee_skills/   内部技能（开发版 ~/.cortex/employee_skills 是指向它的符号链接，只此一份）；独立 SkillLoader，用户调用面不可达
+<数据目录>/employee_presets/   预置唯一运行时来源（发行版 ~/.doclens、开发版 ~/.cortex；ADR-0141）；仓库根 employee_presets/ 只是母本、不随包分发
+                              技能在各自 <预置>/skills/ 内直接聚合加载（预置同名先者胜），不复制
+~/.doclens/employee_skills/   【已废弃，代码不再读取】旧内部技能库；其中独有的 test-plan / review-test-plan 已归入 test-planner 预置，目录可删除
 ~/.doclens/digital_employees.json  装机版员工配置，每次 _load 读盘。**与开发版 `~/.cortex/digital_employees.json` 是两份独立文件，无链接**——
                               从仓库跑脚本（PYTHONPATH=.）写的是 `.cortex/` 那份；备份时要先 `employees_store` 确认 `_path()` 再动手
 
@@ -83,7 +83,7 @@ frontend/src/
 **派活入口只有一处**（ADR-0133）：主会话加载 `employee-orchestrator` 后注入的 `dispatch_employee`（绑定在请求私有的 handler 浅拷贝上，`bind_handlers` 强制 `origin_scope=f"session:{session_id}"`）。
 前端「选择员工…」直派、`POST /employees/{id}/dispatch`、`python -m doclens.employees` stdio server、`/api/internal/*` 内部通道**均已移除**。新增派活入口须先修订 ADR-0133。
 
-## 预置员工现状（27 个，`doclens/employee_presets/`）
+## 预置员工现状（28 个；仓库根 `employee_presets/` 母本 → 数据目录 `employee_presets/`）
 
 | 分组 | 预置目录（员工名） | 关键授权 / 模式 |
 |---|---|---|
@@ -133,7 +133,7 @@ doclens/web_v2/frontend/src/views/automation-view.ts   #/automation 全屏面板
 - **行内可编辑 7 个运行参数**（`employees-section.ts:41-80`）：工作模型 `model_preset_id`（下拉含「跟随主会话」空值项）、评审模型（写 `review_model_presets[0]`，另有顺延候选时界面提示但**保存保留第 2 个起的元素**）、思考深度 `thinking_depth`、分数阈值 `score_threshold`、消耗预算 `token_budget`、最大迭代数 `max_iterations`、**免检通过开关 `unconditional_pass`**（第 7 项）。
 - 其余身份/契约属性（提示词、工具/技能白名单、产物路径与模板、`review_criteria`、`work_mode`、`workdir_write`、`review_tool_rounds` 等）不在行内编辑区——改它们走 `PUT /api/employees/{id}` 或改 JSON（删除重加会丢上述 7 项改动，重加前记下）。
 - **没有停用态**（2026-12-14 取消 `enabled`）：不想用就删。旧 JSON 残留的 `enabled` 键由 `_decorate` 白名单过滤忽略。有进行中派活时删除返回 409；**删员工不删技能**（多只工蜂或多员工共用内部技能时，连带删会让其余员工 `skills_missing`）。
-- **预置不自动同步**：预置升级不会回写已入库员工；要同步只能先删再从预置新增（新增时预置技能**覆盖**同名内部技能，手改技能会被冲掉，与预置无关）。
+- **预置与在册员工解耦（ADR-0141 修订）**：员工配置从预置展开后独立入库，预置升级不自动改员工的其他属性；**但技能例外**——技能留在预置 `skills/` 里直接加载，改预置目录内的技能文件会即时影响引用它的在册员工（含多只工蜂）。
 
 ## 踩坑清单
 
@@ -199,7 +199,7 @@ doclens/web_v2/frontend/src/views/automation-view.ts   #/automation 全屏面板
 ### SkillLoader
 
 - `SkillLoader.skills[name]["meta"]["description"]`（description 在 `meta` 下）；`descriptions()` 是多行文本带目录说明。
-- 内部技能库是单层目录（`~/.doclens/employee_skills/<技能名>/SKILL.md`），评审技能与工作技能同层，靠员工 `review_skill` / `skills_allow` 区分；装机版与 git HEAD 比对用 `diff --strip-trailing-cr`。
+- 员工技能 = 各预置 `skills/<技能名>/SKILL.md` 聚合（`SkillLoader` 包一层 `_PresetSkillsLoader`，同名预置目录序先者胜），工作技能与评审技能同层，靠 `review_skill` / `skills_allow` 区分；技能只来自预置目录，无 `employee_skills/` 回退。
 
 ### 前端与构建
 

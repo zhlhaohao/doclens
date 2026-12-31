@@ -44,7 +44,7 @@ def _assignment(store, sid="a1", *, outcome=er.OUTCOME_PASSED, scope="session:ma
 
 
 def test_capability_summary_exposes_skills_not_private_configuration(tmp_path, monkeypatch):
-    root = tmp_path / "global" / "employee_skills" / "paper-survey"
+    root = tmp_path / "global" / "employee_presets" / "_test" / "skills" / "paper-survey"
     root.mkdir(parents=True)
     (root / "SKILL.md").write_text("---\nname: paper-survey\ndescription: 论文检索与综述\n---\n", encoding="utf-8")
     review = root.parent / "paper-review"

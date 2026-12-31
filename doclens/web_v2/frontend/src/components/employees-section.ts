@@ -3,10 +3,9 @@
  * 2026-12-14 重做（取消只读）：
  * - 每行 = 名字 + 模式徽标 + 描述 + 「删除」；展开后编辑**六个运行参数**：
  *   工作模型 / 评审模型 / 思考深度 / 分数阈值 / 消耗预算 / 最大迭代数。其余属性不显示。
- * - 顶栏「新增员工」：从随包分发的预置拷贝。单实例预置已入库则置灰；工蜂可反复新增（名字自动 -N）。
- *   新增会把预置自带的技能**覆盖**进内部技能库（对话框里明示）。
+ * - 顶栏「新增员工」：从全局数据目录 ``employee_presets/`` 的预置拷贝。单实例预置已入库则置灰；工蜂可反复新增（名字自动 -N）。
+ *   预置技能留在各自预置目录内直接加载，不复制到内部技能库。
  * - 删除 = 真删除（没有停用态）；有进行中派活时后端 409，前端禁用按钮并提示。
- *   删除**不删技能**（可能被其他员工共用）。
  * - 评审模型在界面上是单选（与工作模型一致），数据仍是数组——只写第一个元素，
  *   已有多元素的数组不截断（ADR-0065：评审清单是额度顺延用的）。
  */
@@ -345,7 +344,7 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
       const created = await createFromPreset(p.preset);
       this._employees = [...this._employees, created];
       this._presets = await listEmployeePresets();
-      this._setFlash(`已新增「${created.name}」${p.skills.length ? `（已覆盖 ${p.skills.length} 个技能）` : ""}`);
+      this._setFlash(`已新增「${created.name}」`);
       if (!p.multi_instance) this._presetDialog = false;
     } catch (err) {
       this._setFlash(errMsg(err, "新增失败"));
@@ -465,8 +464,7 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
     return html`
       <c-dialog ?open=${this._presetDialog} minWidth=${520}
                 @cancel=${() => { this._presetDialog = false; }} @close=${() => { this._presetDialog = false; }}>
-        <div class="head"><h3>新增员工</h3></div><p class="dlg-sub">从随包分发的预置拷贝一份进员工库。</p>
-        <p class="warn-note">新增会把预置自带的技能<strong>覆盖</strong>进内部技能库（同名技能被替换；删员工不删技能）。</p>
+        <div class="head"><h3>新增员工</h3></div><p class="dlg-sub">从数据目录的预置拷贝一份进员工库；技能直接使用预置目录内的文件，不复制。</p>
         <div class="preset-frame"><div class="preset-scroll"><div class="preset-list">
           ${this._presets.length === 0 ? html`<div class="empty">没有可用的预置。</div>` : nothing}
           ${this._presets.map((p) => html`
@@ -476,7 +474,7 @@ export class EmployeesSection extends ToastFlashMixin(LitElement) {
                 <div class="preset-desc">${p.description || "（无描述）"}</div>
                 <div class="preset-meta">
                   ${p.installed ? html`已在册：${p.installed_as.join("、")}——要更新请先删除再新增`
-                    : html`将新增为「${p.next_name}」${p.skills.length ? ` · 覆盖 ${p.skills.length} 个技能` : ""}`}
+                    : html`将新增为「${p.next_name}」${p.skills.length ? ` · 自带 ${p.skills.length} 个技能` : ""}`}
                   ${p.installed_as.length && p.multi_instance ? html` · 已有 ${p.installed_as.length} 只` : nothing}
                 </div>
               </div>

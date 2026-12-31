@@ -43,7 +43,7 @@ def _now():
 
 
 def _mk_internal_skills(tmp_path: Path, *names: str) -> None:
-    root = tmp_path / "global" / "employee_skills"
+    root = tmp_path / "global" / "employee_presets" / "_test" / "skills"
     for n in names:
         d = root / n
         d.mkdir(parents=True, exist_ok=True)

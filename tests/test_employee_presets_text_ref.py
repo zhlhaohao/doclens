@@ -32,12 +32,16 @@ def _preset(root: Path, name: str = "pb", **over) -> Path:
 @pytest.fixture
 def env(tmp_path, monkeypatch):
     monkeypatch.setattr(es, "get_global_cortex_dir", lambda: Path(tmp_path) / "global")
-    lib = Path(tmp_path) / "global" / "employee_skills" / "rev-a"
+    lib = Path(tmp_path) / "global" / "employee_presets" / "_test" / "skills" / "rev-a"
     lib.mkdir(parents=True)
     (lib / "SKILL.md").write_text("---\nname: rev-a\ndescription: 评审技能\n---\n", encoding="utf-8")
     root = tmp_path / "presets"
     root.mkdir()
     monkeypatch.setattr(es, "presets_dir", lambda: root)
+    # presets_dir 指向 root 后，把 rev-a 放进 root 下以便聚合加载器找到
+    rev = root / "_test" / "skills" / "rev-a"
+    rev.mkdir(parents=True)
+    (rev / "SKILL.md").write_text("---\nname: rev-a\ndescription: 评审技能\n---\n", encoding="utf-8")
     monkeypatch.setattr("doclens.web_v2.presets_store.list_presets",
                         lambda kind=None: [{"id": "p1", "kind": "llm"}])
     er._active.clear()
@@ -74,7 +78,7 @@ def test_missing_file_is_invalid_and_installs_nothing(env):
         es.create_from_preset("pb")
     assert ei.value.code == "PRESET_INVALID" and "review_criteria" in str(ei.value)
     assert es.list_employees() == []                                   # 不入库
-    assert not (es.internal_skills_dir() / "sk").exists()              # 装技能在展开之后，未执行
+    assert all("employee_skills" not in str(p) for p in es.preset_skill_dirs())
 
 
 @pytest.mark.parametrize("ref", ["@../x.md", "@a/b.md", r"@a\b.md", "@..", "@."])

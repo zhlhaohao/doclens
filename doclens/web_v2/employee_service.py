@@ -36,7 +36,7 @@ def _validate_employee(emp: Optional[dict]) -> dict:
         raise runner.DispatchError("员工模型预设缺失", "MODEL_MISSING", 400)
     if emp.get("skills_missing"):
         raise runner.DispatchError(
-            f"内部技能不存在：{', '.join(emp['skills_missing'])}", "SKILL_MISSING", 400,
+            f"内部技能不存在：{', '.join(emp['skills_missing'])}（预置目录 skills/ 中未找到）", "SKILL_MISSING", 400,
         )
     return emp
 

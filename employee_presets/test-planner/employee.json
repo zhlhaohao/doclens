@@ -1,0 +1,34 @@
+{
+  "description": "独立设计端到端测试方案与用例覆盖矩阵：依据规格 GWT/边界/关键决策与架构接缝设计全覆盖、可观察断言、重交互专项先测的用例集，满足规格下限；不写产品代码、不执行测试。产物：测试方案.md + 覆盖矩阵.md",
+  "work_mode": "work_first",
+  "workdir_write": false,
+  "unconditional_pass": false,
+  "tools_allow": [
+    "read_file",
+    "grep",
+    "glob",
+    "write_file",
+    "edit_file",
+    "load_skill",
+    "bash"
+  ],
+  "tools_deny": [
+    "powershell",
+    "background_run"
+  ],
+  "skills_allow": [
+    "test-plan"
+  ],
+  "review_skill": "review-test-plan",
+  "model_preset_id": "",
+  "review_model_presets": [],
+  "thinking_depth": "high",
+  "artifact_root": "员工产物/test-planner",
+  "score_threshold": 85,
+  "max_iterations": 4,
+  "token_budget": 5000000,
+  "max_tool_rounds": 35,
+  "review_tool_rounds": 12,
+  "prompt": "@prompt.md",
+  "review_criteria": "@review.md"
+}
