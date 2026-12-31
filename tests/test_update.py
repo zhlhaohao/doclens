@@ -9,6 +9,7 @@
 import asyncio
 import json
 import io
+import os
 import time
 from pathlib import Path
 
@@ -230,6 +231,34 @@ def test_same_install_uv_venv_forms(monkeypatch):
     # 发行版 agent（sys.executable=base）看 dev-venv 实例：False（开发版不被误杀）
     monkeypatch.setattr(sys, "executable", base)
     assert ua._same_install(base, cmd, venv) is False
+
+
+def test_discover_finds_linux_bin_entrypoint(monkeypatch):
+    """2026-12-30 腾讯云 Linux 真机：GUI 经 `<venv>/bin/doclens gui` 启动，而
+    _GUI_MARKERS 只有 scripts\doclens / doclens.exe / -m doclens——Linux 的
+    `bin/doclens` 一个都匹配不上，结果 discover 只发现 mcp、发现不了 GUI。"""
+    import sys
+    me = sys.executable
+    bin_dir = os.path.dirname(me)
+    procs = [
+        {"pid": 101, "ppid": 1, "name": "python", "exe": me,
+         "cmdline": [me, bin_dir + "/bin/doclens", "gui", "--port", "7060"]},
+        {"pid": 102, "ppid": 101, "name": "python", "exe": me,
+         "cmdline": [me, "-m", "doclens.arxiv"]},
+    ]
+
+    class _FakePsutil:
+        NoSuchProcess = type("NoSuchProcess", (Exception,), {})
+        AccessDenied = type("AccessDenied", (Exception,), {})
+
+        @staticmethod
+        def process_iter(attrs=None):
+            for p in procs:
+                yield type("P", (), {"info": p, "pid": p["pid"]})()
+
+    monkeypatch.setitem(sys.modules, "psutil", _FakePsutil)
+    out = {i["pid"]: i["kind"] for i in ua.discover_instances()}
+    assert out == {101: "gui", 102: "mcp"}, "bin/doclens 形态必须发现为 gui，mcp 仍是 mcp"
 
 
 def test_discover_filters_by_interpreter_and_kind(monkeypatch):

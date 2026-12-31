@@ -205,3 +205,13 @@ dev47→dev48 升级成功，8000 实例正确回到 dev48。但用户另一个�
 - **端口递增感知**：relaunch 后 `_probe_actual_ports()` 扫「原端口 +1..+20」找有 `/api/health` 应答的端口写回状态文件；前端 overlay 旧端口持续失败 >10s 后 `_findMovedInstance()` 扫邻近端口，找到 version 匹配 target 的实例则跳过去。
 
 **Linux 首次真机**：pip 安装本身成功（`pip_target_flags` / `pip_writable` / `--no-cache-dir` 都正常），此前 §7 的 Linux 分流推演成立；真正没料到的是 **uv venv 的 exe 路径**——它和 Windows venv trampoline 是同一类坑的两种表现（psutil exe 与 sys.executable 在 venv 下永远可能不同），判据必须用 cmdline[0]。
+
+### 19. 腾讯云 Linux 第二次：`_GUI_MARKERS` 不认 `<venv>/bin/doclens`（2026-12-30）
+
+dev56（含 §18 的 cmdline[0] 修复）升到 dev59：日志 `discovered 1 process(es): 476278:mcp`——**MCP 被发现了，GUI 没有**。老实例仍占 7060，新实例跳 7061。
+
+根因：GUI 的 cmdline 是 `/home/lianghao/.venvs/doclens-py313/bin/python /home/lianghao/.venvs/doclens-py313/bin/doclens gui --port 7060 -C /home/lianghao/base`——entry point 路径是 Linux 的 `<venv>/bin/doclens`，而 `_GUI_MARKERS` 只有 `("-m doclens", "doclens.exe", "scripts\doclens", "scripts/doclens")`，四个一个都匹配不上。MCP 是 `-m doclens.arxiv` 含 `-m doclens`，所以反而被发现了。
+
+修正：`_GUI_MARKERS` 加 `"/bin/doclens"`，并在 `discover` 分类里加 `low.replace("\\", "/")` 后含 `/bin/doclens` 的兜底分支。
+
+**教训（第三次同构错误）**：实例发现的判据一直在「路径字符串 marker」上栽跟头——Windows 的 `Scripts\doclens.exe`、venv trampoline 的 `exe`、uv venv 的 `bin/doclens` 三种形态各不相同。正确分层是：**解释器身份用 cmdline[0] 的 realpath（与 sys.executable 比较），进程角色用「是否为 doclens CLI 入口」判定**——入口有两种形态（`-m doclens` 模块式、脚本路径式），脚本路径式应认「basename 是 `doclens` 或 `doclens.exe`」而非完整目录前缀，这样 `Scripts/doclens`（无扩展名，§10 那次）、`bin/doclens`、`Scripts\doclens.exe` 三类都覆盖。

@@ -87,7 +87,7 @@ def acquire_lock(path: Path):
 # 实例发现
 # ---------------------------------------------------------------------------
 
-_GUI_MARKERS = ("-m doclens", "doclens.exe", "scripts\\doclens", "scripts/doclens")
+_GUI_MARKERS = ("-m doclens", "doclens.exe", "scripts\\doclens", "scripts/doclens", "/bin/doclens")
 _MCP_MARKERS = ("-m doclens.",)
 _LAUNCHER_NAMES = ("doclens.exe",)
 
@@ -106,6 +106,20 @@ def _installed_site() -> str | None:
         return os.path.normcase(str(distribution("doclens").locate_file("")))
     except Exception:  # noqa: BLE001
         return None
+
+
+def _has_doclens_entrypoint(argv: list[str]) -> bool:
+    """argv 里是否有 doclens 的 CLI 脚本入口（按 basename 判，不限目录/后缀大小写）。
+
+    覆盖 ``Scripts/doclens``（无扩展名）、``Scripts\\doclens.exe``、``<venv>/bin/doclens``
+    ——不用目录 marker（``scripts`` 在 Windows 是目录、Linux 是 ``bin``）。不会误伤
+    ``python tmp/fig.py`` 或 ``-m doclens.arxiv``（已在 MCP 分支拦截）。
+    """
+    for a in argv[1:]:
+        name = os.path.basename(a).lower()
+        if name in ("doclens", "doclens.exe"):
+            return True
+    return False
 
 
 def _same_install(exe: str | None, cmdline: str = "", argv0: str = "") -> bool:
@@ -163,7 +177,10 @@ def discover_instances() -> list[dict]:
                 kind = "launcher"
             elif any(m in low for m in _MCP_MARKERS):
                 kind = "mcp"
-            elif any(m in low for m in _GUI_MARKERS):
+            elif any(m in low for m in _GUI_MARKERS) or _has_doclens_entrypoint(argv):
+                # _has_doclens_entrypoint：按参数 basename 判 doclens CLI 入口，不认
+                # 目录前缀——Scripts/doclens（无扩展名）、Scripts\doclens.exe、
+                # <venv>/bin/doclens 三类都覆盖（§19 教训：别再靠目录 marker）
                 kind = "gui"
             else:
                 # 同解释器但不是 doclens 进程（如员工跑的 python tmp/fig.py）——不动
