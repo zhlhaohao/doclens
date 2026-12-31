@@ -18,6 +18,7 @@ description: 把用户的任务交给数字员工完成的总入口。判断任�
 | 把写前材料写成论文、多员工协作写论文 | `references/paper-writing.md` |
 | 查资料做调研、竞品分析、事实核查、周期简报 | `references/research-report.md` |
 | 生成周报 / 本周工作总结 | `references/weekly-report.md` |
+| 从需求 / PRD 做一个产品、软件开发全流程（任务 → 架构 → 实现 → 评审）、按 runbook 推进 MVP | `../startup-mvp/SKILL.md`（技能在 `skills/startup-mvp/`，**先 `load_skill("startup-mvp")`**，它的 `references/pipeline.md` 是流水线细节） |
 | **点名工蜂**（「让工蜂…」「派工蜂…」「工蜂们…」） | 无附件——按本文件的通用纪律，**直接派工蜂**（见第二步） |
 | 其他（代码审查修复、新媒体内容包…） | 无附件——按本文件的通用纪律，`list_employees` 看描述选人 |
 
