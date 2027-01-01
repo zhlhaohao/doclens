@@ -10,6 +10,7 @@ import "../src/components/input-box";
 import { resetStore, setDesktopViewport } from "./test-utils";
 import { store, actions } from "../src/state/store";
 import type { ChatView } from "../src/views/chat-view";
+import type { AppState } from "../src/state/types";
 
 /**
  * 对话流程集成测试（AP-12：SSE 回合域动刀前的安全网）。
@@ -527,16 +528,27 @@ describe("<chat-view> 对话流程集成（AP-12 安全网）", () => {
     installFetch({ chatFail: true });
     const el = await fixture(html`<chat-view></chat-view>`) as ChatView;
     await el.updateComplete;
+    // 带图发送要过视觉门（store.status.llm_vision）——fixture 内没有 app.ts 的 status 加载链，
+    // 直接种入，否则 submit 入口就被拦下、走不到流
+    actions.setStatus({ model_name: "m", llm_vision: true } as unknown as AppState["status"]);
 
     const img = { data: "AAAA", media_type: "image/png" };
     await (el as any)._submit(new CustomEvent("submit", {
       detail: { value: "别丢我", images: [img] },
     }));
+    await new Promise((r) => setTimeout(r, 30));
     await el.updateComplete;
 
     expect(store.getState().chat.streaming).toBe(false);
     expect((el as any).draft).toBe("别丢我");
     expect((el as any)._pendingImages).toEqual([img]);
+    // 必须有用户可见的失败提示——lastError 会被随后的 loadSession 重载清掉，
+    // 仅靠 chat-stream 错误条用户得不到任何反馈。
+    // 注意：建会话成功后 initial→focus 整体重渲染，toast-stack 是新实例，
+    // 所以查 submit 之后的那个实例（toast 时长 8s，此刻仍在）
+    const stack = el.shadowRoot?.querySelector("toast-stack") as any;
+    expect(stack._toasts.some((t: { message: string }) =>
+      t.message.includes("发送失败") && t.message.includes("草稿已保留"))).toBe(true);
   });
 
   it("⑭ 失败回填不覆盖用户等待期间另起的新草稿", async () => {

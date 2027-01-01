@@ -780,6 +780,7 @@ export class ChatView extends LitElement {
             </input-box>
           </div>
         </div>
+        <toast-stack></toast-stack>
         ${this._dialogs.skill()}
         ${this._dialogs.visionGate()}
         ${this._dialogs.fallbackReminder()}

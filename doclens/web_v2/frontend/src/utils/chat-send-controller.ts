@@ -347,6 +347,9 @@ export class ChatSendController implements ReactiveController {
             lastError: sanitized.message,
             lastErrorDetail: sanitized.technicalDetail,
           });
+          // 下面 loadSession 重载会清掉 lastError（chat-stream 的错误条随之消失），
+          // 用户得不到任何反馈——必须用 toast 显式提示，时长给足让用户看清
+          this.opts.pushToast(`发送失败：${sanitized.message}，草稿已保留`, "error", 8000);
           // 流没起来（连接拒绝 / 立即出错）→ 草稿回填输入框，不丢用户输入
           if (!draftCleared) this._restoreDraft(message, images);
         }
