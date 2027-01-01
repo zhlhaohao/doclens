@@ -191,6 +191,7 @@ export class ChatView extends LitElement {
       this.draft = value;
       this._pendingImages = images;
     },
+    getDraft: () => ({ value: this.draft, images: this._pendingImages }),
     onUsageChange: (u) => { this._sessionUsage = u; },
     onVisionGateChange: () => this.requestUpdate(),
     onFallbackReminderChange: () => this.requestUpdate(),

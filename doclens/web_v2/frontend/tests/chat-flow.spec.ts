@@ -33,6 +33,8 @@ interface MockOpts {
   hang?: boolean;
   /** /api/status 的 model_name（激活预设名）；undefined = 返回空对象。 */
   statusModel?: string;
+  /** /api/chat 直接网络失败（fetch reject，模拟后端未启动/断网）。 */
+  chatFail?: boolean;
 }
 
 function sseBody(events: Array<[string, string]>): ReadableStream<Uint8Array> {
@@ -101,6 +103,7 @@ function installFetch(opts: MockOpts) {
       return jsonRes(opts.statusModel ? { model_name: opts.statusModel } : {});
     }
     if (u === "/api/chat") {
+      if (opts.chatFail) throw new TypeError("Failed to fetch");
       if (opts.hang) {
         // 保持流打开（测试手动 close/error）——测停止与切走的竞态
         const ctl = controllableSseBody(opts.events ?? []);
@@ -502,5 +505,52 @@ describe("<chat-view> 对话流程集成（AP-12 安全网）", () => {
     await el.updateComplete;
     expect((el as any)._fallbackReminderOpen).toBe(true);
     expect((el as any).draft).toBe("第二问");
+  });
+
+  it("⑫ 流启动后草稿才清空：流正常完成 → 输入框已清空", async () => {
+    installFetch({
+      events: [["token", JSON.stringify({ text: "好" })], ["done", "{}"]],
+    });
+    const el = await fixture(html`<chat-view></chat-view>`) as ChatView;
+    await el.updateComplete;
+
+    await submit(el, "请回答");
+    await new Promise((r) => setTimeout(r, 50));
+    await el.updateComplete;
+
+    expect(store.getState().chat.streaming).toBe(false);
+    expect((el as any).draft).toBe("");
+    expect((el as any)._pendingImages).toEqual([]);
+  });
+
+  it("⑬ 发送失败（/api/chat 网络异常）→ 草稿与图片回填输入框，不丢输入", async () => {
+    installFetch({ chatFail: true });
+    const el = await fixture(html`<chat-view></chat-view>`) as ChatView;
+    await el.updateComplete;
+
+    const img = { data: "AAAA", media_type: "image/png" };
+    await (el as any)._submit(new CustomEvent("submit", {
+      detail: { value: "别丢我", images: [img] },
+    }));
+    await el.updateComplete;
+
+    expect(store.getState().chat.streaming).toBe(false);
+    expect((el as any).draft).toBe("别丢我");
+    expect((el as any)._pendingImages).toEqual([img]);
+  });
+
+  it("⑭ 失败回填不覆盖用户等待期间另起的新草稿", async () => {
+    installFetch({ chatFail: true });
+    const el = await fixture(html`<chat-view></chat-view>`) as ChatView;
+    await el.updateComplete;
+
+    void (el as any)._submit(new CustomEvent("submit", { detail: { value: "旧问题" } }));
+    await new Promise((r) => setTimeout(r, 10));
+    // 用户在失败前已经重新输入
+    (el as any).draft = "新草稿";
+    await new Promise((r) => setTimeout(r, 30));
+    await el.updateComplete;
+
+    expect((el as any).draft).toBe("新草稿");
   });
 });

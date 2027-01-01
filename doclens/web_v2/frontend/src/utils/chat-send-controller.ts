@@ -45,6 +45,8 @@ export interface ChatSendOptions {
   finalizeAutoCompactDialog: () => void;
   onEnsureSessionUi: () => void;
   onDraftChange: (value: string, images: { data: string; media_type: string }[]) => void;
+  /** 读当前草稿（回填前判断用户是否已另起新草稿、清空前确认未被改动） */
+  getDraft: () => { value: string; images: { data: string; media_type: string }[] };
   onUsageChange: (u: SessionUsageState | null) => void;
   onVisionGateChange: (open: boolean) => void;
   onFallbackReminderChange: (open: boolean) => void;
@@ -85,17 +87,17 @@ export class ChatSendController implements ReactiveController {
     const question = draft.trim();
     if (!question) return;
     const message = `/${name} ${question}`;
-    this.opts.onDraftChange("", []);
-    if (this.optsResetModeIsInitial()) {
-      await this.ensureSession(`${name} · ${question.slice(0, 30)}`, message, "skill");
+    if (store.getState().chat.state === "initial") {
+      try {
+        await this.ensureSession(`${name} · ${question.slice(0, 30)}`, message, "skill");
+      } catch {
+        this.opts.pushToast("会话创建失败，草稿已保留，请重试", "error", 4000);
+        return;
+      }
       await this.sendMessage(message, true);
       return;
     }
     await this.sendMessage(message);
-  }
-
-  private optsResetModeIsInitial(): boolean {
-    return store.getState().chat.state === "initial";
   }
 
   /** 提交：视觉门 → 斜杠技能校验 → 兜底切换提醒 → 建会话/发送；失败恢复草稿不丢输入。 */
@@ -120,8 +122,6 @@ export class ChatSendController implements ReactiveController {
       );
       return;
     }
-    this.opts.onDraftChange("", []);
-
     if (this.lastSwitch && !skipReminder) {
       if (await this._baseModelUnchanged()) {
         this.opts.onDraftChange(value, images ?? []);
@@ -139,7 +139,6 @@ export class ChatSendController implements ReactiveController {
       try {
         await this.ensureSession(value, value, undefined, images);
       } catch {
-        this.opts.onDraftChange(value, images ?? []);
         this.opts.pushToast("会话创建失败，草稿已保留，请重试", "error", 4000);
         return;
       }
@@ -147,6 +146,19 @@ export class ChatSendController implements ReactiveController {
       return;
     }
     await this.sendMessage(value, false, images);
+  }
+
+  /** 发送链路失败（建会话 / 流异常非超时）时回填草稿：文字与图片都回到输入框。
+   *  仅当输入框仍是空的才回填——用户在等待期间已另起新草稿时不覆盖。 */
+  private _restoreDraft(value: string, images?: { data: string; media_type: string }[]): void {
+    const cur = this.opts.getDraft();
+    if (cur.value.trim() || cur.images.length) return;
+    this.opts.onDraftChange(value, images ?? []);
+  }
+
+  /** 流真正启动（首个事件到达 / 正常收尾）后才清空输入框。 */
+  private _clearDraftIfSent(value: string): void {
+    if (this.opts.getDraft().value === value) this.opts.onDraftChange("", []);
   }
 
   async onReminderProceed(): Promise<void> {
@@ -241,11 +253,17 @@ export class ChatSendController implements ReactiveController {
       this.opts.onLastSwitchChange(sw);
     };
 
+    let draftCleared = false;
+    const clearDraft = () => {
+      if (!draftCleared) { draftCleared = true; this._clearDraftIfSent(message); }
+    };
+
     try {
       for await (const ev of chatStream(
         { message, session_id: sessionId, images },
         this.abortController.signal,
       )) {
+        clearDraft();
         if (!stillOwn()) continue;
         if (ev.type === "error") {
           const sanitized = sanitizeUpstreamError(ev.detail ?? "");
@@ -306,6 +324,7 @@ export class ChatSendController implements ReactiveController {
         commitMessages(finalizeInterruptedMessages(messages));
         this.opts.finalizeAutoCompactDialog();
       }
+      clearDraft();
       void this.opts.reloadHistory();
     } catch (err) {
       if (this._isAbortError(err)) {
@@ -313,12 +332,14 @@ export class ChatSendController implements ReactiveController {
           commitMessages(finalizeInterruptedMessages(messages));
           void this.opts.reloadHistory();
         }
+        clearDraft();
       } else {
         const idleTimeout = err instanceof StreamIdleTimeoutError;
         const cur = store.getState().chat.currentSession;
         if (stillOwn()) commitMessages(finalizeInterruptedMessages(messages));
         if (idleTimeout) {
           actions.setChatState({ lastError: null, lastErrorDetail: null });
+          clearDraft();
         } else {
           actions.setError(`对话失败: ${(err as Error).message}`);
           const sanitized = sanitizeUpstreamError((err as Error).message ?? "");
@@ -326,6 +347,8 @@ export class ChatSendController implements ReactiveController {
             lastError: sanitized.message,
             lastErrorDetail: sanitized.technicalDetail,
           });
+          // 流没起来（连接拒绝 / 立即出错）→ 草稿回填输入框，不丢用户输入
+          if (!draftCleared) this._restoreDraft(message, images);
         }
         if (cur && cur.id === sessionId) {
           if (idleTimeout) await this.opts.recoverSession(cur, true);
