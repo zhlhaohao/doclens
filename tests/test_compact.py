@@ -884,3 +884,134 @@ class TestVerbatimSkeleton:
         assert paths[-1] in content                     # 最新保住
         assert "文件路径超预算被省略" in content
         assert READLIST_TOKEN_BUDGET == 2_000
+
+
+# === 2027-01-01 历史原文回查：transcript 路径确定性累积 ===
+
+
+class TestTranscriptLookup:
+    """压缩产物末尾「历史原文回查」节：路径由代码写入、跨压缩累积。
+
+    缺口背景：骨架只含问答原文、不含工具调用 input/output；续接方要取
+    某轮工具调用细节只能回查 transcript jsonl——但此前（a）没人告诉它
+    可以回查，（b）多级压缩时更早的 transcript 路径随摘要被再次概括
+    而丢失。
+    """
+
+    def test_first_compaction_lists_own_transcript(self, tmp_path):
+        """首次压缩：摘要末尾追加回查节，列出本次 transcript 路径。"""
+        from planify.context.compact import (
+            TRANSCRIPT_LOOKUP_HEADER, TRANSCRIPT_LOOKUP_HINT, auto_compact,
+        )
+
+        out = auto_compact(
+            [{"role": "user", "content": "问题"}], _FakeProvider(), tmp_path / "t1"
+        )
+        content = out[0]["content"]
+        assert content.startswith("[Compressed. Transcript: ")
+        assert "对话摘要" in content                           # LLM 摘要正文仍在
+        assert TRANSCRIPT_LOOKUP_HEADER in content
+        assert TRANSCRIPT_LOOKUP_HINT in content               # 告诉续接方怎么用
+        transcript = next((tmp_path / "t1").glob("transcript_*.jsonl"))
+        assert f"- {transcript}" in content                   # 路径逐字
+        assert content.index("对话摘要") < content.index(TRANSCRIPT_LOOKUP_HEADER)
+        # 回查节在摘要正文之后，不夹在中间
+
+    def test_second_compaction_accumulates_prior_paths(self, tmp_path):
+        """二次压缩：更早的 transcript 路径逐字继承（早→晚），不随摘要丢失。"""
+        from planify.context.compact import (
+            TRANSCRIPT_LOOKUP_HEADER, _prior_lookup_paths, auto_compact,
+        )
+
+        out1 = auto_compact(
+            [{"role": "user", "content": "早期问题"}], _FakeProvider(), tmp_path / "t1"
+        )
+        t1 = next((tmp_path / "t1").glob("transcript_*.jsonl"))
+        second = [
+            *out1,
+            {"role": "user", "content": "后续问题"},
+            {"role": "assistant", "content": [{"type": "text", "text": "后续回答"}]},
+        ]
+        out2 = auto_compact(second, _FakeProvider(), tmp_path / "t2")
+        t2 = next((tmp_path / "t2").glob("transcript_*.jsonl"))
+
+        content = out2[0]["content"]
+        assert f"- {t1}" in content                           # 一级路径保住
+        assert f"- {t2}" in content                           # 二级路径在
+        assert content.index(f"- {t1}") < content.index(f"- {t2}")  # 时间序
+        assert content.count(TRANSCRIPT_LOOKUP_HEADER) == 1   # 不嵌套重复
+        # 三级：路径继续累积
+        out3 = auto_compact(
+            [*out2, {"role": "user", "content": "第三问"}], _FakeProvider(), tmp_path / "t3"
+        )
+        t3 = next((tmp_path / "t3").glob("transcript_*.jsonl"))
+        c3 = out3[0]["content"]
+        assert f"- {t1}" in c3 and f"- {t2}" in c3 and f"- {t3}" in c3
+
+    def test_prior_paths_only_from_lookup_sources(self):
+        """_prior_lookup_paths 只认两处来源：开头标记 + 回查节 ``- `` 行；
+        摘要正文里随口提到的路径 / 非字符串 content 不收。"""
+        from planify.context.compact import (
+            TRANSCRIPT_LOOKUP_HEADER, _prior_lookup_paths,
+        )
+
+        msgs = [
+            {"role": "user", "content": "随便聊聊 /not/a/transcript.jsonl 这个文件"},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "x", "content": "[Compressed. Transcript: no]"},
+            ]},
+            {"role": "user", "content": (
+                "[Compressed. Transcript: /p/t1.jsonl]\n摘要\n\n"
+                f"{TRANSCRIPT_LOOKUP_HEADER}\n提示\n\n- /p/t0.jsonl\n- /p/t1.jsonl\n"
+                "## 其它节\n- /p/bogus.md"
+            )},
+            {"role": "user", "content": "[Compressed. Transcript: /p/t1.jsonl]\n重复"},
+        ]
+        assert _prior_lookup_paths(msgs) == ["/p/t1.jsonl", "/p/t0.jsonl"]
+
+    def test_lookup_paths_dedup_across_sources(self, tmp_path):
+        """同一路径既在开头标记又在回查节 → 只列一次。"""
+        from planify.context.compact import append_transcript_lookup
+
+        out = append_transcript_lookup("摘要", ["/a.jsonl", "/a.jsonl", "/b.jsonl"])
+        assert out.count("- /a.jsonl") == 1
+        assert out.index("- /a.jsonl") < out.index("- /b.jsonl")
+
+    def test_lookup_section_absent_without_paths(self):
+        """无路径（理论上不会发生）→ 退化为纯摘要，不出空节。"""
+        from planify.context.compact import (
+            TRANSCRIPT_LOOKUP_HEADER, append_transcript_lookup,
+        )
+
+        assert append_transcript_lookup("摘要", []) == "摘要"
+        assert TRANSCRIPT_LOOKUP_HEADER not in append_transcript_lookup("摘要", [])
+
+    def test_summary_prompt_forbids_llm_copying_paths(self):
+        """摘要 LLM 不抄路径、不另起回查节（路径由代码写，避免双写漂移）。"""
+        from planify.context.compact import _SUMMARY_SYSTEM
+
+        assert "历史原文回查" in _SUMMARY_SYSTEM
+        assert "不要抄录路径" in _SUMMARY_SYSTEM
+
+    def test_async_compact_also_accumulates(self, tmp_path):
+        """aauto_compact（手动压缩 API / 流式回合末走这条）行为与同步版一致。"""
+        import asyncio
+
+        from planify.context.compact import auto_compact, aauto_compact
+
+        class _AsyncProvider(_FakeProvider):
+            async def achat(self, messages, system, tools, max_tokens=8000,
+                            tracer=None, thinking_depth=None):
+                return self.chat(messages, system, tools, max_tokens, tracer, thinking_depth)
+
+        out1 = auto_compact(
+            [{"role": "user", "content": "早期问题"}], _FakeProvider(), tmp_path / "t1"
+        )
+        t1 = next((tmp_path / "t1").glob("transcript_*.jsonl"))
+        out2 = asyncio.run(aauto_compact(
+            [*out1, {"role": "user", "content": "后续问题"}],
+            _AsyncProvider(), tmp_path / "t2",
+        ))
+        t2 = next((tmp_path / "t2").glob("transcript_*.jsonl"))
+        assert f"- {t1}" in out2[0]["content"]
+        assert f"- {t2}" in out2[0]["content"]

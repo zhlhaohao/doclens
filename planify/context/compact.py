@@ -233,7 +233,26 @@ _SUMMARY_SYSTEM = (
     "7. 最近工作详情：转录**末尾**若干轮的逐轮记录（做了什么、看到了"
     "什么结果、下一步是什么）——本节最重要，宁长勿短\n"
     "注意：用户问题与回答的原文已另行逐字保留（骨架），摘要中不要"
-    "大段复述原话，概括要点即可。"
+    "大段复述原话，概括要点即可。转录中出现的「[Compressed. Transcript: "
+    "…]」路径与「历史原文回查」清单由系统另行逐字保留到摘要末尾，"
+    "你不要抄录路径、也不要另起「历史原文回查」节。"
+)
+
+# 压缩回查指引（2027-01-01）：压缩产物 = 摘要对 + 骨架对，二者都不含
+# 工具调用的完整 input/output——续接方若需要某轮工具调用细节，唯一的
+# 真相源是压缩前落盘的 transcript jsonl。本指引由代码**确定性**追加到
+# 摘要正文末尾（不靠摘要 LLM 复述路径——转写必丢精度），内容两部分：
+# - 本次压缩的 transcript 路径（摘要对开头 [Compressed. Transcript: ...]
+#   标记里的那个）；
+# - 历史累积：上一级压缩产物里的「历史原文回查」节原文（多级压缩时
+#   路径逐级继承，不再随摘要被再次概括而丢失）。
+# 骨架与 transcript 的分工：骨架 = 问答原文（可直接引用）；transcript =
+# 工具调用原文（需按路径回查）。
+TRANSCRIPT_LOOKUP_HEADER = "## 历史原文回查（压缩前完整转录，含每次工具调用的 input 与 output）"
+TRANSCRIPT_LOOKUP_HINT = (
+    "需要某轮工具调用的完整细节时，直接用 grep / python 按行检索下列文件"
+    "（每行一条 JSON 消息，tool_use 块含 id/name/input，tool_result 块含"
+    "tool_use_id/content），不要凭摘要猜测。文件按压缩时间序，越早越靠前。"
 )
 
 # 摘要输出上限下限（2026-09-18 起随配置放大：实际取
@@ -844,16 +863,76 @@ def _prepare_compaction(
     return path, summary_request_messages, _SUMMARY_SYSTEM
 
 
-def _compacted_messages(path: Path, summary: str) -> list:
+def _compacted_messages(path: Path, summary: str, prior_paths: list | None = None) -> list:
     """摘要 → 压缩后的替换消息（同步/异步版共用）。
 
     ADR-0040：摘要对 + 骨架对（骨架见 _render_skeleton；空骨架退化为
     纯摘要对，行为与旧版一致）。
+    2027-01-01：摘要正文末尾由代码追加「历史原文回查」节（历史累积路径 +
+    本次 transcript 路径），续接方据此回查工具调用原文——见
+    TRANSCRIPT_LOOKUP_HEADER 注释。prior_paths 缺省时只列本次路径
+    （兼容旧调用方 / 测试直调）。
     """
     return [
-        {"role": "user", "content": f"[Compressed. Transcript: {path}]\n{summary}"},
+        {
+            "role": "user",
+            "content": f"[Compressed. Transcript: {path}]\n"
+                       f"{append_transcript_lookup(summary, [*(prior_paths or []), path])}",
+        },
         {"role": "assistant", "content": "Understood. Continuing with summary context."},
     ]
+
+
+def _prior_lookup_paths(messages: list) -> list[str]:
+    """从待压缩的历史里提取更早压缩留下的 transcript 路径。
+
+    两个来源，按出现序去重：
+    - 摘要对开头的 ``[Compressed. Transcript: <path>]`` 标记；
+    - 摘要正文「历史原文回查」节里的 ``- <path>`` 行。
+    历史里没有（首次压缩）→ 空列表。
+    """
+    paths: list[str] = []
+
+    def _add(p: str) -> None:
+        p = p.strip()
+        if p and p not in paths:
+            paths.append(p)
+
+    for m in messages:
+        c = m.get("content")
+        if not isinstance(c, str):
+            continue
+        first, _, _ = c.partition("\n")
+        if first.startswith("[Compressed. Transcript:"):
+            _add(first[len("[Compressed. Transcript:"):].rstrip("]"))
+        if TRANSCRIPT_LOOKUP_HEADER in c:
+            tail = c.split(TRANSCRIPT_LOOKUP_HEADER, 1)[1]
+            for line in tail.splitlines():
+                # 回查节到下一个 `## ` 标题为止——摘要正文里别的节
+                # 可能也有 `- ` 列表行，不能误收
+                if line.startswith("## "):
+                    break
+                if line.startswith("- "):
+                    _add(line[2:])
+    return paths
+
+
+def append_transcript_lookup(summary: str, paths: list) -> str:
+    """摘要正文 + 「历史原文回查」节（路径按时间序，早→晚，去重）。
+
+    路径由代码确定性写入，不经摘要 LLM 转写。摘要为空时仍输出本节
+    （路径信息本身就有价值）。
+    """
+    ordered: list[str] = []
+    for p in paths:
+        s = str(p)
+        if s not in ordered:
+            ordered.append(s)
+    if not ordered:
+        return summary
+    lines = [summary.rstrip(), "", TRANSCRIPT_LOOKUP_HEADER, TRANSCRIPT_LOOKUP_HINT, ""]
+    lines.extend(f"- {p}" for p in ordered)
+    return "\n".join(lines)
 
 
 def auto_compact(
@@ -902,7 +981,7 @@ def auto_compact(
 
     summary = _extract_summary(response)
     skeleton = _render_skeleton(*_extract_skeleton_facts(messages))
-    return _compacted_messages(path, summary) + skeleton
+    return _compacted_messages(path, summary, _prior_lookup_paths(messages)) + skeleton
 
 
 async def aauto_compact(
@@ -936,7 +1015,7 @@ async def aauto_compact(
 
     summary = _extract_summary(response)
     skeleton = _render_skeleton(*_extract_skeleton_facts(messages))
-    return _compacted_messages(path, summary) + skeleton
+    return _compacted_messages(path, summary, _prior_lookup_paths(messages)) + skeleton
 
 
 def _extract_summary(response) -> str:
