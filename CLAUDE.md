@@ -48,6 +48,7 @@ python -m playwright install chromium --only-shell   # webfetch 二级降级需�
 ├── docs/                         # 项目文档：adr/（ADR-00xx）、db_schema.md、doclens-config-parameters.md、memory-how-it-works.md、jsbridge/、claude-code-skill-frontmatter.md
 ├── scripts/                      # 仓库级维护脚本（trace_hit_rate.py / deploy-site.sh / site-map.py）；**不入库**（2026-12-23 起 `.gitignore`，仅本机）
 ├── tools/                        # 外置小工具（pst-extract）
+├── employee_presets/             # 数字员工预置**主源**（29 个目录，每个 = employee.json + prompt.md + review.md + skills/）：**在仓库根不在 doclens/ 下**，**不随包分发**（ADR-0141）；运行时唯一来源是全局数据目录 `~/.doclens/employee_presets/`（开发 `~/.cortex/`）——**改预置三步同步见下「预置同步纪律」**
 ├── test_work_dir/                # demo 数据（供测试用，不是 GUI 知识库）；**不入库**（2026-12-23 起 `.gitignore`，历史提交可回溯）
 ├── build/ · dist/                # 构建/打包产物（生成物，勿手改）
 ├── .github/workflows/            # CI：ubuntu.yml（测试）/ release.yml（发版）
@@ -123,8 +124,7 @@ doclens/                          # 业务宿主：分层见「模块边界」
 │   ├── frontend/                 # Lit + Vite 源码（见下文「前端」）
 │   └── static/                   # Vite 构建产物
 ├── tui/                          # 终端界面（Textual）：app.py · commands.py · command_registry.py · theme.py · renderers/ · widgets/——**已过时不再维护**；其中搜索与对话功能已过时不再维护
-├── skills/                       # 内置技能源（21 个：anti-patterns / ask-files / caveman / code-explain / deep-read / ego-remote / employee-orchestrator / gen-readme / ignore_rules / knowledge_base / megacave / memory-audit / open-window / paper-writing-pipeline / plan / rag-bench / release / repo-wiki / slides-gen / ultracave / wiki-maintain）——**无 book-to-skill 目录**（已由 deep-read 取代）
-├── employee_presets/             # 数字员工预置母本（29 个目录，**不随包分发**，ADR-0141）：运行时唯一来源是全局数据目录 `~/.doclens/employee_presets/`（开发 `~/.cortex/`）；技能只从预置 `skills/` 加载，`employee_skills/` 已废弃
+├── skills/                       # 内置技能源（21 个：anti-patterns / ask-files / caveman / code-explain / deep-read / ego-remote / employee-orchestrator / gen-readme / ignore_rules / knowledge_base / megacave / memory-audit / open-window / paper-writing-pipeline / plan / rag-bench / release / repo-wiki / slides-gen / startup-mvp / ultracave / wiki-maintain）——**无 book-to-skill 目录**（已由 deep-read 取代）
 ├── arxiv/ · jimeng/ · mailer/ · vendor_pdf2zh/   # MCP 服务与内置第三方（arXiv 下载 / 即梦生图 / SMTP 发信 / PDF 翻译）
 ├── config.py · cortex_cli.py · __main__.py · runtime_info.py · worker_lifecycle.py   # cortex_cli 的离线子命令（`search` / `read_document` / `ai` / `index`）**均已过时不再维护**，只有 `gui` 仍在用
 ├── index_manager.py · index_probe.py · file_watcher.py · event_bus.py · events.py · search_targets.py · formatting.py
@@ -205,6 +205,32 @@ ADR 全文在 `docs/adr/`（`ADR-00xx`）。按包分组，编号后括号内为
 ## Skill 维护
 
 改 `doclens/skills/` 下任意技能后立即同步全局：`cp -r doclens/skills/<技能名> ~/.cortex/skills/`（SkillLoader 从全局读，改源文件不自动生效）。同步后下一轮对话自动生效（惰性热重载，无需重启）。
+
+## 预置同步纪律（数字员工预置，ADR-0141）
+
+**预置有三处，改动必须三步同步**（主源唯一，其余是运行时数据目录）：
+
+| 位置 | 角色 |
+|---|---|
+| `1125-1/employee_presets/`（**仓库根**） | **主源**——git 跟踪，diff / 评审 / CI 都看它 |
+| `~/.doclens/employee_presets/` | 发行版运行时唯一来源（`employees_store.presets_dir()`） |
+| `~/.cortex/employee_presets/` | 开发版运行时唯一来源 |
+
+**改预置的正确顺序**：
+```bash
+# 1. 改主源（仓库根 employee_presets/<预置名>/…）
+# 2. 同步发行版运行时
+cp -r employee_presets/<预置名> ~/.doclens/employee_presets/
+# 3. 同步开发版运行时
+cp -r employee_presets/<预置名> ~/.cortex/employee_presets/
+```
+
+**只改主源不同步运行时 = 改动不生效**（设置页「新增员工」读的是运行时数据目录，不是仓库）；**只改运行时不同步主源 = 改动不留痕**（会被下次同步覆盖，且 git 里看不到）。
+
+- 预置**不随 pip 包分发**（`package-data` 不含 `employee_presets/**`），用户需自行拷贝到数据目录——`startup-mvp` 技能里写明了拷贝方法与「员工缺失时报缺口」的纪律
+- 预置自带 `skills/`（工作技能 + 评审技能），**随预置自包含加载**；`~/.doclens/employee_skills/` 已废弃（ADR-0141）
+- `agency-agents/doclens-presets/` 副本**已删除**——不再维护第三份（历史上漂移过 62 处）
+- 转换新预置用 `~/.doclens/skills/agency-to-employee` 技能：输出直接落在主源 `1125-1/employee_presets/`，再按上面 2、3 步同步
 
 ## 前端 · 构建为交付标准
 
