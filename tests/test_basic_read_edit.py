@@ -128,10 +128,46 @@ def test_read_big_md_returns_outline(workdir):
 
 
 def test_read_big_md_with_limit_reads_body(workdir):
-    """显式 limit 是模型自己开的窗，不触发摘要，走原逻辑。"""
+    """带 offset/limit 的大 md：正文照常返回，且无 session_id 时每次都在前面附标题树（对齐代码骨架约定）。"""
     _write_big_md(workdir)
     out = run_read("big.md", workdir, limit=3)
-    assert out == "1\t# Title\n2\t\n3\t## Section A"
+    assert out.startswith("[Markdown 结构摘要] big.md")
+    assert "## Section A" in out and "word word" not in out   # 摘要只有标题，无正文
+    assert out.endswith("--- 以下为本次读取内容（L1–3）---\n1\t# Title\n2\t\n3\t## Section A")
+
+
+def test_read_big_md_session_first_window_prepends_outline_once(workdir):
+    """有 session_id 时：同会话首次带窗读附标题树，第二次不附；文件改后重附。"""
+    from planify.skills.access_state import reset_current_session_id, set_current_session_id
+
+    _write_big_md(workdir)
+    token = set_current_session_id("sess-md-outline-1")
+    try:
+        out1 = run_read("big.md", workdir, offset=19, limit=2)
+        assert out1.startswith("[Markdown 结构摘要] big.md")
+        assert out1.endswith("--- 以下为本次读取内容（L19–20）---\n19\t### B1\n20\t")
+
+        out2 = run_read("big.md", workdir, offset=1, limit=2)
+        assert "结构摘要" not in out2
+        assert out2 == "1\t# Title\n2\t"
+    finally:
+        reset_current_session_id(token)
+
+
+def test_read_small_md_with_limit_not_affected(workdir):
+    """未超词量阈值的小 md 带窗读不附摘要（「必须是大文件」）。"""
+    (workdir / "mid.md").write_text("# A\n\n" + ("hello " * 2000).strip() + "\n", encoding="utf-8")
+    out = run_read("mid.md", workdir, offset=1, limit=2)
+    assert "结构摘要" not in out
+    assert out == "1\t# A\n2\t"
+
+
+def test_read_big_md_without_headings_with_limit_reads_body(workdir):
+    """超阈值但无标题的 md 无法定位，带窗读不附摘要。"""
+    (workdir / "nohead.md").write_text(("word " * 9000).strip() + "\n", encoding="utf-8")
+    out = run_read("nohead.md", workdir, offset=1, limit=1)
+    assert "结构摘要" not in out
+    assert out.startswith("1\tword word")
 
 
 def test_read_big_non_md_not_affected(workdir):

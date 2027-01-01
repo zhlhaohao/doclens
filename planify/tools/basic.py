@@ -809,12 +809,16 @@ READ_FILE_MAX_CHARS = 200_000
 # 当量词权重（口径副本，勿跨包引用 doclens.word_window——分层红线）
 _CJK_WORD_WEIGHT = 0.5
 
-# 超长 Markdown 结构摘要（2026-12-09）：.md 被「无 offset 无 limit」首读且全文
-# 超过阈值时，不默认读到预算上限，而是返回标题树 + 每节行范围/词量，让模型
-# 一步定位到目标章节。发行版实测 CONTEXT.md（462 行 / 220 KB）两次顶格读取
-# 各 4.3 万 / 5.8 万当量词；read_file 的 p99 仅 6648，8000 以上的 md 读取
-# 全是标题结构清晰的文档，标题树足够定位。显式 offset/limit 是模型自己开的
-# 窗，不打扰（对齐 budget_truncated 的约定）。
+# 超长 Markdown 结构摘要（2026-12-09；2027-01-01 带 offset/limit 首读也附骨架）：
+# .md 超过阈值时——
+#   1. 不传 offset/limit：不默认读到预算上限，返回标题树 + 每节行范围/词量（原行为）；
+#   2. 传了 offset/limit：正常返回片段正文；且当本会话尚未读过该文件（或文件
+#      mtime 已变）时，在正文前附一次标题树，会话内后续片段读不再重复附。
+# 发行版实测 CONTEXT.md（462 行 / 220 KB）两次顶格读取各 4.3 万 / 5.8 万当量词；
+# read_file 的 p99 仅 6648，8000 以上的 md 读取全是标题结构清晰的文档，标题树足够
+# 定位。2027-01-01 统计：md 是 read_file 读取量第二大的类型，且与代码同样几乎
+# 只被带窗读（SKILL.md / CLAUDE.md 被分 4~6 个小窗乱读），故并入同一机制。
+# 「大文件」门槛沿用词量阈值（md 行长差异太大，行数不可靠）；无标题的 md 不附。
 MD_OUTLINE_THRESHOLD_WORDS = 8000
 # 标题树自身的输出上限（当量词）：极端上千标题的文件只列到 ## 级
 MD_OUTLINE_MAX_WORDS = 3000
@@ -826,7 +830,7 @@ _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 # 原规则只在「不传 offset/limit 首读」时返回摘要，实测模型几乎总是直接带
 # offset/limit 开片段窗（employee_runner.py 176/176、chat-view.ts 49/49），摘要
 # 触发率为 0，模型拿不到全局结构、围着目标函数反复补读相邻小窗。
-# 现规则：py/ts 超 500 行时——
+# 现规则：py/ts 超 500 行时（md 超词量阈值同理，见上）——
 #   1. 不传 offset/limit：只返回结构摘要（与原行为一致，避免整读撑爆上下文）；
 #   2. 传了 offset/limit：正常返回片段正文；且当本会话尚未读过该文件（或文件
 #      mtime 已变）时，在正文前附一次结构摘要，会话内后续片段读不再重复附。
@@ -1116,32 +1120,35 @@ def run_read(
         total = len(lines)
 
         ext = path.lower().rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1] else ""
-        # 超长 Markdown / 代码首读（无 offset/limit）→ 结构摘要
-        outline = ""
-        if offset is None and limit is None:
-            if ext in ("md", "markdown"):
+        is_md = ext in ("md", "markdown")
+        is_code = ext in ("py", "ts", "tsx", "js", "mjs", "cjs", "mts", "cts")
+
+        def _outline_for_file() -> str:
+            """按类型生成结构摘要；不达阈值 / 无结构（无标题、语法错）返回空串。"""
+            if is_md:
                 full_words = sum(_line_equivalence_words(l) for l in lines)
                 if full_words > MD_OUTLINE_THRESHOLD_WORDS:
-                    outline = _md_outline(path, lines, total, full_words)
-                    if outline:
-                        return outline
-            elif ext == "py" and total > CODE_OUTLINE_THRESHOLD_LINES:
-                outline = _py_outline(path, lines, total)
+                    return _md_outline(path, lines, total, full_words)
+                return ""
+            if total <= CODE_OUTLINE_THRESHOLD_LINES:
+                return ""
+            if ext == "py":
+                return _py_outline(path, lines, total)
+            return _ts_outline(path, lines, total)
+
+        # 超长 Markdown / 代码首读（无 offset/limit）→ 只返回结构摘要
+        outline = ""
+        if offset is None and limit is None:
+            if is_md or (is_code and total > CODE_OUTLINE_THRESHOLD_LINES):
+                outline = _outline_for_file()
                 if outline:
                     return outline
-            elif ext in ("ts", "tsx", "js", "mjs", "cjs", "mts", "cts") and total > CODE_OUTLINE_THRESHOLD_LINES:
-                outline = _ts_outline(path, lines, total)
-                if outline:
-                    return outline
-        elif ext in ("py", "ts", "tsx", "js", "mjs", "cjs", "mts", "cts") and total > CODE_OUTLINE_THRESHOLD_LINES:
+        elif is_md or (is_code and total > CODE_OUTLINE_THRESHOLD_LINES):
             # 带 offset/limit 的片段读：正常返回正文，但本会话首次读该文件时先附一次骨架。
             # 无 session_id（单测/离线脚本）不写入共享表，每次带窗读都附骨架。
             sid = get_current_session_id()
             if not sid or not _already_outlined_or_mark(sid, file_path, mark=False):
-                if ext == "py":
-                    outline = _py_outline(path, lines, total)
-                else:
-                    outline = _ts_outline(path, lines, total)
+                outline = _outline_for_file()
                 if outline and sid:
                     _already_outlined_or_mark(sid, file_path, mark=True)
 
