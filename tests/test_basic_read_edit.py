@@ -100,7 +100,8 @@ def test_read_no_truncation_marker_when_complete(workdir, sample):
 
 
 def _write_big_md(workdir: Path, name="big.md") -> Path:
-    """~11000 当量词的 md：3 个 ### 节，每节 ~5000 词，围栏内藏一个伪标题。"""
+    """~13000 当量词的 md：4 个叶子节（每节 ~5000 词 / 2000 字符块），围栏内藏一个伪标题。
+    叶子节数须 ≥ MD_OUTLINE_MIN_LEAVES(4)，否则摘要被视为「层次不足」不附。"""
     para = ("word " * 5000).strip()  # 5000 词
     body = (
         "# Title\n\n"
@@ -110,6 +111,9 @@ def _write_big_md(workdir: Path, name="big.md") -> Path:
         "### A2\n\n" + ("x" * 2000) + "\n\n"
         "## Section B\n\n"
         f"### B1\n\n{para}\n\n"
+        "### B2\n\n" + ("y" * 2000) + "\n\n"
+        "## Section C\n\n"
+        f"### C1\n\n{para}\n\n"
     )
     p = workdir / name
     p.write_text(body, encoding="utf-8")
@@ -168,6 +172,31 @@ def test_read_big_md_without_headings_with_limit_reads_body(workdir):
     out = run_read("nohead.md", workdir, offset=1, limit=1)
     assert "结构摘要" not in out
     assert out.startswith("1\tword word")
+
+
+def test_read_big_md_few_leaf_sections_no_outline(workdir):
+    """超阈值但叶子节 < 4：摘要无定位价值，带窗读不附；无参读也退回预算截断整读。"""
+    body = "# Only Title\n\n" + ("word " * 9000).strip() + "\n"
+    (workdir / "flat.md").write_text(body, encoding="utf-8")
+    win = run_read("flat.md", workdir, offset=3, limit=2)
+    assert "结构摘要" not in win
+    assert win.startswith("3\tword word")
+    full = run_read("flat.md", workdir)
+    assert "结构摘要" not in full
+    assert full.startswith("1\t# Only Title")   # 退回正常整读
+
+
+def test_read_big_md_heading_per_line_no_outline(workdir):
+    """超阈值且每行一个标题：标题树 ≈ 全文翻版，不附；无参读退回正常整读。"""
+    # 每行 "## 第 N 节" + 几个短词，凑够 8000+ 当量词：标题密度 100%
+    body = "\n".join(f"## 第{i}节 word word word word" for i in range(1500)) + "\n"
+    (workdir / "dense.md").write_text(body, encoding="utf-8")
+    win = run_read("dense.md", workdir, offset=500, limit=2)
+    assert "结构摘要" not in win
+    assert win.startswith("500\t## 第499节")
+    full = run_read("dense.md", workdir)
+    assert "结构摘要" not in full
+    assert full.startswith("1\t## 第0节")
 
 
 def test_read_big_non_md_not_affected(workdir):

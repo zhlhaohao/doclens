@@ -822,6 +822,8 @@ _CJK_WORD_WEIGHT = 0.5
 MD_OUTLINE_THRESHOLD_WORDS = 8000
 # 标题树自身的输出上限（当量词）：极端上千标题的文件只列到 ## 级
 MD_OUTLINE_MAX_WORDS = 3000
+# 叶子节数下限：少于此数视为「层次不足」，摘要无定位价值，不附（2027-01-01）
+MD_OUTLINE_MIN_LEAVES = 4
 _MD_EXTS = (".md", ".markdown")
 _ATX_HEADING_RE = re.compile(r"^(#{1,6})\s*(.*?)\s*#*\s*$")
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
@@ -1039,6 +1041,12 @@ def _md_outline(path: str, lines: list[str], total: int, full_words: float) -> s
     else:
         return ""
 
+    # 门 1（2027-01-01）：标题密度过高——每行一个标题 / 同级标题爆炸时，降档按级别
+    # 过滤无效（全是同级），标题树 ≈ 全文翻版且每行多一个行范围尾缀，附了比直接
+    # 读正文还费 token。标题数超过行数一半视为无压缩，不附。
+    if len(headings) * 2 >= total:
+        return ""
+
     # 叶子节 = 下一个标题级别不深于它的标题之前；父标题（有更深的子标题紧随）
     # 不单独附行范围
     bounds: list[tuple[int, int, int, str, bool]] = []
@@ -1046,6 +1054,12 @@ def _md_outline(path: str, lines: list[str], total: int, full_words: float) -> s
         end = (headings[idx + 1][0] - 1) if idx + 1 < len(headings) else total
         has_child = idx + 1 < len(headings) and headings[idx + 1][1] > lvl
         bounds.append((ln, end, lvl, text, has_child))
+
+    # 门 2（2027-01-01）：层次不足——叶子节才是可跳转目标（父标题不附行范围），
+    # 叶子节 < 4 时对数百行的文件没有定位价值，4 行固定说明 + 几个标题纯属浪费，
+    # 且「全文超预算，未默认整读」的措辞会让模型误以为没读到正文。
+    if sum(1 for b in bounds if not b[4]) < MD_OUTLINE_MIN_LEAVES:
+        return ""
 
     width = len(str(total))
     rows: list[str] = []
